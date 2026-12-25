@@ -54,6 +54,7 @@ class GetUpcomingManga(
             .filter {
                 when {
                     it.manga.updateStrategy != UpdateStrategy.ALWAYS_UPDATE -> false
+                    it.manga.expectedNextUpdate == null -> false
 
                     MANGA_NON_COMPLETED in restrictions && it.manga.status.toInt() == SManga.COMPLETED -> false
 

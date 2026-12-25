@@ -1,5 +1,6 @@
 package dev.errnolink.tsuzuki.ui.shell
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
@@ -13,12 +14,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.errnolink.tsuzuki.designsystem.Bell
 import dev.errnolink.tsuzuki.designsystem.BellFill
 import dev.errnolink.tsuzuki.designsystem.BooksFill
@@ -27,7 +26,9 @@ import dev.errnolink.tsuzuki.designsystem.Compass
 import dev.errnolink.tsuzuki.designsystem.CompassFill
 import dev.errnolink.tsuzuki.designsystem.Ellipsis
 import dev.errnolink.tsuzuki.designsystem.KasaneSprings
+import dev.errnolink.tsuzuki.designsystem.LocalTsuzukiContentColor
 import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
+import dev.errnolink.tsuzuki.designsystem.TsuzukiSize
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import eu.kanade.presentation.util.Tab
@@ -64,21 +65,21 @@ fun ShellTabIcon(
         animationSpec = KasaneSprings.nav(TsuzukiTheme.motion.reduced),
         label = "Tab icon fill",
     )
-    val tint = lerp(shellTabUnselected(colors.text), colors.text, fill)
+    val tint = lerp(shellTabUnselected(colors.text), LocalTsuzukiContentColor.current, fill)
     Box {
         if (variants.first == variants.second) {
-            Icon(variants.first, null, Modifier.size(23.dp), tint = tint)
+            Icon(variants.first, null, Modifier.size(TsuzukiSize.icon), tint = tint)
         } else {
             Icon(
                 variants.first,
                 null,
-                Modifier.size(23.dp).graphicsLayer { alpha = 1f - fill },
+                Modifier.size(TsuzukiSize.icon).graphicsLayer { alpha = 1f - fill },
                 tint = tint,
             )
             Icon(
                 variants.second,
                 null,
-                Modifier.size(23.dp).graphicsLayer { alpha = fill },
+                Modifier.size(TsuzukiSize.icon).graphicsLayer { alpha = fill },
                 tint = tint,
             )
         }
@@ -107,11 +108,7 @@ fun ShellTabBadge(
     ) {
         TsuzukiText(
             text = text,
-            style = TsuzukiTheme.typography.caption2.copy(
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 10.sp,
-                lineHeight = 12.sp,
-            ),
+            style = TsuzukiTheme.typography.tabLabel,
             color = colors.background,
             maxLines = 1,
         )

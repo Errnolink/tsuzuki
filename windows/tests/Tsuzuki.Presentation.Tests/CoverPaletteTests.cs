@@ -63,6 +63,49 @@ public sealed class CoverPaletteTests
         Assert.True(saturation >= 0.6);
     }
 
+    public static TheoryData<byte, byte, byte> FooterCovers => new()
+    {
+        { 255, 255, 255 },
+        { 250, 245, 200 },
+        { 128, 128, 128 },
+        { 20, 20, 20 },
+        { 0, 0, 0 },
+        { 255, 0, 0 },
+        { 0, 255, 0 },
+        { 255, 255, 0 },
+        { 0, 255, 255 },
+        { 60, 60, 255 },
+    };
+
+    [Theory]
+    [MemberData(nameof(FooterCovers))]
+    public void White_footer_text_stays_readable_for_light_dark_and_saturated_covers(byte r, byte g, byte b)
+    {
+        var footer = CoverPalette.Footer(Cover((new Rgb(r, g, b), 400)));
+
+        Assert.True(footer.ContrastWith(Rgb.White) >= CoverPalette.TextContrast);
+        Assert.True(footer.ContrastWith(FooterSecondaryOn(footer)) >= CoverPalette.TextContrast);
+    }
+
+    [Fact]
+    public void The_footer_continues_the_bottom_of_the_cover_and_not_its_loudest_colour()
+    {
+        var footer = CoverPalette.Footer(Cover((new Rgb(255, 40, 0), 320), (new Rgb(90, 105, 124), 80)));
+
+        Assert.True(footer.B > footer.G && footer.G > footer.R, footer.ToString());
+        Assert.True(footer.ToHsv().S < 0.4, footer.ToString());
+    }
+
+    [Fact]
+    public void A_cover_without_a_readable_colour_gets_a_neutral_footer_that_white_text_reads_on() =>
+        Assert.True(CoverPalette.NeutralFooter.ContrastWith(FooterSecondaryOn(CoverPalette.NeutralFooter)) >= CoverPalette.TextContrast);
+
+    private static Rgb FooterSecondaryOn(Rgb footer)
+    {
+        static byte Mix(byte under) => (byte)Math.Round(255 * CoverPalette.FooterSecondary + under * (1 - CoverPalette.FooterSecondary));
+        return new Rgb(Mix(footer.R), Mix(footer.G), Mix(footer.B));
+    }
+
     [Fact]
     public void The_largest_coloured_area_wins_over_a_small_bright_accent()
     {

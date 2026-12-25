@@ -21,11 +21,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import dev.errnolink.tsuzuki.designsystem.Check
 import dev.errnolink.tsuzuki.designsystem.ChevronDown
 import dev.errnolink.tsuzuki.designsystem.ContextMenu
 import dev.errnolink.tsuzuki.designsystem.ContextMenuAction
 import dev.errnolink.tsuzuki.designsystem.DetentSheet
+import dev.errnolink.tsuzuki.designsystem.MenuSymbols
 import dev.errnolink.tsuzuki.designsystem.SheetKind
 import dev.errnolink.tsuzuki.designsystem.GlassMenu
 import dev.errnolink.tsuzuki.designsystem.GroupedRow
@@ -34,7 +34,6 @@ import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.ui.shell.ShellFilterRow
-import dev.errnolink.tsuzuki.ui.settings.GroupDivider
 import dev.errnolink.tsuzuki.ui.settings.BaseTextFieldRow
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
@@ -94,7 +93,7 @@ private fun FilterItem(filter: Filter<*>, onUpdate: () -> Unit, startExpanded: B
             validPrefixes = filter.validPrefixes.toImmutableList(),
         ) { filter.state = it; onUpdate() }
         is Filter.Header -> TsuzukiText(filter.name, style = TsuzukiTheme.typography.headline)
-        is Filter.Separator -> GroupDivider()
+        is Filter.Separator -> Unit
         is Filter.CheckBox -> GroupedRow(filter.name, checked = filter.state, onCheckedChange = { filter.state = it; onUpdate() })
         is Filter.TriState -> ShellFilterRow(filter.name, filter.state.toTriStateFilter()) {
             filter.state = filter.state.toTriStateFilter().next().toTriStateInt()
@@ -119,7 +118,7 @@ private fun FilterItem(filter: Filter<*>, onUpdate: () -> Unit, startExpanded: B
                                     label = value.toString(),
                                     icon = if (index == filter.state) {
                                         {
-                                            Icon(TsuzukiIcons.Check, null, Modifier.size(16.dp), tint = TsuzukiTheme.colors.accent)
+                                            Icon(MenuSymbols.Check, null, Modifier.size(16.dp), tint = TsuzukiTheme.colors.accent)
                                         }
                                     } else {
                                         null

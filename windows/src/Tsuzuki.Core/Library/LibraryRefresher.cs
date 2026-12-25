@@ -2,21 +2,27 @@ using Tsuzuki.Core.Sources;
 
 namespace Tsuzuki.Core.Library;
 
-public sealed record UpdateRunResult(int Checked, int NewChapters, int Failed);
+public sealed record UpdateRunResult(int Checked, int NewChapters, int Failed, IReadOnlyList<string> Titles);
 
-public sealed class LibraryRefresher(ILibraryStore store, ISourceRegistry sources)
+public sealed class LibraryRefresher(ILibraryStore store, ISourceRegistry sources, LibraryActivity? activity = null)
 {
     public const long MergedSourceId = 6969;
 
-    private readonly SemaphoreSlim gate = new(1, 1);
+    private readonly Lock gate = new();
+    private Task<UpdateRunResult>? running;
     private readonly SemaphoreSlim refreshGate = new(1, 1);
 
     public async Task<ChapterSyncResult?> RefreshAsync(long mangaId, bool includeDetails, CancellationToken ct = default)
     {
+        using var busy = activity?.Enter();
         var manga = await store.GetMangaAsync(mangaId, ct).ConfigureAwait(false);
         if (manga is null)
         {
             return null;
+        }
+        if (store is IMergedListings merged && await merged.GetListingsAsync(mangaId, ct).ConfigureAwait(false) is { } listings)
+        {
+            return await RefreshListingsAsync(listings, includeDetails, ct).ConfigureAwait(false);
         }
         if (manga.Source == MergedSourceId)
         {
@@ -47,6 +53,35 @@ public sealed class LibraryRefresher(ILibraryStore store, ISourceRegistry source
             return any ? new ChapterSyncResult(added, updated, removed) : null;
         }
         return await RefreshSingleAsync(manga, includeDetails, ct).ConfigureAwait(false);
+    }
+
+    private async Task<ChapterSyncResult?> RefreshListingsAsync(IReadOnlyList<MergedListing> listings, bool includeDetails, CancellationToken ct)
+    {
+        var sum = new ChapterSyncResult(0, 0, 0);
+        var any = false;
+        foreach (var listing in listings)
+        {
+            if (!sources.IsReadable(listing.Source) || sources.Get(listing.Source) is not { } source)
+            {
+                continue;
+            }
+            var (id, title) = (listing.ListingId, listing.Title);
+            if (id is null || (includeDetails && listing.IsInfoManga))
+            {
+                var details = await source.GetMangaDetailsAsync(listing.Url, ct).ConfigureAwait(false);
+                id = await store.UpsertFromSourceAsync(listing.Source, details with { Url = listing.Url }, ct).ConfigureAwait(false);
+                if (details.Title.Length > 0) title = details.Title;
+            }
+            var chapters = await source.GetChapterListAsync(listing.Url, ct).ConfigureAwait(false);
+            if (chapters.Count == 0 && (await store.GetChaptersAsync(id.Value, ct).ConfigureAwait(false)).Any(c => c.OwnerMangaId == id))
+            {
+                throw new InvalidOperationException($"{source.Name} returned no chapters for {title}; keeping the chapters already in the library.");
+            }
+            var result = await store.SyncChaptersFromSourceAsync(id.Value, ChapterRecognition.PrepareForSync(title, chapters), ct).ConfigureAwait(false);
+            any = true;
+            sum = new ChapterSyncResult(sum.Added + result.Added, sum.Updated + result.Updated, sum.Removed + result.Removed);
+        }
+        return any ? sum : null;
     }
 
     private async Task<ChapterSyncResult?> RefreshSingleAsync(MangaDetails manga, bool includeDetails, CancellationToken ct)
@@ -89,43 +124,45 @@ public sealed class LibraryRefresher(ILibraryStore store, ISourceRegistry source
         }
     }
 
-    public async Task<UpdateRunResult> RefreshLibraryAsync(IProgress<(int Done, int Total)>? progress = null, CancellationToken ct = default)
+    /// <summary>Checks the whole library. A second caller gets the result of the check already running.</summary>
+    public Task<UpdateRunResult> RefreshLibraryAsync(IProgress<(int Done, int Total)>? progress = null, CancellationToken ct = default)
     {
-        if (!await gate.WaitAsync(0, ct).ConfigureAwait(false))
+        lock (gate)
         {
-            return new UpdateRunResult(0, 0, 0);
+            return running is { IsCompleted: false } ? running : running = Task.Run(() => CheckLibraryAsync(progress, ct), ct);
         }
-        try
+    }
+
+    private async Task<UpdateRunResult> CheckLibraryAsync(IProgress<(int Done, int Total)>? progress, CancellationToken ct)
+    {
+        using var busy = activity?.Enter();
+        using var order = RequestOrder.Background();
+        var library = await store.GetLibraryAsync(ct).ConfigureAwait(false);
+        var targets = library.Where(e => e.Readable || e.IsMerged).ToList();
+        var done = 0;
+        var added = 0;
+        var failed = 0;
+        var titles = new System.Collections.Concurrent.ConcurrentBag<string>();
+        using (store.BeginBatch())
         {
-            var library = await store.GetLibraryAsync(ct).ConfigureAwait(false);
-            var targets = library.Where(e => e.Readable || e.IsMerged).ToList();
-            var done = 0;
-            var added = 0;
-            var failed = 0;
-            using (store.BeginBatch())
+            await Parallel.ForEachAsync(targets, new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = ct }, async (entry, token) =>
             {
-                await Parallel.ForEachAsync(targets, new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = ct }, async (entry, token) =>
+                try
                 {
-                    try
+                    var result = await RefreshAsync(entry.MangaId, includeDetails: false, token).ConfigureAwait(false);
+                    if (result is { Added: > 0 })
                     {
-                        var result = await RefreshAsync(entry.MangaId, includeDetails: false, token).ConfigureAwait(false);
-                        if (result is not null)
-                        {
-                            Interlocked.Add(ref added, result.Added);
-                        }
+                        titles.Add(entry.Title);
+                        Interlocked.Add(ref added, result.Added);
                     }
-                    catch (Exception) when (!token.IsCancellationRequested)
-                    {
-                        Interlocked.Increment(ref failed);
-                    }
-                    progress?.Report((Interlocked.Increment(ref done), targets.Count));
-                }).ConfigureAwait(false);
-            }
-            return new UpdateRunResult(targets.Count, added, failed);
+                }
+                catch (Exception) when (!token.IsCancellationRequested)
+                {
+                    Interlocked.Increment(ref failed);
+                }
+                progress?.Report((Interlocked.Increment(ref done), targets.Count));
+            }).ConfigureAwait(false);
         }
-        finally
-        {
-            gate.Release();
-        }
+        return new UpdateRunResult(targets.Count, added, failed, [.. titles.Order(StringComparer.CurrentCultureIgnoreCase)]);
     }
 }

@@ -32,6 +32,10 @@ interface MangaMetadataRepository {
 
     suspend fun insertMetadata(metadata: RaisedSearchMetadata) = insertFlatMetadata(metadata.flatten())
 
+    // SY -->
+    suspend fun getExhFavoriteMangaWithMetadata(): List<tachiyomi.domain.manga.model.Manga>
+    // SY <--
+
     suspend fun getIdsOfFavoriteMangaWithMetadata(): List<Long>
 
     fun subscribeIdsOfFavoriteMangaWithMetadata(): Flow<List<Long>>

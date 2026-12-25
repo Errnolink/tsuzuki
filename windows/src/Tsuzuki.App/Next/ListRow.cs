@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Tsuzuki.App.Controls;
+using Tsuzuki.App.Design;
 
 namespace Tsuzuki.App.Next;
 
@@ -77,20 +78,20 @@ public static class RowFormat
 
 public sealed partial class ListRow : Grid
 {
-    public const double RowHeight = 88;
+    public static double RowHeight => Tz.Layout.RowCoverHeight + Tz.Space.Medium;
 
-    private static readonly FontFamily Symbols = (FontFamily)Application.Current.Resources["SymbolThemeFontFamily"];
+    private static readonly FontFamily Symbols = (FontFamily)Application.Current.Resources["TzIconFont"];
 
     private readonly CoverImage cover = new() { DecodeWidth = 96 };
     private readonly Border card = new();
-    private readonly TextBlock title = new() { Style = StyleOf("BodyStrongTextBlockStyle"), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
-    private readonly TextBlock subtitle = new() { Style = StyleOf("CaptionTextBlockStyle"), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1, Margin = new Thickness(0, 4, 0, 0) };
-    private readonly TextBlock time = new() { Style = StyleOf("CaptionTextBlockStyle"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
-    private readonly Ellipse dot = new() { Width = 8, Height = 8, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+    private readonly TextBlock title = new() { Style = StyleOf("TzBodyStrong"), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
+    private readonly TextBlock subtitle = new() { Style = StyleOf("TzCaption"), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1, Margin = new Thickness(0, Tz.Space.XSmall, 0, 0) };
+    private readonly TextBlock time = new() { Style = StyleOf("TzCaption"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Tz.Space.Medium, 0, 0, 0) };
+    private readonly Ellipse dot = new() { Width = Tz.Size.Mark, Height = Tz.Size.Mark, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Tz.Space.Medium, 0, 0, 0) };
     private readonly StackPanel actions = new()
     {
         Orientation = Orientation.Horizontal,
-        Spacing = 8,
+        Spacing = Tz.Space.Small,
         VerticalAlignment = VerticalAlignment.Center,
         Opacity = 0,
         IsHitTestVisible = false,
@@ -100,7 +101,7 @@ public sealed partial class ListRow : Grid
     private readonly TextBlock primaryText = new();
     private readonly Button secondary;
     private readonly TextBlock secondaryText = new();
-    private readonly Brush restFill = Brush("CardBackgroundFillColorDefaultBrush");
+    private readonly Brush restFill = Brush("TzCardBackground");
     private readonly Brush hoverFill = Brush("CardBackgroundFillColorSecondaryBrush");
     private bool hovered;
     private bool focused;
@@ -111,12 +112,12 @@ public sealed partial class ListRow : Grid
     {
         card.Background = restFill;
         card.BorderBrush = Brush("CardStrokeColorDefaultBrush");
-        card.Padding = new Thickness(12, 8, 16, 8);
+        card.Padding = new Thickness(Tz.Space.Medium, Tz.Space.Small, Tz.Space.Large, Tz.Space.Small);
         subtitle.Foreground = Brush("TextFillColorSecondaryBrush");
         time.Foreground = Brush("TextFillColorSecondaryBrush");
         dot.Fill = Brush("AccentFillColorDefaultBrush");
-        primary = ActionButton("\uE768", primaryText, accent: true);
-        secondary = ActionButton("\uE73E", secondaryText, accent: false);
+        primary = ActionButton(Icons.Play, primaryText, accent: true);
+        secondary = ActionButton(Icons.Check, secondaryText, accent: false);
         actions.Children.Add(secondary);
         actions.Children.Add(primary);
         primary.Click += (_, _) => { if (Item is { } item) PrimaryInvoked?.Invoke(this, item); };
@@ -124,13 +125,13 @@ public sealed partial class ListRow : Grid
 
         var thumb = new Border
         {
-            Width = 48,
-            Height = 72,
-            CornerRadius = new CornerRadius(4),
+            Width = Tz.Layout.RowCover,
+            Height = Tz.Layout.RowCoverHeight,
+            CornerRadius = Design.Tz.Radius("TzCoverRadiusSmall"),
             Child = cover,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 12, 0) };
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Tz.Space.Large, 0, Tz.Space.Medium, 0) };
         text.Children.Add(title);
         text.Children.Add(subtitle);
         var grid = new Grid();
@@ -224,14 +225,15 @@ public sealed partial class ListRow : Grid
     {
         if (columns > 1 || Item is null)
         {
-            card.CornerRadius = new CornerRadius(8);
-            card.BorderThickness = new Thickness(1);
-            Margin = columns > 1 ? new Thickness(4) : new Thickness(0);
+            card.CornerRadius = Design.Tz.Radius("TzCardRadius");
+            card.BorderThickness = new Thickness(Tz.Space.Hairline);
+            Margin = columns > 1 ? new Thickness(Tz.Space.XSmall) : new Thickness(0);
             return;
         }
         Margin = new Thickness(0);
-        card.CornerRadius = new CornerRadius(Item.First ? 8 : 0, Item.First ? 8 : 0, Item.Last ? 8 : 0, Item.Last ? 8 : 0);
-        card.BorderThickness = new Thickness(1, Item.First ? 1 : 0, 1, 1);
+        var r = Design.Tz.Radius("TzCardRadius").TopLeft;
+        card.CornerRadius = new CornerRadius(Item.First ? r : 0, Item.First ? r : 0, Item.Last ? r : 0, Item.Last ? r : 0);
+        card.BorderThickness = new Thickness(Tz.Space.Hairline, Item.First ? 1 : 0, Tz.Space.Hairline, Tz.Space.Hairline);
     }
 
     private void Refresh()
@@ -250,19 +252,19 @@ public sealed partial class ListRow : Grid
 
     private static Button ActionButton(string glyph, TextBlock label, bool accent)
     {
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        content.Children.Add(new FontIcon { Glyph = glyph, FontFamily = Symbols, FontSize = 14 });
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tz.Space.Small };
+        content.Children.Add(new FontIcon { Glyph = glyph, FontFamily = Symbols, FontSize = Tz.Icon.Medium });
         content.Children.Add(label);
         var button = new Button
         {
             Content = content,
             IsTabStop = false,
-            Padding = new Thickness(12, 5, 12, 6),
-            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(Tz.Space.Medium, Tz.Space.XSmall, Tz.Space.Medium, Tz.Space.Compact),
+            CornerRadius = Design.Tz.Radius("TzControlRadius"),
         };
         if (accent)
         {
-            button.Style = StyleOf("AccentButtonStyle");
+            button.Style = StyleOf("TzAccentButton");
         }
         return button;
     }

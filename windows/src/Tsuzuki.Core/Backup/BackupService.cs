@@ -61,6 +61,7 @@ public sealed class BackupService : IBackupService
 
     public async Task<RestoreResult> RestoreAsync(Stream tachibk, CancellationToken ct = default)
     {
+        using var busy = _db.Activity.Enter();
         using var input = new MemoryStream();
         await tachibk.CopyToAsync(input, ct).ConfigureAwait(false);
         var data = input.ToArray();
@@ -90,6 +91,17 @@ public sealed class BackupService : IBackupService
             {
                 var key = SyncRows.MangaKey(row.Long("source"), row.Text("url"));
                 if (seen.Add(key)) keys.Add(key);
+            }
+            if (_db.MergeStore)
+            {
+                foreach (var row in db.Query("""
+                        SELECT m.source, m.url FROM merge_title t JOIN manga m ON m.id = t.manga_id
+                        UNION ALL SELECT 6969, parent_url FROM merge_title
+                        """))
+                {
+                    var key = SyncRows.MangaKey(row.Long("source"), row.Text("url"));
+                    if (seen.Add(key)) keys.Add(key);
+                }
             }
 
             var items = new List<SyncItem>();

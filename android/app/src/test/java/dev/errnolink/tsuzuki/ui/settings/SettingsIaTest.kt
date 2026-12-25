@@ -12,11 +12,12 @@ import tachiyomi.i18n.sy.SYMR
 class SettingsIaTest {
 
     @Test
-    fun `root lists the eleven IA sections in the designed order`() {
+    fun `root lists the twelve IA sections in the designed order`() {
         val screens = iaSections.map { it.screen }
         val expectedTitles = listOf(
             MR.strings.pref_category_appearance,
             MR.strings.pref_category_library,
+            SYMR.strings.pref_category_eh,
             SYMR.strings.pref_category_mangadex,
             MR.strings.pref_category_reader,
             MR.strings.pref_category_downloads,
@@ -70,9 +71,7 @@ class SettingsIaTest {
             preference = pref,
             title = "Show updating progress banner",
         )
-        @Suppress("UNCHECKED_CAST")
-        val rows = listOf(row) as List<Preference.PreferenceItem<out Any, out Any>>
-        assertEquals(row, rows.byStoreKey("pref_show_updating_progress_banner_key"))
+        assertEquals("pref_show_updating_progress_banner_key", row.storeKey())
     }
 
     @Test

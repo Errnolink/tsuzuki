@@ -13,7 +13,8 @@ CREATE TABLE categories(
     uid INTEGER NOT NULL DEFAULT 0,
     version INTEGER NOT NULL DEFAULT 0,
     last_modified_at INTEGER NOT NULL DEFAULT 0,
-    is_syncing INTEGER NOT NULL DEFAULT 0
+    is_syncing INTEGER NOT NULL DEFAULT 0,
+    icon TEXT
 );
 
 -- Insert system category
@@ -37,6 +38,7 @@ END;
 CREATE TRIGGER category_sync_version AFTER UPDATE ON categories
 WHEN new._id > 0 AND new.is_syncing = 0 AND (
     new.name != old.name OR new.sort != old.sort OR new.flags != old.flags OR new.hidden != old.hidden
+    OR new.icon IS NOT old.icon
 )
 BEGIN
     UPDATE categories SET version = old.version + 1,
@@ -44,7 +46,7 @@ BEGIN
 END;
 
 getCategory:
-SELECT _id,name,sort,flags,hidden,uid,version,last_modified_at
+SELECT _id,name,sort,flags,hidden,uid,version,last_modified_at,icon
 FROM categories
 WHERE _id = :id
 LIMIT 1;
@@ -60,7 +62,8 @@ hidden,
 -- KMK <--
 uid,
 version,
-last_modified_at
+last_modified_at,
+icon
 FROM categories
 ORDER BY sort;
 
@@ -75,7 +78,8 @@ C.hidden,
 -- KMK <--
 C.uid,
 C.version,
-C.last_modified_at
+C.last_modified_at,
+C.icon
 FROM categories C
 JOIN mangas_categories MC
 ON C._id = MC.category_id
@@ -99,6 +103,9 @@ SET name = coalesce(:name, name),
     -- KMK <--
 WHERE _id = :categoryId;
 
+setIcon:
+UPDATE categories SET icon = :icon WHERE _id = :categoryId AND _id > 0;
+
 updateAllFlags:
 UPDATE categories SET
 flags = coalesce(?, flags);
@@ -107,12 +114,12 @@ selectLastInsertedRowId:
 SELECT last_insert_rowid();
 
 insertSync:
-INSERT INTO categories(name, sort, flags, manga_order, hidden, uid, version, last_modified_at)
-VALUES (:name, :order, :flags, "", :hidden, :uid, :version, :lastModifiedAt);
+INSERT INTO categories(name, sort, flags, manga_order, hidden, uid, version, last_modified_at, icon)
+VALUES (:name, :order, :flags, "", :hidden, :uid, :version, :lastModifiedAt, :icon);
 
 adopt:
 UPDATE categories SET name = :name, sort = :order, flags = :flags, hidden = :hidden,
-    uid = :uid, version = :version, last_modified_at = :lastModifiedAt, is_syncing = 1
+    uid = :uid, version = :version, last_modified_at = :lastModifiedAt, icon = :icon, is_syncing = 1
 WHERE _id = :id AND _id > 0;
 
 resetIsSyncing:

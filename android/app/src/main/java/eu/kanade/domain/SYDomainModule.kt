@@ -16,19 +16,29 @@ import eu.kanade.domain.source.interactor.SetSourceCategories
 import eu.kanade.domain.source.interactor.ToggleExcludeFromDataSaver
 import eu.kanade.tachiyomi.source.online.MetadataSource
 import exh.search.SearchEngine
+import dev.errnolink.tsuzuki.data.merge.edit.MergeEdit
+import dev.errnolink.tsuzuki.data.merge.store.MergeStoreSwitch
+import dev.errnolink.tsuzuki.data.merge.use.isMergeUseEnabled
+import dev.errnolink.tsuzuki.sync.NekoMergeExchange
 import tachiyomi.data.manga.CustomMangaRepositoryImpl
+import tachiyomi.data.manga.FavoritesEntryRepositoryImpl
 import tachiyomi.data.manga.MangaMergeRepositoryImpl
 import tachiyomi.data.manga.MangaMetadataRepositoryImpl
+import tachiyomi.data.manga.MergeOriginRepositoryImpl
 import tachiyomi.data.source.FeedSavedSearchRepositoryImpl
 import tachiyomi.data.source.SavedSearchRepositoryImpl
 import tachiyomi.domain.chapter.interactor.DeleteChapters
 import tachiyomi.domain.chapter.interactor.GetChapterByUrl
 import tachiyomi.domain.chapter.interactor.GetMergedChaptersByMangaId
 import tachiyomi.domain.manga.interactor.DeleteByMergeId
+import tachiyomi.domain.manga.interactor.DeleteFavoriteEntries
 import tachiyomi.domain.manga.interactor.DeleteMangaById
 import tachiyomi.domain.manga.interactor.DeleteMergeById
 import tachiyomi.domain.manga.interactor.GetAllManga
+import tachiyomi.domain.manga.interactor.GetConvertedMergeInfo
 import tachiyomi.domain.manga.interactor.GetCustomMangaInfo
+import tachiyomi.domain.manga.interactor.GetExhFavoriteMangaWithMetadata
+import tachiyomi.domain.manga.interactor.GetFavoriteEntries
 import tachiyomi.domain.manga.interactor.GetFlatMetadataById
 import tachiyomi.domain.manga.interactor.GetIdsOfFavoriteMangaWithMetadata
 import tachiyomi.domain.manga.interactor.GetManga
@@ -41,13 +51,18 @@ import tachiyomi.domain.manga.interactor.GetReadMangaNotInLibraryView
 import tachiyomi.domain.manga.interactor.GetSearchMetadata
 import tachiyomi.domain.manga.interactor.GetSearchTags
 import tachiyomi.domain.manga.interactor.GetSearchTitles
+import tachiyomi.domain.manga.interactor.InsertFavoriteEntries
+import tachiyomi.domain.manga.interactor.InsertFavoriteEntryAlternative
 import tachiyomi.domain.manga.interactor.InsertFlatMetadata
 import tachiyomi.domain.manga.interactor.InsertMergedReference
 import tachiyomi.domain.manga.interactor.SetCustomMangaInfo
 import tachiyomi.domain.manga.interactor.UpdateMergedSettings
 import tachiyomi.domain.manga.repository.CustomMangaRepository
+import tachiyomi.domain.manga.repository.FavoritesEntryRepository
 import tachiyomi.domain.manga.repository.MangaMergeRepository
 import tachiyomi.domain.manga.repository.MangaMetadataRepository
+import tachiyomi.domain.manga.repository.MergeOriginRepository
+import tachiyomi.domain.merge.MergeUseSwitch
 import tachiyomi.domain.source.interactor.CountFeedSavedSearchBySourceId
 import tachiyomi.domain.source.interactor.CountFeedSavedSearchGlobal
 import tachiyomi.domain.source.interactor.DeleteFeedSavedSearchById
@@ -108,19 +123,42 @@ class SYDomainModule : InjektModule {
         addFactory { GetSearchTags(get()) }
         addFactory { GetSearchTitles(get()) }
         addFactory { GetIdsOfFavoriteMangaWithMetadata(get()) }
+        // SY -->
+        addFactory { GetExhFavoriteMangaWithMetadata(get()) }
+
+        addSingletonFactory<FavoritesEntryRepository> { FavoritesEntryRepositoryImpl(get()) }
+        addFactory { GetFavoriteEntries(get()) }
+        addFactory { InsertFavoriteEntries(get()) }
+        addFactory { DeleteFavoriteEntries(get()) }
+        addFactory { InsertFavoriteEntryAlternative(get()) }
+        // SY <--
+
+        if (MergeStoreSwitch.ENABLED) {
+            MergeUseSwitch.setEnabled(true)
+        }
+        addSingletonFactory<MergeOriginRepository> { MergeOriginRepositoryImpl(get()) }
+        addFactory { GetConvertedMergeInfo(get()) }
+        addSingletonFactory { MergeEdit(get<Application>(), get(), get()) }
+        NekoMergeExchange.convertedGeneration = { key ->
+            if (isMergeUseEnabled()) {
+                runCatching { uy.kohesive.injekt.Injekt.get<MergeEdit>().generationForKey(key) }.getOrNull()
+            } else {
+                null
+            }
+        }
 
         addSingletonFactory<MangaMergeRepository> { MangaMergeRepositoryImpl(get()) }
         addFactory { GetMergedManga(get()) }
         addFactory { GetMergedMangaById(get()) }
         addFactory { GetMergedReferencesById(get()) }
-        addFactory { GetMergedChaptersByMangaId(get(), get()) }
+        addFactory { GetMergedChaptersByMangaId(get(), get(), get()) }
         addFactory { InsertMergedReference(get()) }
         addFactory { UpdateMergedSettings(get()) }
         addFactory { DeleteByMergeId(get()) }
         addFactory { DeleteMergeById(get()) }
         addFactory { GetMergedMangaForDownloading(get()) }
         // KMK -->
-        addFactory { SmartSearchMerge(get()) }
+        addFactory { SmartSearchMerge(get(), get()) }
         // KMK <--
 
 

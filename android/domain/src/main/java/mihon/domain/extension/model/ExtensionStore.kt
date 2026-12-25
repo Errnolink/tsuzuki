@@ -8,12 +8,25 @@ data class ExtensionStore(
     val contact: Contact,
     val isLegacy: Boolean,
     val extensionListUrl: String?,
+    val isApproved: Boolean = true,
 ) {
+    val hasValidSigningKey: Boolean
+        get() = isValidExtensionSigningKey(signingKey)
+
+    val isTrustedForExtensions: Boolean
+        get() = isApproved && hasValidSigningKey
+
     data class Contact(
         val website: String,
         val discord: String?,
     )
 }
+
+fun isValidExtensionSigningKey(signingKey: String): Boolean {
+    return signingKey.isNotBlank() && !signingKey.equals(NO_SIGNING_KEY, ignoreCase = true)
+}
+
+const val NO_SIGNING_KEY = "NO_SIGNING_KEY"
 
 const val REPO_HELP = "https://komikku-app.github.io/docs/guides/getting-started#adding-sources"
 

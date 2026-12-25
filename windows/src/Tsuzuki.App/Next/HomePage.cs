@@ -18,16 +18,13 @@ public sealed partial class HomePage : TzPage, ITzPage, ICoverHost
     private static readonly TimeSpan PickUpAfter = TimeSpan.FromDays(14);
 
     private readonly StackPanel body;
-    private readonly TextBlock greeting = ShellTheme.Text(string.Empty, "TitleLargeTextBlockStyle");
-    private readonly TextBlock summary = ShellTheme.Text(string.Empty, "CaptionTextBlockStyle");
-    private readonly HomeHero hero = new() { Visibility = Visibility.Collapsed };
+    private readonly TextBlock greeting = ShellTheme.Text(string.Empty, "TzLargeTitle");
     private readonly HomeShelf continueShelf;
     private readonly HomeShelf newShelf;
     private readonly HomeShelf addedShelf;
     private readonly HomeShelf pickShelf;
     private readonly FrameworkElement empty;
     private readonly DispatcherQueueTimer reloadTimer;
-    private (int NewChapters, int InProgress)? counts;
     private bool shown;
     private bool dirty = true;
     private bool staleAfterReader;
@@ -39,12 +36,6 @@ public sealed partial class HomePage : TzPage, ITzPage, ICoverHost
         AutomationProperties.SetName(this, "Home");
         greeting.Text = Greeting();
         AutomationProperties.SetHeadingLevel(greeting, AutomationHeadingLevel.Level1);
-        summary.Foreground = ShellTheme.Brush("TextFillColorSecondaryBrush");
-        summary.Margin = new Thickness(0, 4, 0, 0);
-        var header = new StackPanel();
-        header.Children.Add(greeting);
-        header.Children.Add(summary);
-
         continueShelf = new HomeShelf("Continue reading", "See all reading history", () => App.MainWindow.NavigateRootAsync("history"));
         newShelf = new HomeShelf("New chapters", "See all updates", () => App.MainWindow.NavigateRootAsync("updates"));
         addedShelf = new HomeShelf("Recently added", "See your whole library", () => App.MainWindow.NavigateRootAsync("library"));
@@ -56,9 +47,9 @@ public sealed partial class HomePage : TzPage, ITzPage, ICoverHost
         empty = BuildEmpty();
         empty.Visibility = Visibility.Collapsed;
 
-        body = new StackPanel { Padding = new Thickness(36, 28, 36, 40), Spacing = 32 };
-        body.Children.Add(header);
-        body.Children.Add(hero);
+        body = new StackPanel { Spacing = Tz.Space.Block };
+        greeting.Margin = new Thickness(0, 0, 0, Tz.Space.Large - Tz.Space.Block);
+        body.Children.Add(greeting);
         body.Children.Add(empty);
         body.Children.Add(continueShelf);
         body.Children.Add(newShelf);
@@ -82,15 +73,26 @@ public sealed partial class HomePage : TzPage, ITzPage, ICoverHost
         }
         AppHost.EngineReady += OnEngineReady;
         Ui.ReaderClosed += OnReaderClosed;
-        App.MainWindow.SyncStatusChanged += (_, _) => UpdateSummary();
-        UpdateSummary();
+        App.MainWindow.Shell.ContentClassChanged += (_, _) => ApplyWidthClass();
+        Loaded += (_, _) => ApplyWidthClass();
+        ApplyWidthClass();
+    }
+
+    private void ApplyWidthClass()
+    {
+        var shell = App.MainWindow.Shell;
+        var pad = Tz.Space.Page(shell.ContentClass);
+        body.Padding = new Thickness(pad, Tz.Space.PageTop, pad, Tz.Space.ListEnd);
+        foreach (var shelf in (HomeShelf[])[continueShelf, newShelf, addedShelf, pickShelf])
+        {
+            shelf.Bleed = pad;
+        }
     }
 
     public void OnShown()
     {
         shown = true;
         greeting.Text = Greeting();
-        UpdateSummary();
         if (dirty)
         {
             _ = Log.Guard("home", ReloadAsync);
@@ -120,10 +122,6 @@ public sealed partial class HomePage : TzPage, ITzPage, ICoverHost
                     yield return cover;
                 }
             }
-        }
-        if (hero.Current?.MangaId == mangaId && hero.Visibility == Visibility.Visible)
-        {
-            yield return hero.CoverElement;
         }
     }
 
@@ -182,7 +180,7 @@ public sealed partial class HomePage : TzPage, ITzPage, ICoverHost
         dirty = false;
         var library = engine.Library;
         var continueTask = library.GetContinueReadingAsync(ShelfSize);
-        var updatesTask = library.GetUpdatesAsync(300);
+        var updatesTask = library.GetUpdatesAsync(Tsuzuki.Presentation.ShellViewModel.UpdatesShown);
         var entriesTask = library.GetLibraryAsync();
         await Task.WhenAll(continueTask, updatesTask, entriesTask);
         if (my != version)
@@ -194,8 +192,9 @@ public sealed partial class HomePage : TzPage, ITzPage, ICoverHost
         var entries = entriesTask.Result;
         var byId = entries.DistinctBy(e => e.MangaId).ToDictionary(e => e.MangaId);
 
+        var continuingIds = continuing.Select(c => c.MangaId).ToHashSet();
         var fresh = updates
-            .Where(u => !u.Read)
+            .Where(u => !u.Read && !continuingIds.Contains(u.MangaId))
             .GroupBy(u => u.MangaId)
             .Select(g => (Latest: g.MaxBy(u => u.DateFetch)!, Count: g.Count()))
             .OrderByDescending(g => g.Latest.DateFetch)
@@ -208,19 +207,13 @@ public sealed partial class HomePage : TzPage, ITzPage, ICoverHost
             .Take(ShelfSize)
             .ToList();
 
-        counts = (updates.Count(u => !u.Read), entries.Count(e => e.LastReadAt > 0 && e.UnreadCount > 0 && e.UnreadCount < e.ChapterCount));
-        UpdateSummary();
-
         var isEmpty = entries.Count == 0 && continuing.Count == 0;
         empty.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
-        hero.Visibility = continuing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        hero.SetEntries(continuing);
 
         SyncCards(continueShelf, continuing);
         SyncTiles(newShelf, [.. fresh.Take(ShelfSize).Select(f => NewTile(f.Latest, f.Count, byId.GetValueOrDefault(f.Latest.MangaId)))]);
-        newShelf.SetCount(fresh.Count == 0 ? string.Empty : fresh.Count == 1 ? "1 series" : $"{fresh.Count:N0} series");
         SyncTiles(addedShelf, [.. added.Select(e => Tile(e, "Added " + Format.Relative(e.DateAdded)))]);
-        SyncTiles(pickShelf, [.. pick.Select(e => Tile(e, $"{e.UnreadCount:N0} unread · read {Format.Relative(e.LastReadAt)}"))]);
+        SyncTiles(pickShelf, [.. pick.Select(e => Tile(e, $"{e.UnreadCount:N0} unread"))]);
 
         if (!entered)
         {
@@ -237,14 +230,14 @@ public sealed partial class HomePage : TzPage, ITzPage, ICoverHost
     }
 
     private static TileData Tile(LibraryEntry e, string caption) =>
-        new(e.MangaId, e.Title, e.ThumbnailUrl, caption, e.UnreadCount, !e.Readable, e.IsMerged, e, InLibrary: true, Source: e.Source);
+        new(e.MangaId, e.Title, e.ThumbnailUrl, caption, e.UnreadCount, !e.Readable, e.IsMerged, e, InLibrary: true, Source: e.Source) { CoverSource = e.CoverSource };
 
     private static TileData NewTile(UpdateEntry latest, int count, LibraryEntry? entry)
     {
-        var caption = $"+{count:N0} new · {Format.Relative(latest.DateFetch)}";
+        var caption = Format.Relative(latest.DateFetch);
         return entry is null
-            ? new(latest.MangaId, latest.Title, latest.ThumbnailUrl, caption, count, false, false, latest, InLibrary: true, Source: latest.Source)
-            : new(entry.MangaId, entry.Title, entry.ThumbnailUrl, caption, count, !entry.Readable, entry.IsMerged, entry, InLibrary: true, Source: entry.Source);
+            ? new(latest.MangaId, latest.Title, latest.ThumbnailUrl, caption, count, false, false, latest, InLibrary: true, Source: latest.Source) { CoverSource = latest.CoverSource }
+            : new(entry.MangaId, entry.Title, entry.ThumbnailUrl, caption, count, !entry.Readable, entry.IsMerged, entry, InLibrary: true, Source: entry.Source) { CoverSource = entry.CoverSource };
     }
 
     private static void SyncTiles(HomeShelf shelf, IReadOnlyList<TileData> items)
@@ -258,7 +251,7 @@ public sealed partial class HomePage : TzPage, ITzPage, ICoverHost
         {
             if (i >= row.Count)
             {
-                var tile = new CoverTile { Width = 160 };
+                var tile = new CoverTile { Width = Tz.Layout.ShelfCover };
                 tile.Clicked += (_, clicked) => _ = Log.Guard("home-tile", () => clicked.Data is { } data ? AppNav.OpenDetailsAsync(data.MangaId, (FrameworkElement?)clicked.CoverElement) : Task.CompletedTask);
                 row.Add(tile);
             }
@@ -285,27 +278,6 @@ public sealed partial class HomePage : TzPage, ITzPage, ICoverHost
         shelf.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void UpdateSummary()
-    {
-        List<string> parts = [];
-        if (counts is { } c)
-        {
-            parts.Add(c.NewChapters switch
-            {
-                0 => "No new chapters",
-                1 => "1 new chapter",
-                _ => $"{c.NewChapters:N0} new chapters",
-            });
-            if (c.InProgress > 0)
-            {
-                parts.Add(c.InProgress == 1 ? "1 series in progress" : $"{c.InProgress:N0} series in progress");
-            }
-        }
-        parts.Add(App.MainWindow.SyncStatus);
-        summary.Text = string.Join(" · ", parts);
-        AutomationProperties.SetName(summary, summary.Text);
-    }
-
     private static string Greeting() => DateTime.Now.Hour switch
     {
         >= 5 and < 12 => "Good morning",
@@ -315,56 +287,39 @@ public sealed partial class HomePage : TzPage, ITzPage, ICoverHost
 
     private static FrameworkElement BuildEmpty()
     {
-        var art = new Grid { Width = 120, Height = 96, HorizontalAlignment = HorizontalAlignment.Center };
-        var back = ShellTheme.Glyph("\uE8F1", 56);
-        back.Foreground = ShellTheme.Brush("TextFillColorTertiaryBrush");
-        back.HorizontalAlignment = HorizontalAlignment.Left;
-        back.VerticalAlignment = VerticalAlignment.Top;
-        back.Margin = new Thickness(8, 4, 0, 0);
-        var front = ShellTheme.Glyph("\uE736", 64);
-        front.Foreground = ShellTheme.Brush("AccentFillColorDefaultBrush");
-        front.HorizontalAlignment = HorizontalAlignment.Right;
-        front.VerticalAlignment = VerticalAlignment.Bottom;
-        art.Children.Add(back);
-        art.Children.Add(front);
+        var art = ShellTheme.Glyph(Icons.Library, Tz.Icon.Empty);
+        art.HorizontalAlignment = HorizontalAlignment.Center;
+        art.Foreground = ShellTheme.Brush("TextFillColorTertiaryBrush");
         AutomationProperties.SetAccessibilityView(art, AccessibilityView.Raw);
 
-        var title = ShellTheme.Text("Your shelves are empty", "SubtitleTextBlockStyle");
+        var title = ShellTheme.Text("Your shelves are empty", "TzSubtitle");
         title.HorizontalAlignment = HorizontalAlignment.Center;
-        title.Margin = new Thickness(0, 20, 0, 0);
+        title.Margin = new Thickness(0, Tz.Space.Large, 0, 0);
         var text = new TextBlock
         {
-            Text = "Bring your library over from your phone, restore a backup, or find something new to read.",
-            Style = ShellTheme.Style("BodyTextBlockStyle"),
+            Text = "Find something to read, or bring your library in from a backup.",
+            Style = ShellTheme.Style("TzBody"),
             Foreground = ShellTheme.Brush("TextFillColorSecondaryBrush"),
             TextWrapping = TextWrapping.Wrap,
             TextAlignment = TextAlignment.Center,
-            MaxWidth = 420,
-            Margin = new Thickness(0, 6, 0, 20),
+            MaxWidth = Tz.Measure.Message,
+            Margin = new Thickness(0, Tz.Space.Compact, 0, Tz.Space.Large),
         };
 
-        var pair = Action("\uE8EA", "Pair my phone", accent: true, () =>
-        {
-            DevicesPanel.Show();
-            return Task.CompletedTask;
-        });
-        var import = Action("\uE8B5", "Import backup", accent: false, SettingsPage.RestoreAsync);
-        var explore = Action("\uE774", "Explore MangaDex", accent: false, () => AppNav.OpenBrowseAsync(MangaDexSource));
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
-        actions.Children.Add(pair);
-        actions.Children.Add(import);
-        actions.Children.Add(explore);
+        var import = Action(Icons.FolderInput, "Import backup", accent: false, SettingsPage.RestoreAsync);
+        var explore = Action(Icons.Globe, "Browse", accent: true, () => AppNav.OpenBrowseAsync(MangaDexSource));
+        var actions = new ButtonRow(explore, import) { HorizontalAlignment = HorizontalAlignment.Center };
 
-        var panel = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(40, 48, 40, 48) };
+        var panel = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(Tz.Space.Block, Tz.Space.ListEnd, Tz.Space.Block, Tz.Space.ListEnd) };
         panel.Children.Add(art);
         panel.Children.Add(title);
         panel.Children.Add(text);
         panel.Children.Add(actions);
         return new Border
         {
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
-            Background = ShellTheme.Brush("CardBackgroundFillColorDefaultBrush"),
+            CornerRadius = Design.Tz.Radius("TzCardRadius"),
+            BorderThickness = new Thickness(Tz.Space.Hairline),
+            Background = ShellTheme.Brush("TzCardBackground"),
             BorderBrush = ShellTheme.Brush("CardStrokeColorDefaultBrush"),
             Child = panel,
         };
@@ -372,14 +327,11 @@ public sealed partial class HomePage : TzPage, ITzPage, ICoverHost
 
     private static Button Action(string glyph, string label, bool accent, Func<Task> run)
     {
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        content.Children.Add(ShellTheme.Glyph(glyph, 14));
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tz.Space.Small };
+        content.Children.Add(ShellTheme.Glyph(glyph, Tz.Icon.Medium));
         content.Children.Add(new TextBlock { Text = label });
-        var button = new Button { Content = content, Padding = new Thickness(14, 6, 14, 7) };
-        if (accent)
-        {
-            button.Style = ShellTheme.Style("AccentButtonStyle");
-        }
+        var button = new Button { Content = content, Padding = new Thickness(Tz.Space.Medium, Tz.Space.Compact, Tz.Space.Medium, Tz.Space.Compact) };
+        button.Style = ShellTheme.Style(accent ? "TzAccentButton" : "TzTonalButton");
         AutomationProperties.SetName(button, label);
         button.Click += (_, _) => _ = Log.Guard("home-empty", async () =>
         {

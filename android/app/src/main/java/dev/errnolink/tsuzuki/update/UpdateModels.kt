@@ -42,5 +42,8 @@ sealed interface InstallDecision {
 sealed interface CheckResult {
     data class NewUpdate(val candidate: ReleaseCandidate) : CheckResult
     data object NoNewUpdate : CheckResult
+
+    /** There is a newer release, but only for phones with at least [sdk]. */
+    data class NeedsNewerAndroid(val versionName: String, val sdk: Int) : CheckResult
     data class Error(val throwable: Throwable) : CheckResult
 }

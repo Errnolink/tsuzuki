@@ -45,4 +45,5 @@ fun Chapter.toDbChapter(): DbChapter = ChapterImpl().also {
     // SY -->
     it.last_modified = lastModifiedAt
     // SY <--
+    it.origin_id = originId
 }

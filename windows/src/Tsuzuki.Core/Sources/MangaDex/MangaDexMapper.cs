@@ -141,6 +141,7 @@ public static partial class MangaDexMapper
     {
         var attributes = manga.Attributes
             ?? throw new ArgumentException("MangaDex manga response has no attributes", nameof(manga));
+        MangaDexLinkFeed.PublishAsync(manga.Id, attributes);
         var basic = CreateBasic(manga, lang, quality);
 
         var description = attributes.Description.TryGetValue(lang, out var localized)

@@ -10,11 +10,14 @@ class TrackerOAuth(
     private val preferences: PreferenceStore,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
-    data class Session(val state: String, val verifier: String)
+    data class Session(val state: String, val verifier: String) {
+        override fun toString() = "Session"
+    }
 
     @Synchronized
     fun begin(host: String, verifier: String = ""): Session {
         val session = Session(PkceUtil.generateCodeVerifier(), verifier)
+        preferences.getString(OLD_PENDING_SIGN_IN + host, "").delete()
         pending(host).set("${now()}|${session.state}|${session.verifier}")
         return session
     }
@@ -30,16 +33,23 @@ class TrackerOAuth(
             return null
         }
         if (state.isNullOrBlank() || fields[1] != state) return null
-        preference.delete()
+        // The state is worthless now. It stays to recognise a callback that comes twice.
+        preference.set("$USED|$state")
         return Session(fields[1], fields[2])
     }
 
+    @Synchronized
+    fun wasUsed(host: String, state: String?): Boolean = !state.isNullOrBlank() && pending(host).get() == "$USED|$state"
+
     private fun pending(host: String) = preferences.getString(
-        Preference.privateKey("tracker_oauth_pending_$host"),
+        // Of this device and of the next few minutes, so nothing for a backup or a sync
+        Preference.appStateKey("tracker_oauth_pending_$host"),
         "",
     )
 
     companion object {
+        private const val USED = "used"
+
         val instance: TrackerOAuth by lazy { TrackerOAuth(Injekt.get()) }
     }
 }

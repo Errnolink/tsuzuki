@@ -13,7 +13,6 @@ fun ChapterListDialog(
     chapters: ImmutableList<ReaderChapterItem>,
     onClickChapter: (Chapter) -> Unit,
     onBookmark: (Chapter) -> Unit,
-    dateRelativeTime: Boolean,
     onDownloadAction: ((Chapter, ChapterDownloadAction) -> Unit)? = null,
 ) {
     ChapterListSheetCurrent(
@@ -22,7 +21,6 @@ fun ChapterListDialog(
         chapters,
         onClickChapter,
         onBookmark,
-        dateRelativeTime,
         onDownloadAction,
     )
 }

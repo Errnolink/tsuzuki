@@ -62,6 +62,26 @@ class ButtonGroupSqueezeTest {
         assertEquals(listOf(0f, 0f), squeezeDeltas(listOf(100f, 100f), -3))
     }
 
+    @Test
+    fun `the row keeps its width whoever is pressed and however far`() {
+        val rest = sharedWidths(1000, listOf(1.15f, 1f, 1f))
+        assertEquals(1000, rest.sum())
+        for (press in listOf(listOf(0f, 0f, 0f), listOf(1f, 0f, 0f), listOf(0f, 1f, 0f), listOf(0.4f, 0f, 1.12f), listOf(1f, 1f, 1f), listOf(0f, -0.08f, 0f))) {
+            assertEquals(1000, pressedWidths(rest, press).sum(), "$press")
+        }
+        val held = pressedWidths(rest, listOf(0f, 1f, 0f))
+        assertTrue(held[1] > rest[1] && held[0] < rest[0] && held[2] < rest[2], "$rest became $held")
+    }
+
+    @Test
+    fun `a long word takes the room of its neighbours before it breaks`() {
+        assertEquals(listOf(340, 330, 330), fittedWidths(listOf(340, 330, 330), listOf(200, 330, 100)))
+        val fitted = fittedWidths(listOf(340, 330, 330), listOf(300, 360, 200))
+        assertEquals(1000, fitted.sum())
+        assertTrue(fitted[0] >= 300 && fitted[1] == 360 && fitted[2] >= 200, "$fitted")
+        assertEquals(1000, fittedWidths(listOf(340, 330, 330), listOf(500, 500, 400)).sum())
+    }
+
     // connected corners
 
     @Test

@@ -30,6 +30,26 @@ abstract class PageLoader {
     open suspend fun loadPage(page: ReaderPage) {}
 
     /**
+     * Loads [page] with explicit queue [priority] (higher runs first). Defaults to [loadPage].
+     */
+    open suspend fun loadPage(page: ReaderPage, priority: Int) = loadPage(page)
+
+    /**
+     * Non-blocking hint to start fetching the initial visible [page] immediately once the chapter
+     * page list is known, before the UI finishes mounting.
+     */
+    open fun prefetchInitialPage(page: ReaderPage) {}
+
+    /**
+     * Stops everything fetched ahead that no [loadPage] call is waiting for. Called when the reader
+     * moves on to another chapter, so this one no longer takes connections from it.
+     */
+    open fun cancelPrefetch() {}
+
+    /** Undoes [cancelPrefetch] when this chapter is the one being read again. */
+    open fun resumePrefetch() {}
+
+    /**
      * Retries the given [page] in case it failed to load. This method only makes sense when an
      * online source is used.
      */

@@ -14,6 +14,8 @@ import uy.kohesive.injekt.api.get
 import androidx.compose.runtime.CompositionLocalProvider
 import dev.errnolink.tsuzuki.designsystem.GlassMaterial
 import dev.errnolink.tsuzuki.designsystem.LocalGlassTintStrength
+import dev.errnolink.tsuzuki.designsystem.LocalOpaqueGlass
+import dev.errnolink.tsuzuki.designsystem.LocalTsuzukiMotion
 
 /**
  * The reader chrome's scheme follows the canvas (the page background), not the app theme: on a
@@ -24,7 +26,14 @@ import dev.errnolink.tsuzuki.designsystem.LocalGlassTintStrength
 @Composable
 fun ReaderChromeTheme(canvasDark: Boolean, content: @Composable () -> Unit) {
     val wallpaper by remember { Injekt.get<TsuzukiPreferences>() }.coloursFromWallpaper().collectAsState()
-    TsuzukiTheme(dark = canvasDark, wallpaperColors = wallpaper) {
+    val outerOpaque = LocalOpaqueGlass.current
+    val outerMotion = LocalTsuzukiMotion.current
+    TsuzukiTheme(
+        dark = canvasDark,
+        wallpaperColors = wallpaper,
+        reducedTransparency = outerOpaque,
+        reducedMotion = outerMotion.reduced,
+    ) {
         val strength = GlassMaterial.chromeOverContentStrength(LocalGlassTintStrength.current)
         CompositionLocalProvider(LocalGlassTintStrength provides strength) { content() }
     }

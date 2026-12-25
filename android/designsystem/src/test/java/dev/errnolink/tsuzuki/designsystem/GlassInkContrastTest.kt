@@ -66,5 +66,20 @@ class GlassInkContrastTest {
         }
     }
 
+    @Test
+    fun `dense glass is one even tone over any page at any slider value`() {
+        for (dark in listOf(false, true)) {
+            val colors = tsuzukiColors(dark)
+            for (slider in listOf(0f, GlassMaterial.DefaultTintStrength, 1f)) {
+                for (alpha in listOf(GlassMaterial.Dense.tintAlpha(dark, slider), GlassMaterial.Dense.kasaneTintAlpha(dark, slider))) {
+                    val fills = pages.values.map { lerpGlass(colors.glassTint, it, alpha) }
+                    val step = (fills[0].red - fills[1].red) * 255
+                    assertTrue(step < 4f, "dark=$dark slider=$slider: white and black pages differ by $step")
+                    fills.forEach { assertTrue(contrastRatio(colors.text, it) >= 4.5f, "dark=$dark slider=$slider: ink on $it") }
+                }
+            }
+        }
+    }
+
     private fun lerpGlass(tint: Color, page: Color, alpha: Float) = androidx.compose.ui.graphics.lerp(page, tint, alpha)
 }

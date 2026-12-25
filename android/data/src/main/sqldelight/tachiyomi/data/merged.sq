@@ -45,6 +45,29 @@ SELECT * FROM merged WHERE merge_id = ?;
 selectByMergeUrl:
 SELECT * FROM merged WHERE merge_url = ?;
 
+activeParent:
+SELECT parent._id
+FROM merged AS ref
+JOIN mangas AS parent ON parent._id = ref.merge_id
+WHERE ref.manga_id = :childId AND ref.merge_id != ref.manga_id AND parent.favorite = 1
+LIMIT 1;
+
+setMembership:
+UPDATE mangas SET favorite = :favorite, date_added = :dateAdded WHERE _id = :id;
+
+transferCategories:
+INSERT INTO mangas_categories(manga_id, category_id)
+SELECT DISTINCT :target, category_id FROM mangas_categories
+WHERE manga_id = :origin AND category_id NOT IN (
+    SELECT category_id FROM mangas_categories WHERE manga_id = :target
+);
+
+transferTrackers:
+UPDATE manga_sync SET manga_id = :target
+WHERE manga_id = :origin AND sync_id NOT IN (
+    SELECT sync_id FROM manga_sync WHERE manga_id = :target
+);
+
 getFavoriteMergeChildren:
 SELECT child._id
 FROM mangas AS parent
@@ -153,3 +176,11 @@ bindUnresolved:
 UPDATE merged SET manga_id = (
     SELECT _id FROM mangas WHERE source = merged.manga_source AND url = merged.manga_url LIMIT 1
 ) WHERE manga_id IS NULL;
+
+-- Only where the title itself has the plain address, see plainMangaUrls in mangas.sq.
+plainMangaUrls:
+UPDATE merged
+SET manga_url = rtrim(manga_url, '/')
+WHERE manga_source IN :sources
+AND manga_url LIKE '/manga/%/'
+AND EXISTS (SELECT 1 FROM mangas WHERE mangas._id = merged.manga_id AND mangas.url = rtrim(merged.manga_url, '/'));

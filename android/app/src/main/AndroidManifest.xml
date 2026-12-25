@@ -28,6 +28,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- No other app draws over the unlock page -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
@@ -46,6 +48,8 @@
         tools:ignore="ProtectedPermissions" />
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Tsuzuki: long downloads a reader started, since Android 14 -->
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
 
     <application
         android:name=".App"
@@ -91,39 +95,6 @@
                 <data android:pathPrefix="/group/" />
                 <data android:pathPrefix="/list/" />
             </intent-filter>
-            <intent-filter android:autoVerify="true">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" />
-                <data android:host="anilist.co" />
-                <data android:pathPattern="/manga/..*" />
-            </intent-filter>
-            <intent-filter android:autoVerify="true">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" />
-                <data android:host="myanimelist.net" />
-                <data android:pathPattern="/manga/..*" />
-            </intent-filter>
-            <intent-filter android:autoVerify="true">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" />
-                <data android:host="www.mangaupdates.com" />
-                <data android:pathPattern="/series/..*" />
-            </intent-filter>
-            <intent-filter android:autoVerify="true">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" />
-                <data android:host="mangabaka.org" />
-                <data android:pathPattern="/..*" />
-            </intent-filter>
-
             <!-- Legacy deeplink to add extension store -->
             <intent-filter android:label="@string/action_addExtensionStore">
                 <action android:name="android.intent.action.VIEW" />
@@ -235,6 +206,15 @@
         </activity>
 
         <activity
+            android:name="dev.errnolink.tsuzuki.ui.widget.NewChapterWidgetSetupActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <activity
             android:name=".ui.security.UnlockActivity"
             android:exported="false"
             android:theme="@style/Theme.Tachiyomi" />
@@ -251,23 +231,67 @@
 
         <activity
             android:name=".ui.setting.track.TrackLoginActivity"
+            android:enabled="${trackerLogin}"
             android:exported="true"
             android:label="@string/track_activity_name">
+            <!-- The build fills in tsuzuki where it has our own app ID, and komikku and mihon where it has not. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
 
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
 
-                <data android:scheme="komikku" />
-                <data android:scheme="mihon" />
-                <data android:scheme="app.mihon" />
-
+                <data android:scheme="${anilistScheme}" />
+                <data android:scheme="${anilistOtherScheme}" />
                 <data android:host="anilist-auth" />
-                <data android:host="bangumi-auth" />
-                <data android:host="comick-auth" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="${myanimelistScheme}" />
+                <data android:scheme="${myanimelistOtherScheme}" />
                 <data android:host="myanimelist-auth" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="${shikimoriScheme}" />
+                <data android:scheme="${shikimoriOtherScheme}" />
                 <data android:host="shikimori-auth" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="${bangumiScheme}" />
+                <data android:scheme="${bangumiOtherScheme}" />
+                <data android:host="bangumi-auth" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="app.mihon" />
+                <data android:host="comick-auth" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="tsuzuki" />
+                <data android:host="mangabaka-auth" />
             </intent-filter>
         </activity>
         <activity
@@ -290,6 +314,16 @@
             android:exported="false" />
 
         <receiver
+            android:name="dev.errnolink.tsuzuki.data.SmartUpdatePlanner$Receiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
             android:name="dev.errnolink.tsuzuki.update.AppUpdateBroadcast"
             android:exported="false">
             <intent-filter>
@@ -310,6 +344,11 @@
                 android:name="autoStoreLocales"
                 android:value="true" />
         </service>
+
+        <service
+            android:name="dev.errnolink.tsuzuki.data.download.DownloadTransferJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
@@ -343,7 +382,10 @@
 
         <activity
             android:name="exh.ui.intercept.InterceptActivity"
-            android:theme="@style/Theme.Tachiyomi"
+            android:theme="@style/Theme.Tachiyomi.LinkCard"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
             android:exported="true">
             <!-- Mangadex -->
             <intent-filter android:autoVerify="true">
@@ -363,6 +405,88 @@
                 <data android:pathPattern="/title/..*" />
                 <data android:pathPattern="/chapter/..*" />
             </intent-filter>
+            <!-- E-Hentai -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+
+                <data android:host="e-hentai.org" />
+                <data android:host="www.e-hentai.org" />
+                <data android:host="g.e-hentai.org" />
+
+                <data android:pathPattern="/g/..*" />
+            </intent-filter>
+            <!-- ExHentai -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+
+                <data android:host="exhentai.org" />
+                <data android:host="www.exhentai.org" />
+
+                <data android:pathPattern="/g/..*" />
+            </intent-filter>
+            <!-- Trackers: the card finds their title on MangaDex -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="anilist.co" />
+                <data android:pathPattern="/manga/..*" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="myanimelist.net" />
+                <data android:pathPattern="/manga/..*" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="www.mangaupdates.com" />
+                <data android:pathPattern="/series/..*" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="mangabaka.org" />
+                <!-- Only title pages, a number first: its sign-in and account pages stay in the browser -->
+                <data android:pathPrefix="/1" />
+                <data android:pathPrefix="/2" />
+                <data android:pathPrefix="/3" />
+                <data android:pathPrefix="/4" />
+                <data android:pathPrefix="/5" />
+                <data android:pathPrefix="/6" />
+                <data android:pathPrefix="/7" />
+                <data android:pathPrefix="/8" />
+                <data android:pathPrefix="/9" />
+                <data android:pathPrefix="/title/1" />
+                <data android:pathPrefix="/title/2" />
+                <data android:pathPrefix="/title/3" />
+                <data android:pathPrefix="/title/4" />
+                <data android:pathPrefix="/title/5" />
+                <data android:pathPrefix="/title/6" />
+                <data android:pathPrefix="/title/7" />
+                <data android:pathPrefix="/title/8" />
+                <data android:pathPrefix="/title/9" />
+            </intent-filter>
         </activity>
 
         <activity
@@ -380,6 +504,12 @@
                     android:scheme="tachiyomisy" />
             </intent-filter>
         </activity>
+
+        <!-- EH -->
+        <activity
+            android:name="exh.ui.login.EhLoginActivity"
+            android:label="EHentaiLogin"
+            android:exported="false"/>
 
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"

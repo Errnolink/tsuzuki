@@ -3,6 +3,7 @@ package dev.errnolink.tsuzuki.ui.reader.viewer
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
+import kotlin.math.ceil
 
 /** Type-safe representation of Neko reader image scale preferences. */
 enum class ReaderScaleType(val value: Int) {
@@ -42,6 +43,18 @@ data class DoublePageDimensions(
     val w2: Float,
     val totalWidth: Float,
 )
+
+/** Two pages with the fold between them, in whole pixels of the screen. [gap] starts at [gapLeft]. */
+@Immutable
+internal data class FoldedSpread(
+    val w1: Int,
+    val w2: Int,
+    val height: Int,
+    val gap: Int,
+    val gapLeft: Int,
+) {
+    val width get() = w1 + gap + w2
+}
 
 /** Centralized calculation and placement policy for double-page spreads in Compose Pager. */
 object DoublePageLayoutPolicy {
@@ -131,6 +144,55 @@ object DoublePageLayoutPolicy {
                 minOf(1f, viewportWidth / totalWidth, viewportHeight / maxHeight)
         }
     }
+
+    /** What two pages leave free at the fold: the fold itself, or the reader's own gap around it when that is wider. */
+    internal fun gapAtFold(fold: PageFold, gapPx: Float): PageFold {
+        val gap = maxOf(fold.right - fold.left, ceil(gapPx).toInt())
+        val left = (fold.left + fold.right - gap) / 2
+        return PageFold(left, left + gap)
+    }
+
+    /**
+     * Two pages on either side of the fold, each as large as [scaleType] makes it on its own side. Null when that
+     * leaves a page larger than its side: the reader then moves over the pages, and there is no fold to keep free.
+     */
+    internal fun calculateBesideFold(
+        scaleType: ReaderScaleType,
+        dimensions: DoublePageDimensions,
+        fold: PageFold,
+        gapPx: Float,
+        viewportWidth: Float,
+        viewportHeight: Float,
+    ): FoldedSpread? {
+        val (_, w1, w2) = dimensions
+        if (w1 <= 0f || w2 <= 0f || viewportHeight <= 0f) return null
+        val gap = gapAtFold(fold, gapPx)
+        val leftRoom = gap.left.toFloat()
+        val rightRoom = viewportWidth - gap.right
+        val sides = minOf(leftRoom / w1, rightRoom / w2)
+        val height = viewportHeight / dimensions.maxHeight
+        val scale =
+            when (scaleType) {
+                ReaderScaleType.FitHeight -> height
+                ReaderScaleType.FitWidth -> sides
+                ReaderScaleType.OriginalSize -> 1f
+                ReaderScaleType.SmartFit -> minOf(sides, height)
+                ReaderScaleType.FitScreen,
+                ReaderScaleType.Stretch -> minOf(1f, sides, height)
+            }
+        val drawn =
+            FoldedSpread(
+                w1 = (w1 * scale + Rounding).toInt(),
+                w2 = (w2 * scale + Rounding).toInt(),
+                height = (dimensions.maxHeight * scale + Rounding).toInt(),
+                gap = gap.right - gap.left,
+                gapLeft = gap.left,
+            )
+        return drawn.takeIf { it.w1 in 1..leftRoom.toInt() && it.w2 in 1..rightRoom.toInt() }
+    }
+
+    /** A page that fits exactly must not lose a pixel to a float just below it. */
+    private const val Rounding = 0.01f
 
     /**
      * Determines whether auto-zoom should be applied to a spread. Auto-zoom is only applied to true

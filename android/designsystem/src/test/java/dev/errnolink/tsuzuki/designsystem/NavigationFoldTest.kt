@@ -101,4 +101,31 @@ class NavigationFoldTest {
             ),
         )
     }
+
+    /** The steps of a page, in px down, up to the one that sends the bar over. */
+    private fun FoldPull.after(vararg steps: Float) = steps.fold(this) { pull, step -> pull.scrolled(step, atTop = false, distancePx = 30f) }
+
+    @Test
+    fun `a leaning bar goes over after the same distance, slow or fast, down or up`() {
+        assertFalse(FoldPull().after(10f, 10f, 9f).folded)
+        assertTrue(FoldPull().after(10f, 10f, 10f).folded)
+        assertTrue(FoldPull().after(400f).folded)
+        assertTrue(FoldPull(folded = true).after(-10f, -19f).folded)
+        assertFalse(FoldPull(folded = true).after(-10f, -20f).folded)
+        assertFalse(FoldPull(folded = true).after(-400f).folded)
+    }
+
+    @Test
+    fun `it leans with the page before that, and turns with it`() {
+        val leaning = FoldPull().after(15f).progress(30f)
+        assertTrue(leaning > 0f && leaning < 0.25f)
+        assertEquals(0f, FoldPull().after(15f, -15f).progress(30f))
+        assertEquals(1f - leaning, FoldPull(folded = true).after(-15f).progress(30f))
+        assertFalse(FoldPull().after(20f, -20f, 20f).folded, "a reversal takes its travel back")
+    }
+
+    @Test
+    fun `the top of a page always shows the whole bar`() {
+        assertEquals(FoldPull(), FoldPull(folded = true).scrolled(0f, atTop = true, distancePx = 30f))
+    }
 }

@@ -56,12 +56,18 @@ fun DetailsNotesEditor(manga: Manga, onDone: () -> Unit) {
                 TsuzukiText(stringResource(MR.strings.tsuzuki_done), style = TsuzukiTheme.typography.subhead, color = TsuzukiTheme.colors.accent)
             }
         }
-        MangaNotesTextArea(
-            state = initial,
-            onUpdate = { text ->
-                if (text != manga.notes) launchIO { updateNotes(manga.id, text) }
-            },
-            modifier = Modifier.heightIn(min = 180.dp),
-        )
+        androidx.compose.material3.MaterialTheme(
+            colorScheme = androidx.compose.material3.MaterialTheme.colorScheme.copy(
+                primary = TsuzukiTheme.colors.accent,
+            ),
+        ) {
+            MangaNotesTextArea(
+                state = initial,
+                onUpdate = { text ->
+                    if (text != manga.notes) launchIO { updateNotes(manga.id, text) }
+                },
+                modifier = Modifier.heightIn(min = 180.dp),
+            )
+        }
     }
 }

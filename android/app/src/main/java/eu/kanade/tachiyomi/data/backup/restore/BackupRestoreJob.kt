@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.backup.restore
 
+import dev.errnolink.tsuzuki.data.merge.store.MergeConversionStart
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.net.Uri
@@ -43,6 +44,7 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
         if (uri == null || options == null) {
             return Result.failure()
         }
+        if (MergeConversionStart.running) return Result.retry()
 
         // KMK -->
         backupRestoreStatus.start()

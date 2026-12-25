@@ -4,17 +4,19 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Tsuzuki.App.Navigation;
+using Tsuzuki.App.Design;
 
 namespace Tsuzuki.App.Next;
 
 public abstract partial class ListRowPage : TzPage, ITzPage, ICoverHost
 {
-    private readonly TextBlock summary = new() { Style = Resource<Style>("CaptionTextBlockStyle") };
-    private readonly StackPanel empty = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Spacing = 8, MaxWidth = 420, Visibility = Visibility.Collapsed };
-    private readonly FontIcon emptyIcon = new() { FontSize = 48, Margin = new Thickness(0, 0, 0, 8) };
-    private readonly TextBlock emptyTitle = new() { Style = Resource<Style>("SubtitleTextBlockStyle"), HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center };
-    private readonly TextBlock emptyBody = new() { Style = Resource<Style>("BodyTextBlockStyle"), HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock summary = new() { Style = Resource<Style>("TzCaption") };
+    private readonly StackPanel empty = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Spacing = Tz.Space.Small, MaxWidth = Tz.Measure.Message, Visibility = Visibility.Collapsed };
+    private readonly FontIcon emptyIcon = new() { FontSize = Tz.Icon.Empty, Margin = new Thickness(0, 0, 0, Tz.Space.Small) };
+    private readonly TextBlock emptyTitle = new() { Style = Resource<Style>("TzSubtitle"), HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center };
+    private readonly TextBlock emptyBody = new() { Style = Resource<Style>("TzBody"), HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap };
     private Tsuzuki.Presentation.IFeed? feed;
+    private readonly Grid header;
     private bool shown;
     private bool firstLoad = true;
 
@@ -23,19 +25,20 @@ public abstract partial class ListRowPage : TzPage, ITzPage, ICoverHost
         List = new ListRowView(heading, secondaryLabel);
         List.Invoked += (_, e) => _ = Log.Guard("next-list-open", () => AppNav.OpenReaderAsync(e.Item.MangaId, e.Item.ChapterId, e.Item.Page, e.Cover));
         summary.Foreground = Resource<Brush>("TextFillColorSecondaryBrush");
-        emptyIcon.FontFamily = Resource<FontFamily>("SymbolThemeFontFamily");
+        emptyIcon.FontFamily = Resource<FontFamily>("TzIconFont");
         emptyIcon.Foreground = Resource<Brush>("TextFillColorTertiaryBrush");
         emptyBody.Foreground = Resource<Brush>("TextFillColorSecondaryBrush");
         empty.Children.Add(emptyIcon);
         empty.Children.Add(emptyTitle);
         empty.Children.Add(emptyBody);
 
-        var title = new TextBlock { Text = heading, Style = Resource<Style>("TitleTextBlockStyle") };
+        var title = new TextBlock { Text = heading, Style = Resource<Style>("TzLargeTitle") };
         AutomationProperties.SetHeadingLevel(title, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
-        var titles = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Bottom };
+        var titles = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tz.Space.Medium, VerticalAlignment = VerticalAlignment.Top };
+        summary.VerticalAlignment = VerticalAlignment.Center;
         titles.Children.Add(title);
         titles.Children.Add(summary);
-        var header = new Grid { Padding = new Thickness(36, 28, 36, 4) };
+        header = new Grid { RowDefinitions = { new RowDefinition { MinHeight = Tz.Size.PageBar } } };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.Children.Add(titles);
@@ -56,6 +59,10 @@ public abstract partial class ListRowPage : TzPage, ITzPage, ICoverHost
         root.Children.Add(empty);
         Content = root;
 
+        App.MainWindow.Shell.ContentClassChanged += (_, _) => ApplyWidthClass();
+        Loaded += (_, _) => ApplyWidthClass();
+        ApplyWidthClass();
+
         if (Services.Engine is { } engine)
         {
             feed = CreateFeed(engine);
@@ -75,6 +82,13 @@ public abstract partial class ListRowPage : TzPage, ITzPage, ICoverHost
             }, "next-list-ready");
         }
         Ui.ReaderClosed += (_, _) => feed?.ReaderClosed();
+    }
+
+    private void ApplyWidthClass()
+    {
+        var pad = Tz.Space.Page(App.MainWindow.Shell.ContentClass);
+        header.Padding = new Thickness(pad, Tz.Space.PageTop, pad, Tz.Space.Small);
+        List.ApplyWidthClass(App.MainWindow.Shell.ContentClass);
     }
 
     protected ListRowView List { get; }

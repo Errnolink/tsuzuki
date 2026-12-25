@@ -7,6 +7,8 @@ interface UpdatesRepository {
 
     suspend fun awaitWithRead(read: Boolean, after: Long, limit: Long): List<UpdatesWithRelations>
 
+    suspend fun awaitFeedChapterIds(after: Long, query: String, hideExcludedScanlators: Boolean): List<Long>
+
     fun subscribeAll(
         after: Long,
         limit: Long,

@@ -65,6 +65,22 @@ class NekoBackupMapperTest {
     }
 
     @Test
+    fun `a MangaDex address that ends in a slash is restored without it`() {
+        val mangaDex = 2499283573021220255L
+        val reference = BackupMergedMangaReference(mangaSourceId = mangaDex, mangaUrl = "/manga/a/")
+        val result = NekoBackupMapper.migrate(
+            listOf(
+                BackupManga(source = mangaDex, url = "/manga/a/", title = "A"),
+                BackupManga(source = MERGED_SOURCE_ID, url = "/merged/", title = "A", mergedMangaReferences = listOf(reference)),
+                BackupManga(source = 5, url = "/manga/b/", title = "B"),
+            ),
+            emptyList(),
+        )
+        assertEquals(listOf("/manga/a", "/merged/", "/manga/b/"), result.manga.map { it.url })
+        assertEquals("/manga/a", result.manga[1].mergedMangaReferences.single().mangaUrl)
+    }
+
+    @Test
     fun `resolved Neko merge creates SY owner children and canonical chapter progress`() {
         val main = BackupChapter(url = "/chapter/id", name = "MD", read = true)
         val merged = BackupChapter(url = "/chapters/id", name = "Other", scanlator = "Weeb Central", lastPageRead = 6)

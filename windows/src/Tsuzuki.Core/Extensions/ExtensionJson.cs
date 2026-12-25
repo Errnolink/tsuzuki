@@ -13,7 +13,7 @@ public sealed record InstalledExtension(
     ContentWarning Warning,
     IReadOnlyList<InstalledSource> Sources);
 
-public sealed record InstalledSource(long Id, string Name, string Lang, bool SupportsLatest, string BaseUrl);
+public sealed record InstalledSource(long Id, string Name, string Lang, bool SupportsLatest, string BaseUrl, bool? Configurable = null);
 
 [JsonSourceGenerationOptions(WriteIndented = true, UseStringEnumConverter = true)]
 [JsonSerializable(typeof(List<ExtensionStore>))]

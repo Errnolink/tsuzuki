@@ -4,9 +4,9 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.unit.dp
 import dev.errnolink.tsuzuki.designsystem.PullDownTriState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -110,10 +110,11 @@ data class LibraryMenuOptionsState(
     val downloadBadge: Boolean = false,
     val unreadBadge: Boolean = true,
     val localBadge: Boolean = true,
-    val languageBadge: Boolean = true,
+    val languageBadge: Boolean = false,
     val useLangIcon: Boolean = true,
-    val sourceBadge: Boolean = true,
+    val sourceBadge: Boolean = false,
     val continueReadingButton: Boolean = false,
+    val separatePlayButton: Boolean = false,
     val progressRing: Boolean = true,
     val showHiddenCategories: Boolean = false,
 )
@@ -121,7 +122,8 @@ data class LibraryMenuOptionsState(
 private val LibraryMenuOptionsDefaults = LibraryMenuOptionsState()
 
 fun libraryOptionsAtDefaults(state: LibraryMenuOptionsState): Boolean =
-    state.copy(trackedStates = state.trackedStates.filter { it != TriState.DISABLED }) == LibraryMenuOptionsDefaults
+    state.copy(trackedStates = state.trackedStates.filter { it != TriState.DISABLED }) ==
+        LibraryMenuOptionsDefaults
 
 enum class LibraryTopRowCollapseState {
     Expanded,
@@ -207,6 +209,33 @@ class ShellTabScrollStates(
 ) {
     fun libraryGridStateFor(categoryId: Long): LazyStaggeredGridState =
         libraryGridStates.getOrPut(categoryId) { LazyStaggeredGridState() }
+
+    companion object {
+        /** Turning the screen makes the activity again; every list opens where it was. */
+        val Saver = listSaver<ShellTabScrollStates, Long>(
+            save = { states ->
+                buildList {
+                    for (list in listOf(states.updatesListState, states.historyListState)) {
+                        add(list.firstVisibleItemIndex.toLong())
+                        add(list.firstVisibleItemScrollOffset.toLong())
+                    }
+                    states.libraryGridStates.forEach { (category, grid) ->
+                        add(category)
+                        add(grid.firstVisibleItemIndex.toLong())
+                        add(grid.firstVisibleItemScrollOffset.toLong())
+                    }
+                }
+            },
+            restore = { saved ->
+                ShellTabScrollStates(
+                    libraryGridStates = saved.drop(4).chunked(3)
+                        .associateTo(mutableMapOf()) { (category, index, offset) -> category to LazyStaggeredGridState(index.toInt(), offset.toInt()) },
+                    updatesListState = LazyListState(saved[0].toInt(), saved[1].toInt()),
+                    historyListState = LazyListState(saved[2].toInt(), saved[3].toInt()),
+                )
+            },
+        )
+    }
 }
 
 val LocalShellTabScrollStates = staticCompositionLocalOf { ShellTabScrollStates() }

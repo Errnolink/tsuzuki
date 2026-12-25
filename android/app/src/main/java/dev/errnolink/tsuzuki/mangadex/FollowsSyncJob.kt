@@ -3,7 +3,6 @@ package dev.errnolink.tsuzuki.mangadex
 
 import android.content.Context
 import android.content.pm.ServiceInfo
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -15,7 +14,13 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import dev.errnolink.tsuzuki.work.holdOnLowBattery
+import dev.errnolink.tsuzuki.work.isHeldByLowBattery
 import eu.kanade.domain.manga.interactor.UpdateManga
+import eu.kanade.domain.track.model.toDomainTrack
+import eu.kanade.tachiyomi.data.track.TrackerManager
+import tachiyomi.domain.track.interactor.GetTracks
+import tachiyomi.domain.track.interactor.InsertTrack
 import exh.md.MangaDexPreferences
 import exh.md.service.MangaDexAuthService
 import exh.md.service.MangaDexFeatureRequests
@@ -27,13 +32,18 @@ import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.util.system.setForegroundSafely
 import eu.kanade.tachiyomi.util.system.workManager
 import tachiyomi.core.common.util.lang.withIOContext
+import tachiyomi.data.DatabaseHandler
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.interactor.SetMangaCategories
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.GetFavorites
 import tachiyomi.domain.manga.interactor.GetManga
+import mihon.domain.source.interactor.UpdateMangaFromRemote
+import tachiyomi.domain.manga.interactor.InsertFlatMetadata
 import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.repository.MergeOriginRepository
+import tachiyomi.domain.merge.MergeUseSwitch
 import java.util.concurrent.TimeUnit
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -44,6 +54,7 @@ class FollowsSyncJob(context: Context, params: WorkerParameters) : CoroutineWork
     private var label = ""
 
     override suspend fun doWork(): Result = withIOContext {
+        if (isHeldByLowBattery()) return@withIOContext Result.retry()
         val manual = inputData.getBoolean(KEY_MANUAL, false)
         val preferences = MangaDexPreferences()
         val source = MdUtil.getEnabledMangaDex(sourceManager = Injekt.get())
@@ -60,7 +71,7 @@ class FollowsSyncJob(context: Context, params: WorkerParameters) : CoroutineWork
         var added = 0
         var favorited = 0
         if (direction == FollowsSyncDirection.PULL || direction == FollowsSyncDirection.BOTH) {
-            val outcome = pull(source, preferences)
+            val outcome = pull(source, preferences, manual)
             added = outcome.addedIds.size
             favorited = outcome.favoritedIds.size
         }
@@ -97,14 +108,16 @@ class FollowsSyncJob(context: Context, params: WorkerParameters) : CoroutineWork
             .setOnlyAlertOnce(true)
             .addAction(0, "Cancel", applicationContext.workManager.createCancelPendingIntent(id))
             .build(),
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
+        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
     )
 
     private suspend fun pull(
         source: eu.kanade.tachiyomi.source.online.all.MangaDex,
         preferences: MangaDexPreferences,
+        manual: Boolean,
     ): FollowsPullOutcome {
-        val follows = source.fetchAllFollows().map { (manga, metadata) ->
+        val remote = source.fetchAllFollows()
+        val follows = remote.map { (manga, metadata) ->
             MangaDexFollow(manga.url, manga.title, FollowStatus.fromLong((metadata.followStatus ?: 0).toLong()))
         }
         val selectedStatuses = preferences.followsPullStatuses().get()
@@ -117,12 +130,25 @@ class FollowsSyncJob(context: Context, params: WorkerParameters) : CoroutineWork
         val updateManga = Injekt.get<UpdateManga>()
         val networkToLocalManga = Injekt.get<NetworkToLocalManga>()
         val setMangaCategories = Injekt.get<SetMangaCategories>()
+        val database = Injekt.get<DatabaseHandler>()
+        val mergeOriginRepository = runCatching { Injekt.get<MergeOriginRepository>() }.getOrNull()
 
-        return pullFollowsToLibrary(
+        val outcome = pullFollowsToLibrary(
             follows = follows,
             selectedStatuses = selectedStatuses,
             defaultCategoryId = defaultCategoryId,
-            findManga = { url -> getManga.await(url, source.id)?.let { it.id to it.favorite } },
+            findManga = { url ->
+                val liveOwner = if (MergeUseSwitch.enabled) {
+                    mergeOriginRepository?.getLiveOriginByKey(source.id, url)?.mangaId?.let { getManga.await(it) }
+                } else {
+                    null
+                }
+                val manga = liveOwner ?: getManga.await(url, source.id)
+                manga?.let { m ->
+                    val inLibrary = m.favorite || database.awaitOneOrNull { mergedQueries.activeParent(m.id) } != null
+                    m.id to inLibrary
+                }
+            },
             insertFavorite = { url, title ->
                 networkToLocalManga(
                     Manga.create().copy(
@@ -139,6 +165,23 @@ class FollowsSyncJob(context: Context, params: WorkerParameters) : CoroutineWork
             assignCategory = { id, categoryId -> setMangaCategories.await(id, listOf(categoryId)) },
             onProgress = ::reportProgress,
         )
+        if (manual) {
+            val refresh = Injekt.get<UpdateMangaFromRemote>()
+            val insertMetadata = Injekt.get<InsertFlatMetadata>()
+            remote.forEachIndexed { index, (networkManga, metadata) ->
+                if (follows[index].status !in selectedStatuses) return@forEachIndexed
+                val liveOwner = if (MergeUseSwitch.enabled) {
+                    mergeOriginRepository?.getLiveOriginByKey(source.id, networkManga.url)?.mangaId?.let { getManga.await(it) }
+                } else {
+                    null
+                }
+                val manga = liveOwner ?: getManga.await(networkManga.url, source.id) ?: return@forEachIndexed
+                refresh(manga = manga, manualFetch = true)
+                metadata.mangaId = manga.id
+                insertMetadata.await(metadata)
+            }
+        }
+        return outcome
     }
 
     private suspend fun push(source: eu.kanade.tachiyomi.source.online.all.MangaDex): Int {
@@ -156,6 +199,13 @@ class FollowsSyncJob(context: Context, params: WorkerParameters) : CoroutineWork
             library = library,
             remoteStatuses = remoteStatuses,
             push = { uuid, status -> source.updateFollowStatus(uuid, status) },
+            savePushed = { id, status ->
+                val track = Injekt.get<GetTracks>().await(id).firstOrNull { it.trackerId == TrackerManager.MDLIST }
+                    ?: Injekt.get<GetManga>().await(id)?.let { manga ->
+                        Injekt.get<TrackerManager>().mdList.createInitialTracker(manga).toDomainTrack(idRequired = false)
+                    }
+                if (track != null) Injekt.get<InsertTrack>().await(track.copy(status = status.long))
+            },
             onProgress = ::reportProgress,
         )
     }
@@ -192,14 +242,10 @@ class FollowsSyncJob(context: Context, params: WorkerParameters) : CoroutineWork
             }
             context.workManager.enqueueUniquePeriodicWork(
                 PERIODIC_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 PeriodicWorkRequestBuilder<FollowsSyncJob>(24, TimeUnit.HOURS)
-                    .setConstraints(
-                        Constraints(
-                            requiredNetworkType = NetworkType.CONNECTED,
-                            requiresBatteryNotLow = true,
-                        ),
-                    )
+                    .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))
+                    .holdOnLowBattery()
                     .build(),
             )
         }

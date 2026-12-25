@@ -25,7 +25,8 @@ public sealed record MangaAttributes(
     [property: JsonPropertyName("contentRating")] string? ContentRating,
     [property: JsonPropertyName("publicationDemographic")] string? PublicationDemographic,
     [property: JsonPropertyName("status")] string? Status,
-    [property: JsonPropertyName("tags")] IReadOnlyList<MangaRelationship> Tags);
+    [property: JsonPropertyName("tags")] IReadOnlyList<MangaRelationship> Tags,
+    [property: JsonPropertyName("links"), JsonConverter(typeof(EmptyArrayDictionaryConverter<string>))] IReadOnlyDictionary<string, string>? Links = null);
 
 public sealed record MangaRelationship(
     [property: JsonPropertyName("id")] string Id,
@@ -152,20 +153,6 @@ public sealed class EmptyArrayDictionaryConverter<TValue> : JsonConverter<IReadO
 public sealed record AggregateChapter(
     [property: JsonPropertyName("chapter")] string? Chapter);
 
-public sealed record MangaStatisticsResponse(
-    [property: JsonPropertyName("statistics")] IReadOnlyDictionary<string, MangaStatisticsEntry> Statistics);
-
-public sealed record MangaStatisticsEntry(
-    [property: JsonPropertyName("rating")] MangaRating? Rating,
-    [property: JsonPropertyName("follows")] long Follows,
-    [property: JsonPropertyName("comments")] MangaComments? Comments);
-
-public sealed record MangaRating(
-    [property: JsonPropertyName("bayesian")] double Bayesian);
-
-public sealed record MangaComments(
-    [property: JsonPropertyName("chapter")] long? Chapter,
-    [property: JsonPropertyName("repliesCount")] long? RepliesCount);
 
 public sealed record ImageReport(
     [property: JsonPropertyName("url")] string Url,

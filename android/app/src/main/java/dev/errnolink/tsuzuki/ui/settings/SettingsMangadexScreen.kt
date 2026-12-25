@@ -8,6 +8,7 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import android.content.Context
 import eu.kanade.presentation.more.settings.screen.SearchableSettings
 
+import exh.md.handlers.MangaDexDynamicCovers
 import exh.md.MangaDexPreferences
 import exh.md.utils.MdLang
 import tachiyomi.core.common.preference.AndroidPreferenceStore
@@ -23,25 +24,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.unit.dp
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.presentation.more.settings.Preference
-import eu.kanade.tachiyomi.R
-import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
 import eu.kanade.tachiyomi.source.online.all.MangaDex
 import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toast
 import exh.md.utils.MdConstants
 import exh.md.utils.MdUtil
+import kotlinx.coroutines.Dispatchers
 import kotlinx.collections.immutable.toImmutableMap
 import logcat.LogPriority
 import tachiyomi.core.common.util.lang.launchIO
-import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
@@ -50,6 +47,7 @@ import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import kotlinx.coroutines.withContext
 
 object TsuzukiSettingsMangadexScreen : SearchableSettings {
     @Suppress("unused")
@@ -100,6 +98,8 @@ object TsuzukiSettingsMangadexScreen : SearchableSettings {
         "blocked_uploaders",
         "mangadex_dynamic_covers",
         "mangadex_cover_quality",
+        "mangadex_follows_sync_enabled",
+        "mangadex_follows_pull_statuses",
         "mangadex_auto_track_services",
         "mangadex_auto_track_ratings",
     )
@@ -150,7 +150,10 @@ object TsuzukiSettingsMangadexScreen : SearchableSettings {
                     title = "Cover quality",
                     subtitle = "%s",
                 ),
-                Preference.PreferenceItem.SwitchPreference(parity.dynamicCovers(), "Dynamic volume covers", "Use artwork from the last-read volume. Manually selected covers take priority."),
+                Preference.PreferenceItem.SwitchPreference(parity.dynamicCovers(), "Dynamic volume covers", "Use artwork from the last-read volume. Manually selected covers take priority.") { on ->
+                    if (!on) withContext(Dispatchers.IO) { MangaDexDynamicCovers.shared.restoreAll() }
+                    true
+                },
             ) + dataSaver + enforce443,
         )
 
@@ -204,11 +207,9 @@ object TsuzukiSettingsMangadexScreen : SearchableSettings {
                 ),
                 Preference.PreferenceItem.TextPreference(
                     title = "Push reading status now",
-                    subtitle = "Follow library titles on MangaDex as Reading",
+                    subtitle = "Mark unfollowed library titles as Reading on MangaDex",
                     onClick = { FollowsSyncJob.startNow(context, FollowsSyncJob.DIRECTION_PUSH) },
                 ),
-                syncMangaDexIntoThis(sourcePreferences),
-                syncLibraryToMangaDex(),
                 Preference.PreferenceItem.ListPreference(
                     parity.autoAddToLibrary(),
                     mapOf(0 to "Do not follow automatically", 1 to "Plan to read", 2 to "On hold", 3 to "Reading").toImmutableMap(),
@@ -326,7 +327,6 @@ object TsuzukiSettingsMangadexScreen : SearchableSettings {
             content = {
                 GroupedRow(
                     title = mdex.name + " Login",
-                    divider = false,
                     leading = {
                         Image(
                             imageVector = TsuzukiIcons.Users,
@@ -398,80 +398,5 @@ object TsuzukiSettingsMangadexScreen : SearchableSettings {
         }
     }
 
-    @Composable
-    fun SyncMangaDexDialog(
-        onDismissRequest: () -> Unit,
-        onSelectionConfirmed: (List<String>) -> Unit,
-    ) {
-        val resources = LocalResources.current
-        val items = remember(resources) {
-            resources.getStringArray(R.array.md_follows_options)
-                .drop(1)
-        }
-        val selection = remember {
-            List(items.size) { index ->
-                index == 0 || index == 5
-            }.toMutableStateList()
-        }
-        MultiChoiceSheet(
-            visible = true,
-            title = stringResource(SYMR.strings.mangadex_sync_follows_to_library),
-            doneLabel = stringResource(MR.strings.action_ok),
-            onDone = { onSelectionConfirmed(items.filterIndexed { index, _ -> selection[index] }) },
-            options = items.mapIndexed { index, followOption ->
-                Triple(followOption, selection.getOrNull(index) ?: false) { checked ->
-                    selection[index] = checked
-                }
-            },
-            onDismissRequest = onDismissRequest,
-        )
-    }
 
-    @Composable
-    fun syncMangaDexIntoThis(sourcePreferences: SourcePreferences): Preference.PreferenceItem.TextPreference {
-        val context = LocalContext.current
-        val scope = rememberCoroutineScope()
-        var dialogOpen by remember { mutableStateOf(false) }
-        if (dialogOpen) {
-            SyncMangaDexDialog(
-                onDismissRequest = { dialogOpen = false },
-                onSelectionConfirmed = { items ->
-                    dialogOpen = false
-                    val options = context.resources.getStringArray(R.array.md_follows_options).drop(1)
-                    sourcePreferences.mangadexSyncToLibraryIndexes().set(
-                        items.mapNotNull { item -> options.indexOf(item).takeIf { it >= 0 }?.let { (it + 1).toString() } }.toSet(),
-                    )
-                    scope.launchNonCancellable {
-                        LibraryUpdateJob.startNow(
-                            context,
-                            target = LibraryUpdateJob.Target.SYNC_FOLLOWS,
-                        )
-                    }
-                },
-            )
-        }
-        return Preference.PreferenceItem.TextPreference(
-            title = stringResource(SYMR.strings.mangadex_sync_follows_to_library),
-            subtitle = stringResource(SYMR.strings.mangadex_sync_follows_to_library_summary),
-            onClick = { dialogOpen = true },
-        )
-    }
-
-    @Composable
-    fun syncLibraryToMangaDex(): Preference.PreferenceItem.TextPreference {
-        val context = LocalContext.current
-        val scope = rememberCoroutineScope()
-        return Preference.PreferenceItem.TextPreference(
-            title = stringResource(SYMR.strings.mangadex_push_favorites_to_mangadex),
-            subtitle = stringResource(SYMR.strings.mangadex_push_favorites_to_mangadex_summary),
-            onClick = {
-                scope.launchNonCancellable {
-                    LibraryUpdateJob.startNow(
-                        context,
-                        target = LibraryUpdateJob.Target.PUSH_FAVORITES,
-                    )
-                }
-            },
-        )
-    }
 }

@@ -14,8 +14,8 @@ public sealed partial class HistoryPage : ListRowPage
     public HistoryPage() : this(new AutoSuggestBox
     {
         PlaceholderText = "Search history",
-        Width = 280,
-        QueryIcon = new SymbolIcon(Symbol.Find),
+        Width = Tz.Measure.Menu,
+        QueryIcon = ShellTheme.Glyph(Icons.Search),
     })
     {
     }
@@ -53,11 +53,11 @@ public sealed partial class HistoryPage : ListRowPage
         var searching = query.Length > 0 && history.Count > 0;
         Show(groups,
             history.Count == 0 ? string.Empty : $"{titles:N0} {(titles == 1 ? "title" : "titles")} read recently",
-            searching ? "\uE721" : "\uE81C",
+            searching ? Icons.Search : Icons.History,
             searching ? "No matches" : "Nothing read yet",
             searching
                 ? $"Nothing in your history matches \u201c{query}\u201d."
-                : "Chapters you read here or on your phone show up here.");
+                : "Chapters you read show up here.");
     }
 
     private static ListRowItem Row(HistoryEntry entry)
@@ -66,8 +66,8 @@ public sealed partial class HistoryPage : ListRowPage
         var page = entry.LastPageRead + 1;
         var subtitle = entry.LastPageRead <= 0
             ? chapter
-            : entry.PageCount is int total and > 0 ? $"{chapter} · page {page}/{total}" : $"{chapter} · page {page}";
+            : entry.PageCount is int total and > 0 ? $"{chapter}, page {page}/{total}" : $"{chapter}, page {page}";
         return new ListRowItem(entry.MangaId, entry.ChapterId, entry.LastPageRead, entry.Title, subtitle,
-            RowFormat.Time(entry.LastReadAt), entry.ThumbnailUrl, entry.Source, false, "Resume", []);
+            RowFormat.Time(entry.LastReadAt), entry.ThumbnailUrl, entry.CoverSource, false, "Resume", []);
     }
 }

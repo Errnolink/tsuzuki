@@ -13,19 +13,8 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -42,12 +31,6 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.errnolink.tsuzuki.designsystem.InsetGroupedList
 import dev.errnolink.tsuzuki.designsystem.PillButton
-import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
-import dev.errnolink.tsuzuki.designsystem.Check
-import dev.errnolink.tsuzuki.designsystem.TsuzukiSpacing
-import dev.errnolink.tsuzuki.designsystem.TsuzukiText
-import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
-import dev.errnolink.tsuzuki.ui.settings.GroupDivider
 import eu.kanade.presentation.util.rememberRequestPackageInstallsPermissionState
 import eu.kanade.tachiyomi.util.system.launchRequestPackageInstallsPermission
 import tachiyomi.i18n.MR
@@ -82,17 +65,15 @@ internal class PermissionStep : OnboardingStep {
                     } else {
                         true
                     }
-                    batteryGranted = context.getSystemService<PowerManager>()!!
-                        .isIgnoringBatteryOptimizations(context.packageName)
+                    batteryGranted = context.getSystemService<PowerManager>()
+                        ?.isIgnoringBatteryOptimizations(context.packageName)
+                        ?: true
                     // KMK -->
                     externalStoragePermissionGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) ==
                             PackageManager.PERMISSION_GRANTED
-                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) ==
-                            PackageManager.PERMISSION_GRANTED
                     } else {
-                        context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                        context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) ==
                             PackageManager.PERMISSION_GRANTED
                     }
                     // KMK <--
@@ -143,49 +124,24 @@ internal class PermissionStep : OnboardingStep {
             )
 
             // KMK -->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val permissionRequester = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.RequestPermission(),
-                    onResult = {
-                        // no-op. resulting checks is being done on resume
-                    },
-                )
-                PermissionRow(
-                    title = stringResource(KMR.strings.onboarding_permission_external_storage),
-                    subtitle = stringResource(KMR.strings.onboarding_permission_external_storage_description),
-                    granted = externalStoragePermissionGranted,
-                    onButtonClick = { permissionRequester.launch(Manifest.permission.READ_MEDIA_IMAGES) },
-                    divider = false,
-                )
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val permissionRequester = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.RequestPermission(),
-                    onResult = {
-                        // no-op. resulting checks is being done on resume
-                    },
-                )
-                PermissionRow(
-                    title = stringResource(KMR.strings.onboarding_permission_external_storage),
-                    subtitle = stringResource(KMR.strings.onboarding_permission_writing_external_storage_description),
-                    granted = externalStoragePermissionGranted,
-                    onButtonClick = { permissionRequester.launch(Manifest.permission.READ_EXTERNAL_STORAGE) },
-                    divider = false,
-                )
-            } else {
-                val permissionRequester = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.RequestPermission(),
-                    onResult = {
-                        // no-op. resulting checks is being done on resume
-                    },
-                )
-                PermissionRow(
-                    title = stringResource(KMR.strings.onboarding_permission_external_storage),
-                    subtitle = stringResource(KMR.strings.onboarding_permission_writing_external_storage_description),
-                    granted = externalStoragePermissionGranted,
-                    onButtonClick = { permissionRequester.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE) },
-                    divider = false,
-                )
+            val (extPermission, extDescriptionRes) = when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                    Manifest.permission.READ_MEDIA_IMAGES to KMR.strings.onboarding_permission_external_storage_description
+                else ->
+                    Manifest.permission.READ_EXTERNAL_STORAGE to KMR.strings.onboarding_permission_writing_external_storage_description
             }
+            val externalStorageRequester = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission(),
+                onResult = {
+                    // no-op. resulting checks is being done on resume
+                },
+            )
+            PermissionRow(
+                title = stringResource(KMR.strings.onboarding_permission_external_storage),
+                subtitle = stringResource(extDescriptionRes),
+                granted = externalStoragePermissionGranted,
+                onButtonClick = { externalStorageRequester.launch(extPermission) },
+            )
             // KMK <--
         }
     }
@@ -196,12 +152,10 @@ internal class PermissionStep : OnboardingStep {
         subtitle: String,
         granted: Boolean,
         onButtonClick: () -> Unit,
-        divider: Boolean = true,
     ) {
         GroupedRow(
             title = title,
             subtitle = subtitle,
-            divider = divider,
             trailing = {
                 if (granted) {
                     Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { TsuzukiCheckMark() }

@@ -24,6 +24,12 @@ interface CategoryRepository {
 
     suspend fun updatePartial(updates: List<CategoryUpdate>)
 
+    /** Null is the tag. */
+    suspend fun setIcon(categoryId: Long, icon: String?)
+
+    /** Titles of the library in each category; a category without any is left out. */
+    fun getTitleCountsAsFlow(): Flow<Map<Long, Int>>
+
     suspend fun updateAllFlags(flags: Long?)
 
     suspend fun delete(categoryId: Long)

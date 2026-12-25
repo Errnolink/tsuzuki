@@ -3,8 +3,6 @@ package dev.errnolink.tsuzuki.ui.settings
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxWidth
 import dev.errnolink.tsuzuki.designsystem.PillButton
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.ui.unit.dp
 
 import android.content.Context
 import androidx.compose.runtime.Composable
@@ -17,7 +15,6 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.domain.sync.models.SyncSettings
-import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.backup.create.BackupOptions
 import eu.kanade.tachiyomi.data.sync.SyncDataJob
@@ -27,7 +24,6 @@ import kotlinx.coroutines.DelicateCoroutinesApi
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.sy.SYMR
-import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -74,7 +70,7 @@ class TsuzukiSyncSettingsSelector : Screen() {
         state: SyncSettingsSelectorModel.State,
         model: SyncSettingsSelectorModel,
     ) {
-        options.forEachIndexed { index, option ->
+        options.forEach { option ->
             SettingsOptionRow(
                 label = stringResource(option.label),
                 checked = option.getter(state.options),
@@ -82,7 +78,6 @@ class TsuzukiSyncSettingsSelector : Screen() {
                     model.toggle(option.setter, it)
                 },
                 enabled = option.enabled(state.options),
-                divider = index < options.lastIndex,
             )
         }
     }

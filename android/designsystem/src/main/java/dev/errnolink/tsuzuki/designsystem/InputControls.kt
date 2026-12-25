@@ -79,8 +79,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
@@ -88,7 +88,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -101,6 +100,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -313,15 +313,17 @@ fun DrawScope.drawSliderLens(
     rest: Color,
     knob: Color,
     darkGlass: Boolean,
+    /** Length of the bar the lens grows out of. */
+    bar: Dp = 32.dp,
 ) {
     val l = lens.coerceIn(0f, 1f)
     if (l <= 0.02f) return
     val barW = 2.dp.toPx()
-    val barH = 32.dp.toPx()
+    val barH = bar.toPx()
     val curW = barW * (1f - l) + 44.dp.toPx() * l
     val curH = barH * (1f - l) + 30.dp.toPx() * l
     val topLeft = Offset(centre.x - curW / 2f, centre.y - curH / 2f)
-    val pillRadius = CornerRadius(curH / 2f)
+    val pillRadius = CornerRadius(controlCorner(curH))
     val shellAlpha = (l / 0.35f).coerceIn(0f, 1f)
 
     drawRoundRect(
@@ -390,6 +392,10 @@ private val SelectorIconTrackHeight = 56.dp
 private val SelectorInset = 3.dp
 private val SelectorOverdrag = 14.dp
 
+/** The corner of a drawn control of this height, in px: half of it for a capsule. */
+private fun Density.controlCorner(height: Float): Float =
+    TsuzukiCorners.pill.topStart.toPx(Size(height, height), this).coerceAtMost(height / 2f)
+
 /** A fixed rounded rect as a Shape, for the tinted-copy clip that follows the lens each frame. */
 private class LensRectShape(val rect: RoundRect) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
@@ -401,7 +407,7 @@ private fun SegmentBadge(count: Int) {
     val colors = TsuzukiTheme.colors
     Box(
         Modifier
-            .clip(CircleShape)
+            .clip(TsuzukiCorners.pill)
             .background(colors.accent)
             .heightIn(min = 16.dp)
             .defaultMinSize(minWidth = 16.dp)
@@ -426,6 +432,16 @@ internal fun lerpDp(start: Dp, stop: Dp, fraction: Float): Dp = start + (stop - 
  * recorded into a private backdrop, so it behaves the same on glass pages and plain ones. With
  * [icons], each segment shows its icon above a short label (56 dp tall).
  */
+internal fun clampSelectedSegmentIndex(selectedIndex: Int, optionCount: Int): Int? =
+    if (optionCount <= 0) null else selectedIndex.coerceIn(0, optionCount - 1)
+
+internal enum class SegmentGestureDirection { Pending, Horizontal, Vertical }
+
+internal fun segmentGestureDirection(horizontal: Float, vertical: Float, slop: Float): SegmentGestureDirection {
+    if (maxOf(kotlin.math.abs(horizontal), kotlin.math.abs(vertical)) <= slop) return SegmentGestureDirection.Pending
+    return if (kotlin.math.abs(vertical) > kotlin.math.abs(horizontal)) SegmentGestureDirection.Vertical else SegmentGestureDirection.Horizontal
+}
+
 @Composable
 fun SegmentedControl(
     options: List<String>,
@@ -435,7 +451,7 @@ fun SegmentedControl(
     badges: List<Int?> = emptyList(),
     icons: List<ImageVector> = emptyList(),
 ) {
-    require(options.isNotEmpty() && selectedIndex in options.indices)
+    val clampedSelectedIndex = clampSelectedSegmentIndex(selectedIndex, options.size) ?: return
     require(icons.isEmpty() || icons.size == options.size)
     val colors = TsuzukiTheme.colors
     val reduced = TsuzukiTheme.motion.reduced
@@ -454,7 +470,7 @@ fun SegmentedControl(
     var pressed by remember { mutableStateOf(false) }
     var seeded by remember { mutableStateOf(false) }
     // The gesture detector and the draw lambdas outlive recompositions: read through these.
-    val currentSelected by rememberUpdatedState(selectedIndex)
+    val currentSelected by rememberUpdatedState(clampedSelectedIndex)
     val currentOnSelect by rememberUpdatedState(onSelect)
 
     val insetPx = with(density) { SelectorInset.toPx() }
@@ -471,6 +487,7 @@ fun SegmentedControl(
     fun indexAt(x: Float, widthPx: Float) = segmentIndexAt(x, widthPx, options.size, insetPx, rtl)
 
     /** The pill / lens rect in the control's px frame, squash and stretch along the motion in. */
+    val lensDensity = LocalDensity.current
     fun lensRect(widthPx: Float, heightPx: Float): RoundRect {
         val l = lift.value
         val stretch = lensSpeedStretch(pill.velocity, maxStretchSpeedPx) * SelectionLensSpec.MaxStretch
@@ -482,7 +499,7 @@ fun SegmentedControl(
             (1f + (liftScaleY - 1f) * l) * (1f - SelectionLensSpec.StretchHeightLoss * stretch)
         val cy = heightPx / 2f
         val cx = pill.position
-        return RoundRect(cx - halfW, cy - halfH, cx + halfW, cy + halfH, CornerRadius(halfH))
+        return RoundRect(cx - halfW, cy - halfH, cx + halfW, cy + halfH, CornerRadius(with(lensDensity) { controlCorner(2f * halfH) }))
     }
 
     BoxWithConstraints(
@@ -516,7 +533,9 @@ fun SegmentedControl(
                         }
                     }
                     var slopTotal = 0f
+                    var verticalTotal = 0f
                     var lastX = down.position.x
+                    var lastY = down.position.y
                     val slop = viewConfiguration.touchSlop
                     while (true) {
                         val event = awaitPointerEvent()
@@ -540,14 +559,20 @@ fun SegmentedControl(
                             change.consume()
                         } else {
                             slopTotal += change.position.x - lastX
+                            val verticalDelta = change.position.y - lastY
+                            verticalTotal += verticalDelta
                             lastX = change.position.x
-                            if (abs(slopTotal) > slop) {
-                                claimed = true
-                                change.consume()
-                                // Without a lens the pill still chases the finger once committed.
-                                if (!reduced && !lensLive) {
-                                    pill.follow(lensFollowTarget(change.position.x + grabOffset, centerOf(0, w), centerOf(options.lastIndex, w), overdragPx))
+                            lastY = change.position.y
+                            when (segmentGestureDirection(slopTotal, verticalTotal, slop)) {
+                                SegmentGestureDirection.Vertical -> break
+                                SegmentGestureDirection.Horizontal -> {
+                                    claimed = true
+                                    change.consume()
+                                    if (!reduced && !lensLive) {
+                                        pill.follow(lensFollowTarget(change.position.x + grabOffset, centerOf(0, w), centerOf(options.lastIndex, w), overdragPx))
+                                    }
                                 }
+                                SegmentGestureDirection.Pending -> Unit
                             }
                         }
                     }
@@ -603,8 +628,8 @@ fun SegmentedControl(
         }
 
         // External selection changes (and first placement) move the pill; a held lens is not yanked.
-        LaunchedEffect(selectedIndex, options.size, rtl, cellPx) {
-            val target = centerOf(selectedIndex, cellPx * options.size)
+        LaunchedEffect(clampedSelectedIndex, options.size, rtl, cellPx) {
+            val target = centerOf(clampedSelectedIndex, cellPx * options.size)
             if (!seeded) {
                 pill.snapTo(target)
                 seeded = true
@@ -618,18 +643,18 @@ fun SegmentedControl(
         fun SegmentRow(selectedLayer: Boolean, a11y: Boolean) {
             Row(Modifier.fillMaxSize().then(if (a11y) Modifier.selectableGroup() else Modifier)) {
                 options.forEachIndexed { index, label ->
-                    val weight = if (selectedLayer || index == selectedIndex) FontWeight.SemiBold else FontWeight.Medium
+                    val weight = if (selectedLayer || index == clampedSelectedIndex) FontWeight.SemiBold else FontWeight.Medium
                     val tint = if (selectedLayer) selectedLabelColor else labelColor
                     var segment = Modifier.weight(1f).fillMaxHeight()
                     if (a11y) {
                         segment = segment.semantics(mergeDescendants = true) {
                             role = Role.RadioButton
-                            selected = index == selectedIndex
+                            selected = index == clampedSelectedIndex
                             onClick(label = label) {
                                 currentOnSelect(index)
                                 true
                             }
-                        }
+                        }.worksWithKeys(press = { currentOnSelect(index) })
                     }
                     Box(
                         segment.padding(horizontal = if (icons.isEmpty()) 10.dp else 2.dp),
@@ -675,7 +700,7 @@ fun SegmentedControl(
                         trackColor,
                         topLeft = Offset(0f, trackTop),
                         size = Size(size.width, trackHpx),
-                        cornerRadius = CornerRadius(trackHpx / 2f),
+                        cornerRadius = CornerRadius(controlCorner(trackHpx)),
                     )
                     val rest = if (lensLive) 1f - lift.value else 1f
                     if (seeded && rest > 0.001f) {
@@ -684,13 +709,13 @@ fun SegmentedControl(
                             Color.Black.copy(alpha = (if (colors.isDark) 0.20f else 0.08f) * rest),
                             topLeft = Offset(r.left, r.top + 1.dp.toPx()),
                             size = Size(r.width, r.height),
-                            cornerRadius = CornerRadius(r.height / 2f),
+                            cornerRadius = CornerRadius(controlCorner(r.height)),
                         )
                         drawRoundRect(
                             pillColor.copy(alpha = pillColor.alpha * rest),
                             topLeft = Offset(r.left, r.top),
                             size = Size(r.width, r.height),
-                            cornerRadius = CornerRadius(r.height / 2f),
+                            cornerRadius = CornerRadius(controlCorner(r.height)),
                         )
                         drawGlassRim(colors.isDark, 0.35f * rest, Offset(r.left, r.top), Size(r.width, r.height))
                     }
@@ -704,7 +729,8 @@ fun SegmentedControl(
                         shape = LensRectShape(lensRect(size.width, size.height))
                         clip = true
                     }
-                    .semantics { invisibleToUser() },
+                    // Only the row below names the segments; this copy is paint.
+                    .clearAndSetSemantics {},
             ) {
                 SegmentRow(selectedLayer = true, a11y = false)
             }
@@ -764,6 +790,8 @@ internal fun SearchFieldCore(
     fieldPadding: PaddingValues = PaddingValues(vertical = 12.dp),
     trailing: (@Composable RowScope.() -> Unit)? = null,
     trailingAfterClear: Boolean = true,
+    /** The × inside the field; without it something beside the field clears the text. */
+    clearInside: Boolean = true,
 ) {
     val colors = TsuzukiTheme.colors
     val reduced = TsuzukiTheme.motion.reduced
@@ -801,7 +829,11 @@ internal fun SearchFieldCore(
         KasaneSprings.fastSpatial(reduced),
         label = "Search clear scale",
     )
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         TsuzukiIcon(
             TsuzukiIcons.Search,
             null,
@@ -826,13 +858,20 @@ internal fun SearchFieldCore(
             keyboardActions = KeyboardActions(onSearch = { onSearch?.invoke(); focusManager.clearFocus() }),
             decorationBox = { inner ->
                 Box {
-                    if (draft.text.isEmpty()) TsuzukiText(placeholder, color = colors.secondary, maxLines = 1)
+                    if (draft.text.isEmpty()) {
+                        // With the × beside it the field can be narrow: the hint gets a little smaller before it is cut.
+                        val size = TsuzukiTheme.typography.body.fontSize
+                        TsuzukiText(
+                            placeholder, color = colors.secondary, maxLines = 1,
+                            autoSize = if (clearInside) null else TextAutoSize.StepBased(size * 0.7f, size, 0.25.sp),
+                        )
+                    }
                     inner()
                 }
             },
         )
         if (!trailingAfterClear) trailing?.invoke(this)
-        Box(
+        if (clearInside) Box(
             Modifier.graphicsLayer {
                 alpha = clearAlpha
                 scaleX = clearScale
@@ -916,7 +955,7 @@ fun SearchField(
     val fieldFill = androidx.compose.ui.graphics.lerp(colors.grouped, colors.elevated, focusFraction)
     val fieldModifier = Modifier
         .heightIn(min = TsuzukiSpacing.touchTarget)
-        .clip(CircleShape)
+        .clip(TsuzukiCorners.pill)
         .background(fieldFill)
         .drawBehind {
             if (focusFraction > 0.02f) {
@@ -925,7 +964,7 @@ fun SearchField(
                     colors.accent.copy(alpha = focusFraction * 0.9f),
                     topLeft = Offset(stroke / 2f, stroke / 2f),
                     size = Size((size.width - stroke).coerceAtLeast(0f), (size.height - stroke).coerceAtLeast(0f)),
-                    cornerRadius = CornerRadius(size.minDimension / 2f),
+                    cornerRadius = CornerRadius(controlCorner(size.minDimension)),
                     style = Stroke(stroke),
                 )
             }
@@ -1002,6 +1041,7 @@ fun SliderRow(
     startLabel: String? = null,
     endLabel: String? = null,
     showHeader: Boolean = true,
+    onChangeFinished: ((Int) -> Unit)? = null,
 ) {
     val colors = TsuzukiTheme.colors
     val motion = TsuzukiTheme.motion
@@ -1025,10 +1065,12 @@ fun SliderRow(
     var dragging by remember { mutableStateOf(false) }
     var pressed by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(fractionOf(value)) }
+    var dragValue by remember { mutableStateOf(value) }
     val scope = rememberCoroutineScope()
     // The gesture handlers outlive recompositions between key resets: they read the live slider.
     val currentValue by rememberUpdatedState(value)
     val currentOnChange by rememberUpdatedState(onChange)
+    val currentOnChangeFinished by rememberUpdatedState(onChangeFinished)
 
     // The finger owns the value while dragging; otherwise the drawn value travels to the target on
     // a spring (tap on the track, keyboard steps and setProgress all go through here).
@@ -1092,20 +1134,32 @@ fun SliderRow(
                     if (!enabled) disabled()
                     setProgress { target ->
                         if (enabled) {
-                            onChange(sliderValueAt(target, first, last, step))
+                            val targetValue = sliderValueAt(target, first, last, step)
+                            onChange(targetValue)
+                            currentOnChangeFinished?.invoke(targetValue)
                         }
                         enabled
                     }
                 }
+                .worksWithKeys(enabled, step = { by ->
+                    val next = sliderValueAt(fractionOf(currentValue + by * step), first, last, step)
+                    if (next != currentValue) {
+                        haptics.select()
+                        currentOnChange(next)
+                        currentOnChangeFinished?.invoke(next)
+                    }
+                })
                 .pointerInput(enabled, first, span, step, isRtl, thumbEdgePx) {
                     if (!enabled) return@pointerInput
                     detectTapGestures(
                         onPress = { offset ->
                             pressed = true
                             val f = fractionAtX(offset.x, trackWidth)
-                            currentOnChange(sliderValueAt(f, first, last, step))
-                            tryAwaitRelease()
+                            val tappedValue = sliderValueAt(f, first, last, step)
+                            currentOnChange(tappedValue)
+                            val released = tryAwaitRelease()
                             pressed = false
+                            if (released) currentOnChangeFinished?.invoke(tappedValue)
                         },
                     )
                 }
@@ -1115,15 +1169,18 @@ fun SliderRow(
                         onDragStart = { offset ->
                             val f = fractionAtX(offset.x, trackWidth)
                             dragFraction = f
+                            dragValue = sliderValueAt(f, first, last, step)
                             dragging = true
                         },
                         onDragEnd = {
+                            currentOnChangeFinished?.invoke(dragValue)
                             scope.launch {
                                 animated.snapTo(dragFraction)
                                 dragging = false
                             }
                         },
                         onDragCancel = {
+                            currentOnChangeFinished?.invoke(dragValue)
                             scope.launch {
                                 animated.snapTo(dragFraction)
                                 dragging = false
@@ -1134,7 +1191,9 @@ fun SliderRow(
                         val f = fractionAtX(change.position.x, trackWidth)
                         dragFraction = f
                         val next = sliderValueAt(f, first, last, step)
-                        if (next != currentValue) haptics.select()
+                        // Against the finger's own last step: the owner's value can arrive frames later.
+                        if (next != dragValue) haptics.detent()
+                        dragValue = next
                         currentOnChange(next)
                     }
                 },

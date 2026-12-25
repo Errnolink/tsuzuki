@@ -3,12 +3,7 @@
     <string name="clear_db_exclude_read">Пакідаць творы з прачытанымі раздзеламі</string>
     <string name="author">Аўтар</string>
     <string name="artist">Мастак</string>
-    <string name="action_skip_entry">Не міграваць</string>
-    <string name="action_search_manually">Шукаць уручную</string>
-    <string name="action_migrate_now">Міграваць зараз</string>
-    <string name="action_copy_now">Скапіяваць зараз</string>
     <string name="action_clean_titles">Ачысціць назвы</string>
-    <string name="action_start_reading">Пачаць чытанне</string>
     <string name="action_edit_info">Рэдагаваць зведкі</string>
     <string name="entry_type_manga">Манга</string>
     <string name="entry_type_manhwa">Манхва</string>
@@ -17,11 +12,8 @@
     <string name="entry_type_webtoon">Вэбтун</string>
     <string name="pref_category_all_sources">Усе крыніцы</string>
     <string name="pref_category_eh">E-Hentai</string>
-    <string name="pref_category_fork">Налады форка</string>
     <string name="pref_category_mangadex">MangaDex</string>
     <string name="pref_ehentai_summary">Уваход у E(x)Hentai, сінхранізацыя галерэй</string>
-    <string name="pref_mangadex_summary">Уваход у MangaDex, сінхранізацыя адсочванага</string>
-    <string name="changelog_version">Версія %1$s</string>
     <string name="ehentai_prefs_account_settings">Налады ўліковага запісу E-Hentai</string>
     <string name="enable_exhentai">Уключыць ExHentai</string>
     <string name="requires_login">Патрабуюцца логін</string>
@@ -144,11 +136,4 @@
     <string name="log_minimal_desc">Толькі крытычныя памылкі</string>
     <string name="log_extra_desc">Журналаваць усё</string>
     <string name="log_extreme_desc">Рэжым інспекцыі сеткі</string>
-    <string name="toggle_expand_search_filters">Рэжым інспекцыі сеткі</string>
-    <string name="put_recommends_in_overflow">Рэкамендацыі ў дадатковым меню</string>
-    <string name="put_recommends_in_overflow_summary">Змясціць кнопку «Рэкамендацыі» ў дадатковым меню замест старонкі самога твора</string>
-    <string name="put_merge_in_overflow">Аб’яднанне ў дадатковым меню</string>
-    <string name="put_merge_in_overflow_summary">Змясціць кнопку «Аб’яднанне» ў дадатковым меню замест старонкі самога твора</string>
-    <string name="pref_previews_row_count">Памер сеткі перадпрагляду</string>
-    <string name="pref_category_navbar">Панэль навігацыі</string>
 </resources>

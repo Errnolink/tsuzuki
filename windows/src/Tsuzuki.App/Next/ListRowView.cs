@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -5,6 +7,8 @@ using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Tsuzuki.App.Navigation;
+using Tsuzuki.App.Design;
+using Tsuzuki.Presentation;
 
 namespace Tsuzuki.App.Next;
 
@@ -24,8 +28,11 @@ public sealed partial class ListRowView : GridView
     private static readonly ItemsPanelTemplate PanelTemplate = (ItemsPanelTemplate)XamlReader.Load(
         $"<ItemsPanelTemplate {Presentation}><ItemsWrapGrid Orientation='Horizontal' AreStickyGroupHeadersEnabled='False'/></ItemsPanelTemplate>");
 
-    private static readonly Style HeaderStyle = (Style)XamlReader.Load($"""
+    private static Style HeaderStyle => (Style)XamlReader.Load($"""
         <Style {Presentation} TargetType='GridViewHeaderItem'>
+            <Setter Property='FontSize' Value='{Tz.Type.Body}'/>
+            <Setter Property='FontWeight' Value='SemiBold'/>
+            <Setter Property='Padding' Value='{Tz.Space.Tiny},{Tz.Space.Small},0,{Tz.Space.XSmall}'/>
             <Setter Property='Template'>
                 <Setter.Value>
                     <ControlTemplate TargetType='GridViewHeaderItem'>
@@ -48,6 +55,7 @@ public sealed partial class ListRowView : GridView
         """);
 
     private readonly CollectionViewSource source = new() { IsSourceGrouped = true };
+    private readonly LiveGroups live = [];
     private readonly Dictionary<DependencyObject, ListRow> rowByContainer = [];
     private IReadOnlyList<string> signature = [];
     private int columns = 1;
@@ -61,10 +69,11 @@ public sealed partial class ListRowView : GridView
         ItemTemplate = SlotTemplate;
         ItemsPanel = PanelTemplate;
         ItemContainerStyle = ContainerStyle;
+        ItemContainerTransitions = ListMotion.ItemTransitions();
         GroupStyle.Add(new GroupStyle { HidesIfEmpty = true, HeaderContainerStyle = HeaderStyle });
-        Padding = new Thickness(36, 0, 36, 28);
+        Padding = new Thickness(Tz.Space.PageRegular, 0, Tz.Space.PageRegular, Tz.Space.Section);
         TabNavigation = Microsoft.UI.Xaml.Input.KeyboardNavigationMode.Once;
-        source.Source = new List<ListRowGroup>();
+        source.Source = live;
         ItemsSource = source.View;
         ContainerContentChanging += OnContainerChanging;
         ChoosingGroupHeaderContainer += OnChoosingHeader;
@@ -84,6 +93,12 @@ public sealed partial class ListRowView : GridView
     public event EventHandler<ListRowItem>? SecondaryInvoked;
 
     public string? SecondaryLabel { get; }
+
+    public void ApplyWidthClass(Tsuzuki.Presentation.WidthClass c)
+    {
+        var pad = Tz.Space.Page(c);
+        Padding = new Thickness(pad, 0, pad, Tz.Space.Section);
+    }
 
     public int Count { get; private set; }
 
@@ -114,9 +129,88 @@ public sealed partial class ListRowView : GridView
             return false;
         }
         signature = next;
-        source.Source = groups;
-        ItemsSource = source.View;
+        var current = live.Select(g => new GroupSnapshot<ListRowItem>(g.Key, g.ToList())).ToList();
+        var target = groups.Select(g => new GroupSnapshot<ListRowItem>(g.Key, g.ToList())).ToList();
+        var changes = Tsuzuki.Presentation.GroupedMotion.Patch(current, target, item => item.Signature);
+        var pools = groups.ToDictionary(g => g.Key, g => g.ToLookup(item => item.Signature));
+        var animate = live.Count > 0;
+        if (!animate)
+        {
+            live.Silent = true;
+            foreach (var group in live)
+            {
+                group.Silent = true;
+            }
+        }
+        ApplyChanges(changes, pools);
+        if (!animate)
+        {
+            foreach (var group in live)
+            {
+                group.Silent = false;
+            }
+            live.Silent = false;
+            live.Reset();
+        }
         return true;
+    }
+
+    private void ApplyChanges(IReadOnlyList<Tsuzuki.Presentation.ListChange> changes, Dictionary<string, ILookup<string, ListRowItem>> pools)
+    {
+        foreach (var change in changes)
+        {
+            switch (change.Kind)
+            {
+                case Tsuzuki.Presentation.ListChangeKind.GroupInsert:
+                    live.Insert(Math.Min(change.Index, live.Count), new LiveRowGroup(change.GroupKey));
+                    break;
+                case Tsuzuki.Presentation.ListChangeKind.GroupRemove:
+                    var groupIndex = IndexOfKey(change.GroupKey);
+                    if (groupIndex >= 0)
+                    {
+                        live.RemoveAt(groupIndex);
+                    }
+                    break;
+                case Tsuzuki.Presentation.ListChangeKind.GroupMove:
+                    if (change.FromIndex < live.Count && change.Index < live.Count)
+                    {
+                        live.Move(change.FromIndex, change.Index);
+                    }
+                    break;
+                case Tsuzuki.Presentation.ListChangeKind.ItemAdd:
+                    if (GroupOf(change.GroupKey) is { } addGroup && pools.TryGetValue(change.GroupKey, out var pool) && pool[change.ItemSignature].FirstOrDefault() is { } added && change.Index <= addGroup.Count)
+                    {
+                        addGroup.Insert(change.Index, added);
+                    }
+                    break;
+                case Tsuzuki.Presentation.ListChangeKind.ItemRemove:
+                    if (GroupOf(change.GroupKey) is { } removeGroup && change.Index < removeGroup.Count && removeGroup[change.Index].Signature == change.ItemSignature)
+                    {
+                        removeGroup.RemoveAt(change.Index);
+                    }
+                    break;
+                case Tsuzuki.Presentation.ListChangeKind.ItemMove:
+                    if (GroupOf(change.GroupKey) is { } moveGroup && change.FromIndex < moveGroup.Count && change.Index < moveGroup.Count)
+                    {
+                        moveGroup.Move(change.FromIndex, change.Index);
+                    }
+                    break;
+            }
+        }
+    }
+
+    private LiveRowGroup? GroupOf(string key) => live.FirstOrDefault(g => g.Key == key);
+
+    private int IndexOfKey(string key)
+    {
+        for (var i = 0; i < live.Count; i++)
+        {
+            if (live[i].Key == key)
+            {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private void ApplyLayout()
@@ -128,12 +222,12 @@ public sealed partial class ListRowView : GridView
         var width = Math.Max(0, ActualWidth - Padding.Left - Padding.Right - 1);
         panel.MaximumRowsOrColumns = columns;
         panel.ItemWidth = Math.Floor(width / columns);
-        panel.ItemHeight = ListRow.RowHeight + (columns > 1 ? 8 : 0);
+        panel.ItemHeight = ListRow.RowHeight + (columns > 1 ? Tz.Space.Compact : 0);
     }
 
     private void OnChoosingHeader(ListViewBase sender, ChoosingGroupHeaderContainerEventArgs args)
     {
-        if (args.Group is not ListRowGroup group)
+        if ((args.Group as Microsoft.UI.Xaml.Data.ICollectionViewGroup)?.Group as LiveRowGroup is not { } group)
         {
             return;
         }
@@ -142,7 +236,6 @@ public sealed partial class ListRowView : GridView
             header = new GridViewHeaderItem
             {
                 Style = HeaderStyle,
-                Padding = new Thickness(2, 20, 0, 8),
                 Margin = new Thickness(0),
                 MinHeight = 0,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -150,7 +243,6 @@ public sealed partial class ListRowView : GridView
             };
             args.GroupHeaderContainer = header;
         }
-        header.Content = new TextBlock { Text = group.Key, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] };
         AutomationProperties.SetName(header, group.Key);
         AutomationProperties.SetHeadingLevel(header, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2);
     }
@@ -189,17 +281,17 @@ public sealed partial class ListRowView : GridView
         {
             return;
         }
-        var symbols = (FontFamily)Application.Current.Resources["SymbolThemeFontFamily"];
-        var open = new MenuFlyoutItem { Text = item.ActionLabel, Icon = new FontIcon { Glyph = "\uE768", FontFamily = symbols } };
+        var symbols = (FontFamily)Application.Current.Resources["TzIconFont"];
+        var open = new MenuFlyoutItem { Text = item.ActionLabel, Icon = new FontIcon { Glyph = Icons.Play, FontFamily = symbols } };
         open.Click += (_, _) => Invoke(item);
         menu.Items.Add(open);
         if (SecondaryLabel is { } label && item.UnreadIds.Count > 0)
         {
-            var secondary = new MenuFlyoutItem { Text = label, Icon = new FontIcon { Glyph = "\uE73E", FontFamily = symbols } };
+            var secondary = new MenuFlyoutItem { Text = label, Icon = new FontIcon { Glyph = Icons.Check, FontFamily = symbols } };
             secondary.Click += (_, _) => SecondaryInvoked?.Invoke(this, item);
             menu.Items.Add(secondary);
         }
-        var details = new MenuFlyoutItem { Text = "Open details", Icon = new FontIcon { Glyph = "\uE946", FontFamily = symbols } };
+        var details = new MenuFlyoutItem { Text = "Open details", Icon = new FontIcon { Glyph = Icons.Info, FontFamily = symbols } };
         details.Click += (_, _) => _ = Log.Guard("next-list-details", () => AppNav.OpenDetailsAsync(item.MangaId, CoverOf(item)));
         menu.Items.Add(details);
     }
@@ -211,4 +303,84 @@ public sealed partial class ListRowView : GridView
         rowByContainer.Values.FirstOrDefault(r => ReferenceEquals(r.Item, item))?.Cover;
 
     private void Invoke(ListRowItem item) => Invoked?.Invoke(this, (item, CoverOf(item)));
+
+    private sealed class LiveRowGroup(string key) : ObservableCollection<ListRowItem>
+    {
+        public string Key { get; } = key;
+
+        public override string ToString() => Key;
+
+        public bool Silent { get; set; }
+
+        protected override void InsertItem(int index, ListRowItem item)
+        {
+            if (Silent)
+            {
+                Items.Insert(index, item);
+                return;
+            }
+            base.InsertItem(index, item);
+        }
+
+        protected override void RemoveItem(int index)
+        {
+            if (Silent)
+            {
+                Items.RemoveAt(index);
+                return;
+            }
+            base.RemoveItem(index);
+        }
+
+        protected override void MoveItem(int oldIndex, int newIndex)
+        {
+            if (Silent)
+            {
+                var item = Items[oldIndex];
+                Items.RemoveAt(oldIndex);
+                Items.Insert(newIndex, item);
+                return;
+            }
+            base.MoveItem(oldIndex, newIndex);
+        }
+    }
+
+    private sealed class LiveGroups : ObservableCollection<LiveRowGroup>
+    {
+        public bool Silent { get; set; }
+
+        public void Reset() => OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+
+        protected override void InsertItem(int index, LiveRowGroup item)
+        {
+            if (Silent)
+            {
+                Items.Insert(index, item);
+                return;
+            }
+            base.InsertItem(index, item);
+        }
+
+        protected override void RemoveItem(int index)
+        {
+            if (Silent)
+            {
+                Items.RemoveAt(index);
+                return;
+            }
+            base.RemoveItem(index);
+        }
+
+        protected override void MoveItem(int oldIndex, int newIndex)
+        {
+            if (Silent)
+            {
+                var item = Items[oldIndex];
+                Items.RemoveAt(oldIndex);
+                Items.Insert(newIndex, item);
+                return;
+            }
+            base.MoveItem(oldIndex, newIndex);
+        }
+    }
 }

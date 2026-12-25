@@ -10,154 +10,53 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import dev.errnolink.tsuzuki.designsystem.GlassContext
-import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
-import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
-import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
-import kotlinx.collections.immutable.ImmutableSet
+import dev.errnolink.tsuzuki.ui.reader.stage.ReaderStageBars
+import dev.errnolink.tsuzuki.ui.reader.stage.StageCards
+import dev.errnolink.tsuzuki.ui.reader.stage.StagePageCounter
+import eu.kanade.tachiyomi.ui.reader.ReaderViewModel
 import kotlinx.coroutines.flow.StateFlow
 
-// SY -->
-enum class NavBarType {
-    VerticalRight,
-    VerticalLeft,
-    Bottom,
-}
-// SY <--
-
+/**
+ * All that lies around and over the pages of the reader. [state] says what is there, [actions] what it can ask for.
+ * What follows every page turn reads [readerState] by itself: [state] stands still while the controls are away.
+ */
 @Composable
 fun ReaderAppBars(
-    visible: Boolean,
+    state: ReaderBarsState,
+    actions: ReaderBarsActions,
+    readerState: StateFlow<ReaderViewModel.State>,
     glass: GlassContext,
-
-    mangaTitle: String?,
-    chapterTitle: String?,
-    navigateUp: () -> Unit,
-    onClickTopAppBar: () -> Unit,
-    bookmarked: Boolean,
-    onToggleBookmarked: () -> Unit,
-    onOpenInWebView: (() -> Unit)?,
-    onOpenInBrowser: (() -> Unit)?,
-    onShare: (() -> Unit)?,
-
-    onNextChapter: () -> Unit,
-    enabledNext: Boolean,
-    onPreviousChapter: () -> Unit,
-    enabledPrevious: Boolean,
-    currentPage: Int,
-    totalPages: Int,
-    onPageIndexChange: (Int) -> Unit,
-
-    readingMode: ReadingMode,
-    onClickReadingMode: () -> Unit,
-    orientation: ReaderOrientation,
-    onClickOrientation: () -> Unit,
-    cropEnabled: Boolean,
-    onClickCropBorder: () -> Unit,
-    onClickSettings: () -> Unit,
-    // SY -->
-    isExhToolsVisible: Boolean,
-    onSetExhUtilsVisibility: (Boolean) -> Unit,
-    isAutoScroll: Boolean,
-    isAutoScrollEnabled: Boolean,
-    onToggleAutoscroll: (Boolean) -> Unit,
-    autoScrollFrequency: String,
-    onSetAutoScrollFrequency: (String) -> Unit,
-    onClickAutoScrollHelp: () -> Unit,
-    onClickRetryAll: () -> Unit,
-    onClickRetryAllHelp: () -> Unit,
-    onClickBoostPage: () -> Unit,
-    onClickBoostPageHelp: () -> Unit,
-    navBarType: NavBarType,
-    currentPageText: String,
-    enabledButtons: ImmutableSet<String>,
-    currentReadingMode: ReadingMode,
-    dualPageSplitEnabled: Boolean,
-    doublePages: Boolean,
-    onClickChapterList: () -> Unit,
-    onClickPageLayout: () -> Unit,
-    onClickShiftPage: () -> Unit,
-    barStyle: ReaderBarStyle = ReaderBarStyle.Classic,
-    prevChapterShortName: String? = null,
-    nextChapterShortName: String? = null,
-    currentChapterShortName: String? = null,
-    // SY <--
-    pageProvider: (Int) -> ReaderPage? = { null },
-    isWebtoon: Boolean = false,
-    webtoonProgressFlow: StateFlow<WebtoonProgressState>? = null,
-    onScrubWebtoonFraction: ((Float) -> Unit)? = null,
-    onSaveCapturedPng: (ReaderPage, ByteArray) -> Unit = { _, _ -> },
-    onShareCapturedPng: (ReaderPage, ByteArray) -> Unit = { _, _ -> },
 ) {
     var suppressStatusLine by remember { mutableStateOf(false) }
+    // There is none before the first chapter has its viewer, and then there is nothing to show yet.
+    val stage = state.layout.stage
     Box(Modifier.fillMaxSize()) {
         // edge glow rides over the page, under the chrome
         ReaderTurnGlow()
-        ReaderAppBarsCurrent(
-                visible = visible,
+        if (stage != null) {
+            ReaderStageBars(
+                stage = stage,
+                cards = LocalReaderMorphSources.current?.cards ?: remember { StageCards() },
                 glass = glass,
-                mangaTitle = mangaTitle,
-                chapterTitle = chapterTitle,
-                navigateUp = navigateUp,
-                onClickTopAppBar = onClickTopAppBar,
-                bookmarked = bookmarked,
-                onToggleBookmarked = onToggleBookmarked,
-                onOpenInWebView = onOpenInWebView,
-                onOpenInBrowser = onOpenInBrowser,
-                onShare = onShare,
-                onNextChapter = onNextChapter,
-                enabledNext = enabledNext,
-                onPreviousChapter = onPreviousChapter,
-                enabledPrevious = enabledPrevious,
-                currentPage = currentPage,
-                totalPages = totalPages,
-                onPageIndexChange = onPageIndexChange,
-                readingMode = readingMode,
-                onClickReadingMode = onClickReadingMode,
-                orientation = orientation,
-                onClickOrientation = onClickOrientation,
-                cropEnabled = cropEnabled,
-                onClickCropBorder = onClickCropBorder,
-                onClickSettings = onClickSettings,
-                isExhToolsVisible = isExhToolsVisible,
-                onSetExhUtilsVisibility = onSetExhUtilsVisibility,
-                isAutoScroll = isAutoScroll,
-                isAutoScrollEnabled = isAutoScrollEnabled,
-                onToggleAutoscroll = onToggleAutoscroll,
-                autoScrollFrequency = autoScrollFrequency,
-                onSetAutoScrollFrequency = onSetAutoScrollFrequency,
-                onClickAutoScrollHelp = onClickAutoScrollHelp,
-                onClickRetryAll = onClickRetryAll,
-                onClickRetryAllHelp = onClickRetryAllHelp,
-                onClickBoostPage = onClickBoostPage,
-                onClickBoostPageHelp = onClickBoostPageHelp,
-                navBarType = navBarType,
-                currentPageText = currentPageText,
-                enabledButtons = enabledButtons,
-                currentReadingMode = currentReadingMode,
-                dualPageSplitEnabled = dualPageSplitEnabled,
-                doublePages = doublePages,
-                onClickChapterList = onClickChapterList,
-                onClickPageLayout = onClickPageLayout,
-                onClickShiftPage = onClickShiftPage,
-                barStyle = barStyle,
-                prevChapterShortName = prevChapterShortName,
-                nextChapterShortName = nextChapterShortName,
-                currentChapterShortName = currentChapterShortName,
-                pageProvider = pageProvider,
-                isWebtoon = isWebtoon,
-                webtoonProgressFlow = webtoonProgressFlow,
-                onScrubWebtoonFraction = onScrubWebtoonFraction,
-                onSaveCapturedPng = onSaveCapturedPng,
-                onShareCapturedPng = onShareCapturedPng,
+                state = state,
+                actions = actions,
                 onSuppressStatusLineChange = { suppressStatusLine = it },
             )
-            // the status line takes the chrome's place while it is away (Kasane reader shell)
-            ReaderStatusLine(
-                visible = visible || suppressStatusLine,
-                chapterTitle = chapterTitle,
-                currentPage = currentPage,
-                totalPages = totalPages,
-                modifier = Modifier.align(Alignment.BottomCenter),
+        }
+        ExhUtils(state.tools, actions.tools)
+        ReaderProgressLine(
+            readerState = readerState,
+            stripProgress = state.pages.stripProgress.takeIf { state.pages.strip },
+            rtl = state.pages.rtl,
+            stage = stage,
+        )
+        if (stage != null) {
+            StagePageCounter(
+                stage,
+                readerState,
+                hidden = state.visible || suppressStatusLine,
+                Modifier.align(Alignment.BottomCenter),
             )
+        }
     }
 }

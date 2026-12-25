@@ -10,7 +10,7 @@ using Windows.Foundation;
 
 namespace Tsuzuki.App.Design;
 
-public sealed record HeroParts(IReadOnlyList<UIElement> Hero, IReadOnlyList<UIElement> Secondary);
+public sealed record HeroParts(IReadOnlyList<UIElement> Hero, IReadOnlyList<UIElement> Secondary, bool Dissolves = false);
 
 public sealed record TransitionOrigin(FrameworkElement? Element, Rect? Snapshot)
 {
@@ -186,6 +186,10 @@ public static class ContainerTransform
         }
         scrimVisual?.StartAnimation("Opacity", flight.Expression(opening ? "Clamp(P.p / 0.2, 0, 1)" : "Clamp((P.p - 0.07) / 0.93, 0, 1)"));
         visual.Opacity = 1;
+        if (parts.Dissolves)
+        {
+            visual.StartAnimation("Opacity", flight.Expression("Clamp(P.p / 0.3, 0, 1)"));
+        }
         DevHarness.Mark(opening ? "expand pose" : "collapse pose");
         await Motion.FramesPresented(1, 100);
         DevHarness.Mark(opening ? "expand motion" : "collapse motion");
@@ -210,6 +214,7 @@ public static class ContainerTransform
         }
         else
         {
+            visual.StopAnimation("Opacity");
             visual.Opacity = 0;
         }
         if (scrim?.Parent is Panel host)

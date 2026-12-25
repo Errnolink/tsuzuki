@@ -4,17 +4,17 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,13 +22,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -36,35 +36,36 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.foundation.layout.RowScope
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
-val LocalGroupedListGutter = androidx.compose.runtime.staticCompositionLocalOf { TsuzukiSpacing.gutter }
+val LocalGroupedListGutter = androidx.compose.runtime.staticCompositionLocalOf<Dp?> { null }
+
+/** The margin of a grouped list: none inside a sheet, else the page's own. */
+@Composable
+fun groupedListGutter(): Dp = LocalGroupedListGutter.current ?: TsuzukiSpacing.gutter
 
 @Composable
 fun InsetGroupedList(
@@ -73,16 +74,16 @@ fun InsetGroupedList(
     footer: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(modifier.padding(horizontal = LocalGroupedListGutter.current), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier.padding(horizontal = groupedListGutter()),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         title?.let {
-            TsuzukiText(it, Modifier.padding(horizontal = 16.dp), TsuzukiTheme.typography.sectionHeader, TsuzukiTheme.colors.secondary)
+            TsuzukiText(it, Modifier.padding(horizontal = GroupedRowHorizontalPadding), TsuzukiTheme.typography.sectionHeader, TsuzukiTheme.colors.secondary)
         }
-        Column(
-            Modifier.fillMaxWidth().clip(tsuzukiRounded(TsuzukiCorners.group)).background(TsuzukiTheme.colors.grouped),
-            content = content,
-        )
+        GroupSurface(content = content)
         footer?.let {
-            TsuzukiText(it, Modifier.padding(horizontal = 16.dp), TsuzukiTheme.typography.footnote, TsuzukiTheme.colors.secondary)
+            TsuzukiText(it, Modifier.padding(horizontal = GroupedRowHorizontalPadding), TsuzukiTheme.typography.footnote, TsuzukiTheme.colors.secondary)
         }
     }
 }
@@ -106,7 +107,7 @@ fun SectionHeader(
     onAction: (() -> Unit)? = null,
     actionStyle: TextStyle = TsuzukiTheme.typography.footnote.copy(fontWeight = FontWeight.SemiBold),
     actionColor: Color = TsuzukiTheme.colors.accent,
-    actionMinHeight: Dp? = 44.dp,
+    actionMinHeight: Dp? = 34.dp,
     actionChevron: Boolean = false,
     leading: (@Composable RowScope.() -> Unit)? = null,
     titleTrailing: (@Composable RowScope.() -> Unit)? = null,
@@ -121,7 +122,10 @@ fun SectionHeader(
             titleStyle,
             titleColor,
         )
-        titleTrailing?.invoke(this)
+        if (titleTrailing != null) {
+            Spacer(Modifier.width(4.dp))
+            titleTrailing.invoke(this)
+        }
         if (actionLabel != null && onAction != null) {
             Box(
                 Modifier
@@ -149,12 +153,16 @@ fun GroupedRow(
     checked: Boolean? = null,
     onCheckedChange: ((Boolean) -> Unit)? = null,
     enabled: Boolean = true,
-    divider: Boolean = true,
     destructive: Boolean = false,
     selected: Boolean = false,
     thumbIcon: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    subtitleContent: (@Composable () -> Unit)? = null,
+    titleStyle: TextStyle = TsuzukiTheme.typography.subhead,
+    subtitleStyle: TextStyle = TsuzukiTheme.typography.footnote,
+    /** Parts of the title in the accent, as where a search met it. */
+    titleMarks: List<IntRange> = emptyList(),
 ) {
     require((checked == null) == (onCheckedChange == null))
     require(checked == null || onClick == null)
@@ -173,10 +181,6 @@ fun GroupedRow(
         else -> Modifier
     }
     val stackValue = LocalDensity.current.fontScale >= 1.5f
-    // S1/S2: the divider starts at the row's text edge, so it follows the measured leading slot
-    // (24 dp icon, 29 dp badge, 32 dp image) instead of a guessed constant.
-    val leadingWidthPx = remember { mutableIntStateOf(0) }
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Column(
         modifier
             .then(interaction)
@@ -190,27 +194,37 @@ fun GroupedRow(
     ) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = TsuzukiSpacing.rowMin)
-                .padding(horizontal = GroupedRowHorizontalPadding, vertical = 12.dp),
+                .padding(horizontal = GroupedRowHorizontalPadding, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(GroupedRowItemSpacing),
         ) {
-            leading?.let { slot ->
-                Box(Modifier.onSizeChanged { leadingWidthPx.intValue = it.width }) { slot() }
-            }
+            leading?.let { slot -> Box { slot() } }
             // S4: weight the title column so trailing value/widget measures against the full row
             // width rather than shrinking with the title, while capping value to at most 46% (42%
             // with subtitle) so long titles and values share the row cleanly.
             Column(
                 Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
-                TsuzukiText(title, color = if (!enabled) colors.secondary else if (destructive) colors.destructive else colors.text)
-                subtitle?.let { TsuzukiText(it, style = TsuzukiTheme.typography.footnote, color = colors.secondary) }
+                val titleColor = if (!enabled) colors.secondary else if (destructive) colors.destructive else colors.text
+                if (titleMarks.isEmpty()) {
+                    TsuzukiText(title, style = titleStyle, color = titleColor)
+                } else {
+                    val marked = remember(title, titleMarks, colors.accent) {
+                        AnnotatedString(title, titleMarks.map { AnnotatedString.Range(SpanStyle(color = colors.accent), it.first, it.last + 1) })
+                    }
+                    TsuzukiText(marked, style = titleStyle, color = titleColor)
+                }
+                if (subtitleContent != null) {
+                    subtitleContent()
+                } else {
+                    subtitle?.let { TsuzukiText(it, style = subtitleStyle, color = colors.secondary) }
+                }
                 if (stackValue && value != null) TsuzukiText(value, style = TsuzukiTheme.typography.subhead, color = colors.secondary)
             }
             if (!stackValue && value != null) {
                 Box(
-                    Modifier.maxWidthFraction(if (subtitle == null) 0.46f else 0.42f),
+                    Modifier.maxWidthFraction(if (subtitle == null && subtitleContent == null) 0.46f else 0.42f),
                     contentAlignment = Alignment.CenterEnd,
                 ) {
                     TsuzukiText(
@@ -226,37 +240,11 @@ fun GroupedRow(
             if (checked != null) TsuzukiToggle(checked, enabled, interaction = toggleSource, onCheckedChange = onCheckedChange, thumbIcon = thumbIcon)
             if (chevron) TsuzukiChevron()
         }
-        if (divider) {
-            val density = LocalDensity.current
-            Spacer(
-                Modifier
-                    .fillMaxWidth()
-                    .height(TsuzukiSpacing.hairline)
-                    .drawBehind {
-                        val inset = groupDividerStart(with(density) { leadingWidthPx.intValue.toDp() }).toPx()
-                        val (x0, x1) = insetDividerSpan(size.width, inset, fromEnd = false, rtl)
-                        drawRect(
-                            color = colors.separator,
-                            topLeft = Offset(x0, 0f),
-                            size = Size(x1 - x0, size.height),
-                        )
-                    },
-            )
-        }
     }
 }
 
-private val GroupedRowHorizontalPadding = 16.dp
+private val GroupedRowHorizontalPadding: Dp get() = TsuzukiSpacing.row
 private val GroupedRowItemSpacing = 12.dp
-
-/**
- * Inset of a grouped-row divider: the row's start padding plus the leading slot and the item
- * spacing, so the divider starts at the row's text edge whatever leads the row.
- */
-fun groupDividerStart(leadingWidth: Dp = 0.dp): Dp = when {
-    leadingWidth > 0.dp -> GroupedRowHorizontalPadding + leadingWidth + GroupedRowItemSpacing
-    else -> GroupedRowHorizontalPadding
-}
 
 /** Measure at most [fraction] of the incoming maximum width; below that the content wraps. */
 internal fun Modifier.maxWidthFraction(fraction: Float): Modifier = layout { measurable, constraints ->
@@ -267,6 +255,20 @@ internal fun Modifier.maxWidthFraction(fraction: Float): Modifier = layout { mea
     }
     val placeable = measurable.measure(constraints.copy(maxWidth = max))
     layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+}
+
+/** How large switches are drawn, for a panel that must stay small. The row stays the thing to touch. */
+val LocalSwitchScale = androidx.compose.runtime.staticCompositionLocalOf { 1f }
+
+private fun Modifier.drawnAt(scale: Float): Modifier = if (scale == 1f) this else layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+    layout((placeable.width * scale).toInt(), (placeable.height * scale).toInt()) {
+        placeable.placeRelativeWithLayer(0, 0) {
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+            scaleX = scale
+            scaleY = scale
+        }
+    }
 }
 
 private val SwitchTrackWidth = 52.dp
@@ -346,6 +348,7 @@ fun TsuzukiToggle(
 
     Box(
         Modifier
+            .drawnAt(LocalSwitchScale.current)
             .size(SwitchTrackWidth, SwitchTrackHeight)
             .alpha(if (enabled) 1f else 0.4f)
             .then(
@@ -380,7 +383,7 @@ fun TsuzukiToggle(
                             change.consume()
                             val next = (dragFraction + change.positionChange().x / travelPx * (if (rtl) -1f else 1f))
                                 .coerceIn(0f, 1f)
-                            if ((dragFraction < 0.5f) != (next < 0.5f)) haptics.select()
+                            if ((dragFraction < 0.5f) != (next < 0.5f)) haptics.detent()
                             dragFraction = next
                         }
                     }
@@ -398,7 +401,8 @@ fun TsuzukiToggle(
                 .align(Alignment.CenterStart)
                 .shadow(lerpDp(1.dp, 4.dp, lensFraction), knobShape, clip = false)
                 .drawBehind {
-                    val fill = sliderKnobFill(colors, lensFraction, opaqueGlass)
+                    val pale = checked && colors.accent.luminance() > 0.6f
+                    val fill = if (pale && lensFraction < 0.5f) colors.background else sliderKnobFill(colors, lensFraction, opaqueGlass)
                     drawRoundRect(fill, cornerRadius = CornerRadius(size.minDimension / 2f))
                     drawGlassRim(colors.isDark, lensFraction)
                 },
@@ -437,21 +441,4 @@ fun TsuzukiCheckMark(modifier: Modifier = Modifier) {
 @Composable
 fun TsuzukiMinusMark(modifier: Modifier = Modifier) {
     TsuzukiIcon(TsuzukiIcons.Minus, null, modifier.size(18.dp))
-}
-
-fun Modifier.insetDivider(start: Dp = 16.dp, fromEnd: Boolean = false): Modifier = composed {
-    val color = TsuzukiTheme.colors.separator
-    val hairline = TsuzukiSpacing.hairline
-    drawWithContent {
-        drawContent()
-        val y = size.height - hairline.toPx() / 2f
-        val (x0, x1) = insetDividerSpan(size.width, start.toPx(), fromEnd, layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl)
-        drawLine(color, Offset(x0, y), Offset(x1, y), hairline.toPx())
-    }
-}
-
-/** The divider's horizontal span: inset on the leading edge (or trailing with [fromEnd]), mirrored in RTL. */
-internal fun insetDividerSpan(width: Float, inset: Float, fromEnd: Boolean, rtl: Boolean): Pair<Float, Float> {
-    val insetLeft = fromEnd == rtl
-    return if (insetLeft) inset to width else 0f to width - inset
 }

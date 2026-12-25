@@ -1,11 +1,8 @@
 package exh.md.follows
 
-import androidx.activity.compose.BackHandler
+import dev.errnolink.tsuzuki.ui.shell.librarySelection
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Checklist
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.FlipToBack
-import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material3.SnackbarHostState
 import dev.errnolink.tsuzuki.designsystem.ToastHostState
 import androidx.compose.runtime.Composable
@@ -64,9 +61,6 @@ class MangaDexFollowsScreen(private val sourceId: Long) : Screen() {
         val bulkFavoriteScreenModel = rememberScreenModel { BulkFavoriteScreenModel() }
         val bulkFavoriteState by bulkFavoriteScreenModel.state.collectAsState()
 
-        BackHandler(enabled = bulkFavoriteState.selectionMode) {
-            bulkFavoriteScreenModel.backHandler()
-        }
         // KMK <--
 
         val toasts = remember { ToastHostState() }
@@ -95,26 +89,18 @@ class MangaDexFollowsScreen(private val sourceId: Long) : Screen() {
             title = stringResource(SYMR.strings.mangadex_follows),
             navigateUp = navigator::pop,
             toasts = toasts,
-            actions = if (bulkFavoriteState.selectionMode) {
-                listOf(
-                    ShellTopAction(
-                        "Select all",
-                        Icons.Outlined.SelectAll,
-                        { mangaList.itemSnapshotList.items.forEach { bulkFavoriteScreenModel.select(it.value.first) } },
-                    ),
-                    ShellTopAction(
-                        "Invert selection",
-                        Icons.Outlined.FlipToBack,
-                        { bulkFavoriteScreenModel.reverseSelection(mangaList.itemSnapshotList.items.map { it.value.first }) },
-                    ),
-                    ShellTopAction("Done", Icons.Outlined.Close, bulkFavoriteScreenModel::toggleSelectionMode),
-                )
-            } else {
-                listOf(
-                    ShellTopAction("Select manga", Icons.Outlined.Checklist, bulkFavoriteScreenModel::toggleSelectionMode),
-                    ShellTopAction("Display mode", TsuzukiIcons.LayoutGrid, { showDisplayModes = true }),
-                )
-            },
+            selection = if (!bulkFavoriteState.selectionMode) null else librarySelection(
+                count = bulkFavoriteState.selection.size,
+                running = bulkFavoriteState.isRunning,
+                onAdd = bulkFavoriteScreenModel::addFavorite,
+                onSelectAll = { mangaList.itemSnapshotList.items.forEach { bulkFavoriteScreenModel.select(it.value.first) } },
+                onInvert = { bulkFavoriteScreenModel.reverseSelection(mangaList.itemSnapshotList.items.map { it.value.first }) },
+                onEnd = { bulkFavoriteScreenModel.toggleSelectionMode(false) },
+            ),
+            actions = listOf(
+                ShellTopAction("Select manga", Icons.Outlined.Checklist, bulkFavoriteScreenModel::toggleSelectionMode),
+                ShellTopAction("Display mode", TsuzukiIcons.LayoutGrid, { showDisplayModes = true }),
+            ),
         ) { paddingValues ->
             BrowseSourceContent(
                 source = screenModel.source,
@@ -157,6 +143,7 @@ class MangaDexFollowsScreen(private val sourceId: Long) : Screen() {
                 },
                 // KMK -->
                 selection = bulkFavoriteState.selection,
+                selecting = bulkFavoriteState.selectionMode,
                 // KMK <--
             )
         }

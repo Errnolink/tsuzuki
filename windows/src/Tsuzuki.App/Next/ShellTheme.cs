@@ -11,7 +11,7 @@ internal static class ShellTheme
 
     public static Style Style(string key) => (Style)Application.Current.Resources[key];
 
-    public static FontFamily Symbols => (FontFamily)Application.Current.Resources["SymbolThemeFontFamily"];
+    public static FontFamily Symbols => (FontFamily)Application.Current.Resources["TzIconFont"];
 
     public static FontIcon Glyph(string glyph, double size = 16) => new() { Glyph = glyph, FontFamily = Symbols, FontSize = size };
 

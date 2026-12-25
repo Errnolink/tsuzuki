@@ -19,13 +19,13 @@ public sealed class MangaDexClientTests
         var calls = 0;
         var server = new FakeMangaDexServer((_, _) => ++calls < 2
             ? Response(HttpStatusCode.TooManyRequests, retryAfterSeconds: "1")
-            : FakeMangaDexServer.Json("yotsuba-statistics.json"));
+            : FakeMangaDexServer.Json("search-yotsuba.json"));
         var client = Client(server);
 
-        var statistics = await client.GetStatisticsAsync(FakeMangaDexServer.YotsubaUuid, TestContext.Current.CancellationToken);
+        var response = await client.GetAsync<MangaListResponse>("/manga?limit=1", TestContext.Current.CancellationToken);
 
         Assert.Equal(2, calls);
-        Assert.Equal(50462, statistics.Follows);
+        Assert.NotNull(response);
     }
 
     [Fact]
@@ -83,18 +83,6 @@ public sealed class MangaDexClientTests
         Assert.Equal(4, server.Requests.Count);
     }
 
-    [Fact]
-    public async Task Statistics_map_rating_follows_and_comments()
-    {
-        var server = FakeMangaDexServer.FromFixtures();
-        var client = Client(server);
-
-        var statistics = await client.GetStatisticsAsync(FakeMangaDexServer.YotsubaUuid, TestContext.Current.CancellationToken);
-
-        Assert.True(Math.Abs(statistics.Rating - 9.598666667454799) < 1e-9);
-        Assert.Equal(50462, statistics.Follows);
-        Assert.Equal(170, statistics.Comments);
-    }
 
     [Fact]
     public async Task Sends_the_tsuzuki_user_agent()
@@ -104,7 +92,7 @@ public sealed class MangaDexClientTests
 
         await client.GetAsync<MangaListResponse>("/manga?limit=1", TestContext.Current.CancellationToken);
 
-        Assert.Equal("Tsuzuki/0.1 (Windows)", server.UserAgents.Single());
+        Assert.Equal("Tsuzuki/0.2 (Windows; +https://github.com/Errnolink/tsuzuki)", server.UserAgents.Single());
     }
 
     private static HttpResponseMessage Response(HttpStatusCode status, string? retryAfterSeconds = null, string? rateLimitRetryAfter = null)

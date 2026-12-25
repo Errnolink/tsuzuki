@@ -1,113 +1,69 @@
 package dev.errnolink.tsuzuki.ui.library
 
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.ScrollableDefaults
-import androidx.compose.foundation.gestures.scrollable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.TextRange
+import dev.errnolink.tsuzuki.designsystem.TsuzukiLayout
+import dev.errnolink.tsuzuki.ui.shell.LocalShellBottomPadding
+import dev.errnolink.tsuzuki.ui.shell.selectionClearance
+import dev.errnolink.tsuzuki.ui.shell.SelectionView
+import dev.errnolink.tsuzuki.ui.shell.SelectionBar
+import dev.errnolink.tsuzuki.ui.shell.SelectionAction
+import dev.errnolink.tsuzuki.designsystem.PullDownAction
+import dev.errnolink.tsuzuki.designsystem.RotateCcw
+import dev.errnolink.tsuzuki.designsystem.RefreshCw
+import dev.errnolink.tsuzuki.designsystem.Link
+import dev.errnolink.tsuzuki.designsystem.Download
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.interaction.DragInteraction
+import dev.errnolink.tsuzuki.designsystem.MaterialSymbols
+import dev.errnolink.tsuzuki.designsystem.MenuSymbols
+import dev.errnolink.tsuzuki.ui.shell.LibraryPages
 import dev.errnolink.tsuzuki.ui.shell.ShellSearch
 import dev.errnolink.tsuzuki.ui.shell.lateralScrollTo
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import dev.errnolink.tsuzuki.ui.shell.pageTitleHeight
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.merge
 
 import android.content.res.Configuration
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.graphics.res.animatedVectorResource
-import androidx.compose.animation.graphics.res.rememberAnimatedVectorPainter
-import androidx.compose.animation.graphics.vector.AnimatedImageVector
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.lerp
-import dev.errnolink.tsuzuki.designsystem.GlassMaterial
-import dev.errnolink.tsuzuki.designsystem.M3Motion
 import dev.errnolink.tsuzuki.designsystem.SlidersHorizontal
-import dev.errnolink.tsuzuki.designsystem.ArrowLeftRight
-import dev.errnolink.tsuzuki.designsystem.BookOpen
-import dev.errnolink.tsuzuki.designsystem.Check
-import dev.errnolink.tsuzuki.designsystem.ChevronRight
-import dev.errnolink.tsuzuki.designsystem.EllipsisVertical
-import dev.errnolink.tsuzuki.designsystem.EyeOff
-import dev.errnolink.tsuzuki.designsystem.Folder
-import dev.errnolink.tsuzuki.designsystem.ListChecks
-import dev.errnolink.tsuzuki.designsystem.Trash2
+import dev.errnolink.tsuzuki.designsystem.Ellipsis
 import dev.errnolink.tsuzuki.designsystem.coverShape
 import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
-import dev.errnolink.tsuzuki.designsystem.TsuzukiShellMaterial
-import dev.errnolink.tsuzuki.designsystem.X
 import dev.errnolink.tsuzuki.ui.library.QuickFilterItem
 import dev.errnolink.tsuzuki.mangadex.ScanlatorFilterOption
 import eu.kanade.tachiyomi.data.track.TrackerManager
-import androidx.compose.ui.unit.sp
-import tachiyomi.domain.category.interactor.SetSortModeForCategory
-import tachiyomi.domain.library.model.LibraryGroup
-import tachiyomi.domain.library.model.LibrarySort
-import tachiyomi.domain.library.model.sort
-import tachiyomi.core.common.preference.TriState
-import tachiyomi.core.common.preference.getAndSet
-import androidx.compose.ui.semantics.Role
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
-import dev.errnolink.tsuzuki.designsystem.GlassSurface
 import dev.errnolink.tsuzuki.designsystem.LocalWindowWidthClass
 import dev.errnolink.tsuzuki.designsystem.floatingNavigationScroll
 import dev.errnolink.tsuzuki.designsystem.glassSource
 import dev.errnolink.tsuzuki.designsystem.rememberGlassContext
 import dev.errnolink.tsuzuki.designsystem.rememberTopBarSearch
 import dev.errnolink.tsuzuki.ui.shell.LocalShellGlass
-import dev.errnolink.tsuzuki.ui.shell.shellBottomPadding
 import eu.kanade.domain.base.BasePreferences
-import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.home.HomeScreen
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -125,7 +81,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -134,53 +89,39 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.foundation.layout.offset
-import kotlin.math.roundToInt
-import androidx.lifecycle.Lifecycle
+import kotlin.math.ceil
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.errnolink.tsuzuki.designsystem.ContextMenu
 import dev.errnolink.tsuzuki.designsystem.ContextMenuAction
-import dev.errnolink.tsuzuki.designsystem.ContinueButton
-import dev.errnolink.tsuzuki.designsystem.ContinueButtonSize
-import dev.errnolink.tsuzuki.designsystem.PillButton
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.designsystem.KasaneSprings
 import dev.errnolink.tsuzuki.designsystem.ToastHostState
-import dev.errnolink.tsuzuki.reader.readerOrigin
-import dev.errnolink.tsuzuki.ui.shell.ShellAction
-import dev.errnolink.tsuzuki.ui.shell.ShellCaption
-import dev.errnolink.tsuzuki.ui.shell.ShellEmpty
+import dev.errnolink.tsuzuki.designsystem.LocalTopRoom
+import dev.errnolink.tsuzuki.ui.shell.LocalPullPanel
+import dev.errnolink.tsuzuki.ui.shell.LocalStatusLayer
+import dev.errnolink.tsuzuki.ui.shell.PullPage
+import dev.errnolink.tsuzuki.ui.shell.shade
+import dev.errnolink.tsuzuki.ui.shell.StatusChipRoom
 import dev.errnolink.tsuzuki.ui.shell.statusToastPadding
 import dev.errnolink.tsuzuki.ui.states.CategoryEmptyState
 import dev.errnolink.tsuzuki.ui.states.InCategoryEmptyState
 import dev.errnolink.tsuzuki.ui.states.LibrarySearchEmptyState
-import dev.errnolink.tsuzuki.ui.shell.ShellMangaTile
-import dev.errnolink.tsuzuki.ui.shell.ShellCover
-import dev.errnolink.tsuzuki.ui.shell.ShellRefresh
-import dev.errnolink.tsuzuki.ui.shell.ShellScrollEdge
 import dev.errnolink.tsuzuki.ui.shell.ShellToasts
-import dev.errnolink.tsuzuki.ui.shell.ShellSheetAction
-import dev.errnolink.tsuzuki.ui.shell.selectionSwapTransform
-import eu.kanade.tachiyomi.data.LibraryUpdateStatus
 import eu.kanade.tachiyomi.ui.library.LibraryScreenModel
 import eu.kanade.tachiyomi.ui.library.LibraryTab
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.library.model.LibraryDisplayMode
 import tachiyomi.domain.library.service.LibraryPreferences
-import tachiyomi.domain.manga.model.asMangaCover
 import tachiyomi.presentation.core.util.collectAsState
-import tachiyomi.domain.history.interactor.GetHistory
-import tachiyomi.domain.history.model.HistoryWithRelations
-import androidx.compose.runtime.SideEffect
+import dev.errnolink.tsuzuki.ui.shell.CoverGround.Between
+import dev.errnolink.tsuzuki.ui.shell.fitsWide
+import dev.errnolink.tsuzuki.ui.shell.isLowScreen
+import dev.errnolink.tsuzuki.ui.shell.tabPageWidth
 import eu.kanade.tachiyomi.ui.library.LibraryItem
+import kotlin.math.abs
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -194,13 +135,12 @@ fun TsuzukiLibraryScreen(
     onResume: (Long, Long) -> Unit,
     onBrowse: () -> Unit,
     onOpenDownloadQueue: () -> Unit,
-    onSeeAllContinue: () -> Unit,
     onOpenLibraryUpdateErrors: () -> Unit,
     onOpenHelp: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenStats: () -> Unit,
     onOpenAbout: () -> Unit,
-    selectionActions: @Composable () -> Unit,
+    selection: SelectionView?,
 ) {
     LifecycleResumeEffect(screenModel) {
         screenModel.setLibraryVisible(true)
@@ -210,13 +150,11 @@ fun TsuzukiLibraryScreen(
     val motion = TsuzukiTheme.motion
     val density = LocalDensity.current
     val glass = LocalShellGlass.current ?: rememberGlassContext()
-    val clearance = shellBottomPadding()
-    val historyFlow = remember { Injekt.get<GetHistory>().subscribeRecent(6) }
-    val recent by historyFlow.collectAsStateWithLifecycle(RecentHistoryCache.value, minActiveState = Lifecycle.State.RESUMED)
-    SideEffect { RecentHistoryCache.value = recent }
-    val refreshing by remember { Injekt.get<LibraryUpdateStatus>().isRunning }.collectAsState()
+    var barHeight by remember { mutableStateOf(0.dp) }
+    val clearance = selectionClearance(selection, barHeight)
     val preferences = remember { Injekt.get<LibraryPreferences>() }
     val displayMode by preferences.displayMode().collectAsState()
+    val badges = state.tileBadges.asChosen(preferences)
     val orientation = LocalConfiguration.current.orientation
     val columnPreference = remember(orientation) {
         if (orientation == Configuration.ORIENTATION_LANDSCAPE) preferences.landscapeColumns() else preferences.portraitColumns()
@@ -224,14 +162,22 @@ fun TsuzukiLibraryScreen(
     val columnCount by columnPreference.collectAsState()
     val widthClass = LocalWindowWidthClass.current
     val progressRing by remember { Injekt.get<dev.errnolink.tsuzuki.preference.TsuzukiPreferences>().libraryProgressRing() }.collectAsState()
+    val gridEdge = if (displayMode == LibraryDisplayMode.List) TsuzukiTheme.spacing.gutter else TsuzukiLayout.gridEdge
+    val pageWidth = tabPageWidth()
+    val listColumns = if (fitsWide()) listColumns(pageWidth.value, density.fontScale) else 1
     val columns = when {
         displayMode == LibraryDisplayMode.List || columnCount > 0 -> libraryColumns(
             setting = columnCount,
-            contentWidthDp = (LocalConfiguration.current.screenWidthDp.dp - TsuzukiTheme.spacing.gutter * 2).value,
+            contentWidthDp = (pageWidth - gridEdge * 2).value,
             widthClass = widthClass,
             displayMode = displayMode,
+            listColumns = listColumns,
         )
-        else -> StaggeredGridCells.Adaptive(dev.errnolink.tsuzuki.ui.next.NextLibraryAutoCellWidth(displayMode))
+        else -> {
+            // With large text a wide window has the room for covers under which a name keeps its words whole.
+            val names = if (fitsWide()) density.fontScale.coerceIn(1f, 1.35f) else 1f
+            StaggeredGridCells.Adaptive(dev.errnolink.tsuzuki.ui.next.NextLibraryAutoCellWidth(displayMode) * names)
+        }
     }
 
     val categories = state.displayedCategories
@@ -239,8 +185,11 @@ fun TsuzukiLibraryScreen(
     val incognito by incognitoPreference.collectAsState()
     val downloadedOnlyPreference = remember { Injekt.get<BasePreferences>().downloadedOnly() }
     val downloadedOnly by downloadedOnlyPreference.collectAsState()
+    val exhPreferences = remember { Injekt.get<exh.source.ExhPreferences>() }
+    val galleries by remember { exhPreferences.isHentaiEnabled() }.collectAsState()
+    val galleryAccount by remember { exhPreferences.enableExhentai() }.collectAsState()
+    val favoritesSync = if (galleries && galleryAccount) rememberFavoritesSync() else null
 
-    var categoryMenuVisible by rememberSaveable { mutableStateOf(false) }
     var filterMenuVisible by rememberSaveable { mutableStateOf(false) }
     val menuPullDownVisible by LibraryMenuPullDownState.isOpen.collectAsState()
     val searchQuery by ShellSearch.query.collectAsState()
@@ -251,6 +200,7 @@ fun TsuzukiLibraryScreen(
     val searchPages = categories
     val pagerState = rememberPagerState(initialPage = state.coercedActiveCategoryIndex) { searchPages.size.coerceAtLeast(1) }
     val currentPage by remember(pagerState) { derivedStateOf { pagerState.currentPage } }
+    val settledPage by remember(pagerState) { derivedStateOf { pagerState.settledPage } }
     val latestActive by rememberUpdatedState(state.coercedActiveCategoryIndex)
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }.collect { page ->
@@ -269,6 +219,32 @@ fun TsuzukiLibraryScreen(
             pagerState.lateralScrollTo(index, motion.reduced)
         }
     }
+    val categoryTitle = remember { CategoryTitleState() }
+    val coverSlide = rememberCoverSlide(pagerState)
+    val pickCategory: (Int) -> Unit = { index ->
+        categoryTitle.pick(index)
+        scope.launch {
+            try {
+                coverSlide.slideTo(index, motion.reduced)
+            } finally {
+                categoryTitle.arrived(index)
+            }
+        }
+    }
+    val defaultCategoryLabel = stringResource(MR.strings.label_default)
+    val categoryNames = remember(categories, defaultCategoryLabel) { categories.map { it.name.ifBlank { defaultCategoryLabel } } }
+    LaunchedEffect(categories, currentPage) {
+        LibraryPages.order = categoryOrder(currentPage, categories.size).map { LibraryPages.Page(categories[it].id, categoryNames[it]) }
+    }
+    LaunchedEffect(categories.map(Category::id)) {
+        if (categories.isEmpty()) return@LaunchedEffect
+        LibraryPages.wanted.filterNotNull().collect { id ->
+            LibraryPages.wanted.value = null
+            val index = categories.indexOfFirst { it.id == id }
+            if (index >= 0) pickCategory(index)
+        }
+    }
+    BackHandler(enabled = categoryTitle.open) { categoryTitle.close() }
 
     val searchLabel = stringResource(MR.strings.tsuzuki_search)
     // The search trigger lives in the floating tab bar's trailing circle; the field docks at the
@@ -281,8 +257,11 @@ fun TsuzukiLibraryScreen(
         onSearch = { ShellSearch.submit(searchQuery.orEmpty()) },
         onClose = ShellSearch::close,
     )
+    // A field that is open but still empty has no query, and has to survive a turned screen.
+    var hadQuery by remember { mutableStateOf(false) }
     LaunchedEffect(searchQuery) {
-        if (searchQuery == null) librarySearch.state.collapse() else librarySearch.state.expand()
+        if (searchQuery != null) librarySearch.state.expand() else if (hadQuery) librarySearch.state.collapse()
+        hadQuery = searchQuery != null
     }
 
     val collapseStateMachine = remember {
@@ -304,7 +283,16 @@ fun TsuzukiLibraryScreen(
     }
 
     // Collapse the header into the top row once the visible page scrolls.
-    val currentGridState = gridStateFor(searchPages.getOrNull(currentPage))
+    val currentGridState = gridStateFor(searchPages.getOrNull(coverSlide.onScreen(currentPage)))
+    // Moving the covers means the reader is done with the names; so do search and selection.
+    LaunchedEffect(currentGridState, pagerState) {
+        merge(currentGridState.interactionSource.interactions, pagerState.interactionSource.interactions).collect {
+            if (it is DragInteraction.Start) categoryTitle.close()
+        }
+    }
+    LaunchedEffect(searchQuery == null, state.selectionMode) {
+        if (searchQuery != null || state.selectionMode) categoryTitle.close()
+    }
     LaunchedEffect(currentGridState) {
         snapshotFlow {
             Pair(currentGridState.firstVisibleItemIndex, currentGridState.firstVisibleItemScrollOffset.toFloat())
@@ -314,24 +302,37 @@ fun TsuzukiLibraryScreen(
     }
     val collapsed = collapseStateMachine.isCollapsed
     val topRampPx = remember(density) { with(density) { 24.dp.toPx() } }
-    val scrolledUnderFractionProvider = remember(currentGridState, topRampPx) {
+    val scrolledUnderFractionProvider = remember(currentGridState, topRampPx, searchPages) {
+        fun under(grid: LazyStaggeredGridState) = dev.errnolink.tsuzuki.ui.shell.scrolledUnderFraction(
+            grid.firstVisibleItemIndex,
+            grid.firstVisibleItemScrollOffset.toFloat(),
+            topRampPx,
+        )
         derivedStateOf {
-            dev.errnolink.tsuzuki.ui.shell.scrolledUnderFraction(
-                currentGridState.firstVisibleItemIndex,
-                currentGridState.firstVisibleItemScrollOffset.toFloat(),
-                topRampPx,
-            )
+            val beside = searchPages.getOrNull(coverSlide.beside())
+            if (beside == null) {
+                under(currentGridState)
+            } else {
+                // Two pages behind one title: the shade is there for as long as either of them needs it.
+                val seen = (abs(pagerState.currentPageOffsetFraction) / HeaderHandover).coerceAtMost(1f)
+                maxOf(under(currentGridState), under(gridStateFor(beside)) * seen)
+            }
         }
     }
-    val scrolledUnderChrome by remember(currentGridState) {
-        derivedStateOf { currentGridState.firstVisibleItemIndex > 0 || currentGridState.firstVisibleItemScrollOffset > 0 }
+    // One for every category: a new one would compose the whole grid again in the middle of a swipe.
+    val shownGrid by rememberUpdatedState(currentGridState)
+    val coverGround = remember(pagerState, topRampPx) {
+        dev.errnolink.tsuzuki.ui.shell.CoverGround(
+            between = {
+                when {
+                    pagerState.currentPageOffsetFraction == 0f -> Between.Measure
+                    shownGrid.firstVisibleItemIndex == 0 && shownGrid.firstVisibleItemScrollOffset < topRampPx / 2 -> Between.Bare
+                    coverSlide.leaving -> Between.Stay
+                    else -> Between.Measure
+                }
+            },
+        ) { shownGrid.layoutInfo }
     }
-    val scrimAlpha by animateFloatAsState(
-        if (scrolledUnderChrome) 1f else 0f,
-        if (motion.reduced) snap() else tween(motion.chromeFadeMillis),
-        label = "Status bar scrim",
-    )
-
     LaunchedEffect(collapsed) {
         if (collapsed) {
             filterMenuVisible = false
@@ -340,45 +341,15 @@ fun TsuzukiLibraryScreen(
     }
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val chromeHeight = statusTop + LibraryChromeHeight
+    // A large screen gives the covers more air, under the bar and between their rows.
+    val air = if (fitsWide() && !isLowScreen()) 10.dp else 0.dp
+    val chromeHeight = statusTop + pageTitleHeight() + 8.dp + air
     val chromeTopForContent = chromeHeight
-
-    val headerVisible = !state.selectionMode && state.searchQuery.isNullOrEmpty()
-    val continueShelfVisible = headerVisible && recent.isNotEmpty()
-    var headerHeightPx by remember { mutableIntStateOf(0) }
-    val continueShelfTopPx = remember(chromeHeight, density) { with(density) { (chromeHeight + LibraryContinueTopGap).toPx() } }
-    val maxHeaderOffsetPx = continueShelfTopPx.roundToInt() + headerHeightPx
-    val headerOffset = remember(maxHeaderOffsetPx, categories) {
-        derivedStateOf {
-            fun offsetOf(page: Int): Int {
-                val grid = gridStateFor(searchPages.getOrNull(page))
-                return libraryHeaderOffset(grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset, maxHeaderOffsetPx)
-            }
-            val page = pagerState.currentPage
-            val fraction = pagerState.currentPageOffsetFraction
-            val neighbour = (page + if (fraction > 0f) 1 else -1).coerceIn(0, (searchPages.size - 1).coerceAtLeast(0))
-            libraryHeaderOffsetDuringSwipe(offsetOf(page), offsetOf(neighbour), fraction)
-        }
+    // The widest column counts: the columns differ by a pixel, and a cover that much lower would take the next title out of its turn.
+    val ground = if (!fitsWide()) null else with(density) {
+        val room = (pageWidth - gridEdge * 2).roundToPx()
+        ceil(with(columns) { density.calculateCrossAxisCellSizes(room, TsuzukiLayout.gridColumnGap.roundToPx()) }.max() * 1.5f).toInt()
     }
-    val continueShelfGapPx = remember(density) { with(density) { LibraryContinueShelfGap.toPx() } }
-    // The shelf's first measurement lands at once; only later changes (shelf shown/hidden) animate.
-    // Animating the first 0 → height made the whole grid slide down 300 ms after the first frame.
-    var shelfMeasured by remember { mutableStateOf(false) }
-    LaunchedEffect(headerHeightPx > 0) {
-        if (headerHeightPx > 0) {
-            androidx.compose.runtime.withFrameNanos { }
-            shelfMeasured = true
-        }
-    }
-    val continueShelfPadding by animateDpAsState(
-        targetValue = if (headerVisible && headerHeightPx > 0) {
-            with(density) { (headerHeightPx + continueShelfGapPx.roundToInt()).toDp() }
-        } else {
-            0.dp
-        },
-        animationSpec = if (motion.reduced || !shelfMeasured) snap() else M3Motion.standard(M3Motion.Medium1),
-        label = "ContinueShelfPadding",
-    )
 
     val settledGridState = gridStateFor(categories.getOrNull(pagerState.settledPage))
 
@@ -410,61 +381,42 @@ fun TsuzukiLibraryScreen(
         ),
     )
 
+    val pull = LocalPullPanel.current
     val menuLabel = stringResource(MR.strings.action_menu)
     val filterLabel = stringResource(MR.strings.action_filter)
-    val currentCategory = categories.getOrNull(currentPage)
-    val currentCategoryName = currentCategory?.name?.ifBlank { stringResource(MR.strings.label_default) } ?: stringResource(MR.strings.label_library)
-    val currentCategoryCount = remember(state, currentCategory) {
-        currentCategory?.let(state::getItemCountForCategory)
+    val pillCategory = categories.getOrNull(settledPage)
+    val currentCategoryName = pillCategory?.name?.ifBlank { stringResource(MR.strings.label_default) } ?: stringResource(MR.strings.label_library)
+    val currentCategoryCount = remember(state, pillCategory) {
+        pillCategory?.let(state::getItemCountForCategory)
     }
-    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
-    val maxCapsuleWidth = (screenWidth * 0.60f).coerceAtMost((screenWidth - 40.dp - 104.dp).coerceAtLeast(120.dp))
+    val screenWidth = pageWidth
     val changeCategoryLabel = stringResource(MR.strings.tsuzuki_change_category)
-    val categoriesTitle = stringResource(MR.strings.categories)
-    val defaultCategoryLabel = stringResource(MR.strings.label_default)
     val categoryCaption = currentCategoryCount?.let { pluralStringResource(MR.plurals.tsuzuki_num_titles, it, it) }
     dev.errnolink.tsuzuki.ui.shell.DeclareShellTop(
         title = "",
         glass = glass,
-        scrolledUnderFraction = { if (state.selectionMode) 0f else scrolledUnderFractionProvider.value },
-        search = if (state.selectionMode) null else librarySearch,
-        leadingKey = if (state.selectionMode) null else "library-category",
-        leadingContent = if (state.selectionMode) {
-            null
-        } else {
-            {
-                dev.errnolink.tsuzuki.ui.next.NextTitlePill(
-                    glass = glass,
-                    title = currentCategoryName,
+        scrolledUnderFraction = { scrolledUnderFractionProvider.value * pull.shade() },
+        search = librarySearch,
+        leadingKey = "library-category",
+        leadingContent = {
+                val chip = LocalStatusLayer.current?.note != null
+                CategoryTitle(
+                    names = categoryNames.ifEmpty { listOf(currentCategoryName) },
+                    page = currentPage,
                     caption = categoryCaption,
-                    icon = TsuzukiIcons.Library,
-                    actionLabel = changeCategoryLabel,
-                    onClick = { if (categories.size > 1) categoryMenuVisible = true },
-                    maxWidth = maxCapsuleWidth,
-                ) {
-                    dev.errnolink.tsuzuki.designsystem.PullDownMenu(
-                        expanded = categoryMenuVisible,
-                        onDismissRequest = { categoryMenuVisible = false },
-                        paneTitle = categoriesTitle,
-                    ) {
-                        categories.forEachIndexed { index, category ->
-                            dev.errnolink.tsuzuki.designsystem.PullDownMenuItem(
-                                text = category.name.ifBlank { defaultCategoryLabel },
-                                icon = TsuzukiIcons.Folder,
-                                selected = index == currentPage,
-                                onClick = {
-                                    categoryMenuVisible = false
-                                    jumpTo(index)
-                                },
-                            )
-                        }
-                    }
-                }
-            }
+                    state = categoryTitle,
+                    under = { scrolledUnderFractionProvider.value * coverGround.share * pull.shade() },
+                    swipe = { pagerState.currentPageOffsetFraction },
+                    // What the bracket and the two buttons at the end leave.
+                    maxNameWidth = (screenWidth - TsuzukiTheme.spacing.gutter * 2 - 130.dp - if (chip) StatusChipRoom else 0.dp).coerceAtLeast(96.dp),
+                    openLabel = changeCategoryLabel,
+                    onPick = pickCategory,
+                )
         },
         // Top-right group: one glass capsule [filter][more]. Both stay live while the bottom
         // search field is up — nothing in the top row conflicts with it any more.
-        actions = if (state.selectionMode) {
+        actions = if (categoryTitle.open || categoryTitle.takesLine) {
+            // The open names take the whole line, and so does a picked one until it is past the buttons.
             emptyList()
         } else {
             listOf(
@@ -487,13 +439,13 @@ fun TsuzukiLibraryScreen(
                 ),
                 dev.errnolink.tsuzuki.ui.shell.ShellTopAction(
                     label = menuLabel,
-                    icon = TsuzukiIcons.EllipsisVertical,
+                    icon = TsuzukiIcons.Ellipsis,
                     onClick = {
                         filterMenuVisible = false
                         LibraryMenuPullDownState.open()
                     },
                     content = {
-                        Icon(TsuzukiIcons.EllipsisVertical, null, Modifier.size(22.dp), tint = colors.text)
+                        Icon(TsuzukiIcons.Ellipsis, null, Modifier.size(22.dp), tint = colors.text)
                         LibraryMenuPullDown(
                             expanded = menuPullDownVisible,
                             incognito = incognito,
@@ -502,6 +454,7 @@ fun TsuzukiLibraryScreen(
                             onToggleDownloadedOnly = { downloadedOnlyPreference.set(!downloadedOnly) },
                             onOpenDownloadQueue = onOpenDownloadQueue,
                             onOpenLibraryUpdateErrors = onOpenLibraryUpdateErrors,
+                            onSyncFavorites = favoritesSync?.ask,
                             onOpenHelp = onOpenHelp,
                             onOpenSettings = onOpenSettings,
                             onOpenStats = onOpenStats,
@@ -514,7 +467,12 @@ fun TsuzukiLibraryScreen(
         },
         inlineTitle = { 0f },
         edge = false,
+        coverGround = coverGround,
+        takesRow = categoryTitle.open || categoryTitle.takesLine,
+        status = !categoryTitle.open && !categoryTitle.takesLine,
+        selection = selection,
     )
+    val topRoom = LocalTopRoom.current
     Box(
         Modifier
             .fillMaxSize()
@@ -526,7 +484,7 @@ fun TsuzukiLibraryScreen(
                     LibrarySearchEmptyState(state.searchQuery)
                 }
                 state.isLibraryEmpty && state.hasActiveFilters -> LibraryMessage(chromeTopForContent, glass) {
-                    ShellEmpty(stringResource(MR.strings.tsuzuki_no_matching_manga), stringResource(MR.strings.tsuzuki_no_matching_manga_desc))
+                    LibrarySearchEmptyState(null)
                 }
                 state.isLibraryEmpty -> LibraryMessage(chromeTopForContent, glass) {
                     CategoryEmptyState(onBrowse)
@@ -539,7 +497,7 @@ fun TsuzukiLibraryScreen(
                 ) {
                     HorizontalPager(
                         state = pagerState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().coverSlide(coverSlide),
                         key = { searchPages.getOrNull(it)?.id ?: -1L },
                     ) { page ->
                         val category = searchPages.getOrNull(page)
@@ -550,13 +508,13 @@ fun TsuzukiLibraryScreen(
                             flingBehavior = dev.errnolink.tsuzuki.designsystem.tsuzukiFlingBehavior(),
                             columns = columns,
                             state = gridStateFor(category),
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(TsuzukiTheme.spacing.medium),
-                            verticalItemSpacing = if (displayMode == LibraryDisplayMode.List) 0.dp else TsuzukiTheme.spacing.section,
-                            contentPadding = PaddingValues(
-                                start = TsuzukiTheme.spacing.gutter,
-                                end = TsuzukiTheme.spacing.gutter,
-                                top = chromeHeight + 8.dp + continueShelfPadding,
+                            modifier = Modifier.fillMaxSize().coverPage(coverSlide, page) { categoryTitle.open },
+                            horizontalArrangement = Arrangement.spacedBy(if (listColumns > 1 && displayMode == LibraryDisplayMode.List) 28.dp else TsuzukiLayout.gridColumnGap),
+                            verticalItemSpacing = if (displayMode == LibraryDisplayMode.List) 0.dp else TsuzukiLayout.gridRowGap + air,
+                            contentPadding = topRoom.under(PaddingValues(
+                                start = gridEdge,
+                                end = gridEdge,
+                                top = chromeHeight + LibraryTopGap,
                                 // While the bottom search field is up, the last row must clear the
                                 // dock row (the same band `clearance` already reserves) and the
                                 // keyboard that has risen under it.
@@ -566,7 +524,7 @@ fun TsuzukiLibraryScreen(
                                     } else {
                                         0.dp
                                     },
-                            ),
+                            )),
                         ) {
                             if (!state.searchQuery.isNullOrEmpty() && !state.isLoading) {
                                 item(key = "library-search-count", span = StaggeredGridItemSpan.FullLine) {
@@ -593,33 +551,7 @@ fun TsuzukiLibraryScreen(
                                     }
                                 }
                             } else {
-                                libraryGrid(items, state, category, screenModel, displayMode, progressRing, onOpen, onResume)
-                            }
-                        }
-                    }
-                    if (headerVisible) {
-                        Column(
-                            Modifier
-                                .scrollable(
-                                    state = settledGridState,
-                                    orientation = Orientation.Vertical,
-                                    reverseDirection = ScrollableDefaults.reverseDirection(
-                                        LocalLayoutDirection.current,
-                                        Orientation.Vertical,
-                                        reverseScrolling = false,
-                                    ),
-                                    flingBehavior = ScrollableDefaults.flingBehavior(),
-                                )
-                                .onSizeChanged { headerHeightPx = it.height }
-                                .offset { IntOffset(0, (continueShelfTopPx - headerOffset.value).roundToInt()) },
-                        ) {
-                            if (continueShelfVisible) {
-                                LibraryContinueHeader(
-                                    recent = recent,
-                                    onSeeAllContinue = onSeeAllContinue,
-                                    onOpen = onOpen,
-                                    onResume = onResume,
-                                )
+                                libraryGrid(items, state, badges, category, screenModel, displayMode, progressRing, onOpen, onResume)
                             }
                         }
                     }
@@ -627,85 +559,34 @@ fun TsuzukiLibraryScreen(
             }
         }
 
-        ShellRefresh(refreshing, !state.selectionMode, onRefresh) {
+        PullPage(
+            top = chromeHeight - 8.dp,
+            enabled = !state.selectionMode && !categoryTitle.open,
+            list = settledGridState.takeUnless { state.isLoading || state.isLibraryEmpty },
+            atTop = { !shownGrid.canScrollBackward },
+            onRefresh = onRefresh,
+            onOpen = onOpen,
+        ) {
             when {
                 state.isLoading -> LibrarySkeleton(chromeTopForContent, glass, columns, displayMode == LibraryDisplayMode.List)
-                else -> loadedLibraryBody()
+                else -> androidx.compose.runtime.CompositionLocalProvider(
+                    dev.errnolink.tsuzuki.ui.shell.LocalCoverGround provides coverGround,
+                    dev.errnolink.tsuzuki.ui.next.LocalTileGround provides ground,
+                ) { loadedLibraryBody() }
             }
         }
 
-        Box(Modifier.fillMaxWidth().height(chromeHeight + 16.dp)) {
-            if (state.selectionMode) {
-                ShellScrollEdge(scrimAlpha, Modifier.matchParentSize())
-            }
-            Box(Modifier.fillMaxWidth().statusBarsPadding()) {
-                AnimatedContent(
-                    targetState = state.selectionMode,
-                    transitionSpec = { selectionSwapTransform(motion.reduced) },
-                    label = "LibraryHeaderSwap",
-                ) { selectionMode ->
-                    if (selectionMode) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = LibraryHeaderInset)
-                                .height(48.dp)
-                                // The trailing Done circle lives outside the swap so its morph is
-                                // continuous; reserve its room here.
-                                .padding(start = TsuzukiTheme.spacing.gutter, end = TsuzukiTheme.spacing.gutter + SelectionDoneReserve),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            TsuzukiText(
-                                pluralStringResource(MR.plurals.tsuzuki_n_selected, state.selection.size, state.selection.size),
-                                style = TsuzukiTheme.typography.title2,
-                                color = colors.text,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            selectionActions()
-                            GlassSurface(
-                                glass,
-                                material = GlassMaterial.Thick,
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    ShellAction(stringResource(MR.strings.action_select_all), TsuzukiIcons.ListChecks, screenModel::selectAll)
-                                    ShellAction(stringResource(MR.strings.action_select_inverse), TsuzukiIcons.ArrowLeftRight, screenModel::invertSelection)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            // The selection Done: a filled tinted check circle that morphs in with selection mode and
-            // reverses on leave (iOS 26 Edit → Select), outside the header swap so it is continuous.
-            dev.errnolink.tsuzuki.designsystem.SelectionCheckMorph(
-                active = state.selectionMode,
-                onDone = screenModel::clearSelection,
-                glass = glass,
-                description = stringResource(MR.strings.tsuzuki_done),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = LibraryHeaderInset, end = TsuzukiTheme.spacing.gutter),
-            )
+        SelectionBar(selection, glass, Modifier.align(Alignment.BottomCenter), onHeight = { barHeight = it })
+        androidx.compose.runtime.CompositionLocalProvider(LocalShellBottomPadding provides if (selection != null) clearance else LocalShellBottomPadding.current) {
+            ShellToasts(toasts, Modifier.align(Alignment.BottomCenter).statusToastPadding())
         }
-        ShellToasts(toasts, Modifier.align(Alignment.BottomCenter).statusToastPadding())
     }
 }
 
-private object RecentHistoryCache {
-    var value: List<HistoryWithRelations> = emptyList()
-}
+/** This much of the screen a page still covers, or already does, when the header begins to change for it. */
+private const val HeaderHandover = 0.15f
 
-private val LibraryChromeHeight = 56.dp
-private val LibraryHeaderInset = 8.dp
-private val LibraryContinueTopGap = 8.dp
-private val LibraryContinueShelfGap = 24.dp
-
-/** Room the header rows leave for the trailing selection Done circle (48 dp control + gap). */
-private val SelectionDoneReserve = 56.dp
+private val LibraryTopGap = 2.dp
 
 @Composable
 private fun LibraryMessage(
@@ -732,12 +613,12 @@ private fun LibrarySkeleton(
             flingBehavior = dev.errnolink.tsuzuki.designsystem.tsuzukiFlingBehavior(),
             columns = columns,
             modifier = Modifier.fillMaxSize().then(if (glass != null) Modifier.glassSource(glass) else Modifier),
-            horizontalArrangement = Arrangement.spacedBy(TsuzukiTheme.spacing.medium),
-            verticalItemSpacing = if (rows) 0.dp else TsuzukiTheme.spacing.section,
+            horizontalArrangement = Arrangement.spacedBy(TsuzukiLayout.gridColumnGap),
+            verticalItemSpacing = if (rows) 0.dp else TsuzukiLayout.gridRowGap,
             contentPadding = PaddingValues(
-                start = TsuzukiTheme.spacing.gutter,
-                end = TsuzukiTheme.spacing.gutter,
-                top = top + 8.dp,
+                start = if (rows) TsuzukiTheme.spacing.gutter else TsuzukiLayout.gridEdge,
+                end = if (rows) TsuzukiTheme.spacing.gutter else TsuzukiLayout.gridEdge,
+                top = top + LibraryTopGap,
             ),
         ) {
             items(12, key = { "library-skeleton-$it" }, contentType = { "skeleton" }) {
@@ -784,6 +665,7 @@ private fun LibrarySkeleton(
 private fun LazyStaggeredGridScope.libraryGrid(
     libraryItems: List<LibraryItem>,
     state: LibraryScreenModel.State,
+    badges: LibraryTileBadges,
     category: Category?,
     screenModel: LibraryScreenModel,
     displayMode: LibraryDisplayMode,
@@ -808,7 +690,10 @@ private fun LazyStaggeredGridScope.libraryGrid(
         ) {
             LibraryGridItem(
                 item = item,
-                state = state,
+                target = state.continueTargets[item.id],
+                badges = badges,
+                selected = item.id in state.selection,
+                selectionMode = state.selectionMode,
                 category = category,
                 screenModel = screenModel,
                 displayMode = displayMode,
@@ -824,7 +709,10 @@ private fun LazyStaggeredGridScope.libraryGrid(
 @Composable
 private fun LibraryGridItem(
     item: LibraryItem,
-    state: LibraryScreenModel.State,
+    target: LibraryScreenModel.ContinueTarget?,
+    badges: LibraryTileBadges,
+    selected: Boolean,
+    selectionMode: Boolean,
     category: Category?,
     screenModel: LibraryScreenModel,
     displayMode: LibraryDisplayMode,
@@ -836,10 +724,8 @@ private fun LibraryGridItem(
 ) {
     val manga = item.libraryManga
     val colors = TsuzukiTheme.colors
-    val target = state.continueTargets[item.id]
     val mergedLabel = stringResource(MR.strings.tsuzuki_merged)
-    val overlays = LibraryTileOverlays.from(item, target, mergedLabel)
-    val badges = state.tileBadges
+    val overlays = remember(item, target, mergedLabel) { LibraryTileOverlays.from(item, target, mergedLabel) }
     val resume: (() -> Unit)? = target?.let { { onResume(manga.id, it.chapterId) } }
     val currentManga by androidx.compose.runtime.rememberUpdatedState(manga)
     val currentCategory by androidx.compose.runtime.rememberUpdatedState(category)
@@ -856,18 +742,18 @@ private fun LibraryGridItem(
     }
     val menuActions = remember(item.id, selectLabel, markReadLabel, markUnreadLabel, changeCategoriesLabel, removeFromLibraryLabel) {
         listOf(
-            ContextMenuAction(selectLabel, icon = { Icon(TsuzukiIcons.Check, null, tint = TsuzukiTheme.colors.text) }) { currentCategory?.let { screenModel.toggleRangeSelection(it, currentManga) } },
-            ContextMenuAction(markReadLabel, icon = { Icon(TsuzukiIcons.BookOpen, null, tint = TsuzukiTheme.colors.text) }) { selectOnly(); screenModel.markReadSelection(true) },
-            ContextMenuAction(markUnreadLabel, icon = { Icon(TsuzukiIcons.EyeOff, null, tint = TsuzukiTheme.colors.text) }) { selectOnly(); screenModel.markReadSelection(false) },
-            ContextMenuAction(changeCategoriesLabel, icon = { Icon(TsuzukiIcons.Folder, null, tint = TsuzukiTheme.colors.text) }, group = 1) { selectOnly(); screenModel.openChangeCategoryDialog() },
-            ContextMenuAction(removeFromLibraryLabel, icon = { Icon(TsuzukiIcons.Trash2, null, tint = TsuzukiTheme.colors.destructive) }, group = 2, destructive = true) { selectOnly(); screenModel.openDeleteMangaDialog() },
+            ContextMenuAction(selectLabel, icon = { Icon(MenuSymbols.Check, null, tint = TsuzukiTheme.colors.text) }) { currentCategory?.let { screenModel.toggleRangeSelection(it, currentManga) } },
+            ContextMenuAction(markReadLabel, icon = { Icon(MaterialSymbols.MenuBook, null, tint = TsuzukiTheme.colors.text) }) { selectOnly(); screenModel.markReadSelection(true) },
+            ContextMenuAction(markUnreadLabel, icon = { Icon(MenuSymbols.EyeOff, null, tint = TsuzukiTheme.colors.text) }) { selectOnly(); screenModel.markReadSelection(false) },
+            ContextMenuAction(changeCategoriesLabel, icon = { Icon(MenuSymbols.Label, null, tint = TsuzukiTheme.colors.text) }, group = 1) { selectOnly(); screenModel.openChangeCategoryDialog() },
+            ContextMenuAction(removeFromLibraryLabel, icon = { Icon(MenuSymbols.Delete, null, tint = TsuzukiTheme.colors.destructive) }, group = 2, destructive = true) { selectOnly(); screenModel.openDeleteMangaDialog() },
         )
     }
     ContextMenu(
         manga.manga.title,
         menuActions,
         onClick = {
-            if (state.selectionMode && category != null) {
+            if (selectionMode && category != null) {
                 screenModel.toggleSelection(category, manga)
             } else {
                 dev.errnolink.tsuzuki.ui.details.DetailsEarlyState.prime(manga.manga)
@@ -875,7 +761,6 @@ private fun LibraryGridItem(
             }
         },
     ) {
-        val selected = item.id in state.selection
         val effectiveMode = if (listShowsTiles && displayMode == LibraryDisplayMode.List) {
             LibraryDisplayMode.CompactGrid
         } else {
@@ -883,25 +768,28 @@ private fun LibraryGridItem(
         }
         when (effectiveMode) {
             LibraryDisplayMode.List -> {
-                LibraryListRowCurrent(manga, overlays, badges, selected, state.selectionMode, showSeparator = !isLast, resume)
+                LibraryListRowCurrent(manga, overlays, badges, selected, selectionMode, showSeparator = !isLast, resume)
             }
             else -> dev.errnolink.tsuzuki.ui.next.NextLibraryTile(
                 manga = manga.manga,
-                progress = dev.errnolink.tsuzuki.ui.next.NextTileProgress.of(manga.readCount, manga.totalChapters, overlays.unread, dev.errnolink.tsuzuki.ui.next.nextTileWords()),
+                // The title's own count: the overlay's is 0 while the unread badge is off.
+                progress = dev.errnolink.tsuzuki.ui.next.NextTileProgress.of(manga.readCount, manga.totalChapters, manga.unreadCount, dev.errnolink.tsuzuki.ui.next.nextTileWords()),
                 overlays = overlays,
                 badges = badges,
                 selected = selected,
                 onResume = resume,
                 showText = effectiveMode != LibraryDisplayMode.CoverOnlyGrid,
                 progressRing = progressRing,
+                selectionMode = selectionMode,
             )
         }
     }
 }
 
+/** What the Library does with the chosen titles. A null action is not offered for them. */
 @Composable
-fun ShellLibraryActions(
-    visible: Boolean,
+internal fun librarySelectionView(
+    state: LibraryScreenModel.State,
     onChangeCategoryClicked: () -> Unit,
     onMarkAsReadClicked: () -> Unit,
     onMarkAsUnreadClicked: () -> Unit,
@@ -913,45 +801,46 @@ fun ShellLibraryActions(
     onClickCollectRecommendations: (() -> Unit)?,
     onClickAddToMangaDex: (() -> Unit)?,
     onClickResetInfo: (() -> Unit)?,
-    modifier: Modifier = Modifier,
-) {
-    if (!visible) return
-    var expanded by remember { mutableStateOf(false) }
-    Row(
-        modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        PillButton(stringResource(MR.strings.tsuzuki_actions), { expanded = true }, prominent = false)
-        PillButton(stringResource(MR.strings.categories), onChangeCategoryClicked, prominent = false)
+    onClickCleanTitles: (() -> Unit)?,
+    onSelectAll: () -> Unit,
+    onInvert: () -> Unit,
+    onEnd: () -> Unit,
+): SelectionView? {
+    if (!state.selectionMode) return null
+    // Of a title in several categories one entry is enough.
+    val allRead = remember(state.selection, state.libraryData) {
+        state.libraryData.favorites.filter { it.libraryManga.id in state.selection }.let { chosen -> chosen.isNotEmpty() && chosen.all { it.libraryManga.unreadCount <= 0L } }
     }
-    val actions = buildList {
-        add(ShellSheetAction(stringResource(MR.strings.action_move_category), onClick = onChangeCategoryClicked))
-        add(ShellSheetAction(stringResource(MR.strings.action_mark_as_read), onClick = onMarkAsReadClicked))
-        add(ShellSheetAction(stringResource(MR.strings.action_mark_as_unread), onClick = onMarkAsUnreadClicked))
-        onDownloadClicked?.let {
-            eu.kanade.presentation.manga.DownloadAction.entries.forEach { choice ->
-                add(
-                    ShellSheetAction(
-                        downloadActionLabel(choice),
-                        onClick = { it(choice) },
-                    ),
-                )
-            }
-        }
-        add(ShellSheetAction(stringResource(MR.strings.tsuzuki_update_selected), onClick = onSelectionUpdateClicked))
-        add(ShellSheetAction(stringResource(MR.strings.action_migrate), onClick = onMigrateClicked))
-        add(ShellSheetAction(stringResource(MR.strings.tsuzuki_merge), onClick = onMergeClicked))
-        onClickCollectRecommendations?.let { add(ShellSheetAction(stringResource(MR.strings.tsuzuki_collect_recommendations), onClick = it)) }
-        onClickAddToMangaDex?.let { add(ShellSheetAction(stringResource(MR.strings.tsuzuki_add_to_mangadex), onClick = it)) }
-        onClickResetInfo?.let { add(ShellSheetAction(stringResource(MR.strings.tsuzuki_reset_information), onClick = it)) }
-        add(ShellSheetAction(stringResource(MR.strings.remove_from_library), destructive = true, onClick = onDeleteClicked))
+    val read = SelectionAction(stringResource(if (allRead) MR.strings.action_mark_as_read else MR.strings.tsuzuki_mark_read), MaterialSymbols.MenuBook, onClick = onMarkAsReadClicked)
+    val unread = SelectionAction(stringResource(if (allRead) MR.strings.tsuzuki_mark_unread else MR.strings.action_mark_as_unread), MenuSymbols.EyeOff, onClick = onMarkAsUnreadClicked)
+    val update = SelectionAction(stringResource(MR.strings.tsuzuki_update_selected), TsuzukiIcons.RefreshCw, onClick = onSelectionUpdateClicked)
+    val download = onDownloadClicked?.let { start ->
+        SelectionAction(
+            stringResource(MR.strings.action_download),
+            TsuzukiIcons.Download,
+            choices = eu.kanade.presentation.manga.DownloadAction.entries.map { choice -> PullDownAction(downloadActionLabel(choice)) { start(choice) } },
+        )
     }
-    dev.errnolink.tsuzuki.ui.shell.ShellActionSheet(
-        visible = expanded,
-        title = stringResource(MR.strings.tsuzuki_selected_manga),
-        actions = actions,
-        onDismissRequest = { expanded = false },
+    return SelectionView(
+        count = state.selection.size,
+        main = if (allRead) unread else read,
+        beside = listOf(SelectionAction(stringResource(MR.strings.action_move_category), MenuSymbols.Label, onClick = onChangeCategoryClicked), download ?: update),
+        more = buildList {
+            add(if (allRead) read else unread)
+            if (download != null) add(update)
+            add(SelectionAction(stringResource(MR.strings.action_migrate), MenuSymbols.Migrate, onClick = onMigrateClicked))
+            add(SelectionAction(stringResource(MR.strings.tsuzuki_merge), TsuzukiIcons.Link, onClick = onMergeClicked))
+            onClickCollectRecommendations?.let { add(SelectionAction(stringResource(MR.strings.tsuzuki_collect_recommendations), MenuSymbols.Recommend, onClick = it)) }
+            onClickAddToMangaDex?.let { add(SelectionAction(stringResource(MR.strings.tsuzuki_add_to_mangadex), MenuSymbols.Globe, onClick = it)) }
+            onClickResetInfo?.let { add(SelectionAction(stringResource(MR.strings.tsuzuki_reset_information), TsuzukiIcons.RotateCcw, onClick = it)) }
+            // SY -->
+            onClickCleanTitles?.let { add(SelectionAction(stringResource(SYMR.strings.action_clean_titles), MenuSymbols.Clear, onClick = it)) }
+            // SY <--
+            add(SelectionAction(stringResource(MR.strings.remove_from_library), MenuSymbols.Delete, removes = true, onClick = onDeleteClicked))
+        },
+        onSelectAll = onSelectAll,
+        onInvert = onInvert,
+        onEnd = onEnd,
     )
 }
 

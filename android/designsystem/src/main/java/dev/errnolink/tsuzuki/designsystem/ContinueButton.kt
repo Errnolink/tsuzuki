@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -55,16 +56,13 @@ fun ContinueButton(
         contentDescription
     }
     val interaction = remember { MutableInteractionSource() }
-    val press = rememberPressShapeState(interaction, restRadius = CapsuleRestRadius)
-    val discShape = if (press.enabled) press.shape else CircleShape
     Box(
         modifier
-            .size(size.target)
-            .pressShapeScale(press)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .semantics { this.contentDescription = description }
             .clickable(
                 interactionSource = interaction,
-                indication = if (press.enabled) null else LocalIndication.current,
+                indication = LocalIndication.current,
                 onClick = onClick,
                 role = Role.Button,
             ),
@@ -103,7 +101,7 @@ fun ContinueButton(
         Box(
             Modifier
                 .size(size.disc)
-                .background(if (onImage) Color.White else colors.text, discShape),
+                .background(if (onImage) Color.White else colors.text, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             TsuzukiIcon(

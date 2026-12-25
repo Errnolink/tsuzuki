@@ -3,8 +3,10 @@ package tsuzuki.host;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import eu.kanade.tachiyomi.source.CatalogueSource;
+import eu.kanade.tachiyomi.source.ConfigurableSource;
 import eu.kanade.tachiyomi.source.Source;
 import eu.kanade.tachiyomi.source.SourceFactory;
+import eu.kanade.tachiyomi.source.model.FilterList;
 import eu.kanade.tachiyomi.source.model.MangasPage;
 import eu.kanade.tachiyomi.source.model.Page;
 import eu.kanade.tachiyomi.source.model.SChapter;
@@ -38,7 +40,7 @@ final class Extensions {
     private final Map<Long, Gate> gates = new ConcurrentHashMap<>();
 
     Extensions(String root) {
-        jars = Paths.get(root, "jars");
+        jars = Paths.get(root, "jars-" + DexConverter.VERSION);
     }
 
     Object call(String op, JSONObject args) throws Exception {
@@ -47,7 +49,14 @@ final class Extensions {
             case "load" -> load(Paths.get(args.getString("apk")));
             case "popular" -> page(args, (s, p, c) -> s.getPopularManga(p, c));
             case "latest" -> page(args, (s, p, c) -> s.getLatestUpdates(p, c));
-            case "search" -> page(args, (s, p, c) -> s.getSearchManga(p, args.getString("query"), s.getFilterList(), c));
+            case "search" -> page(args, (s, p, c) -> {
+                FilterList filters = s.getFilterList();
+                Filters.apply(filters, args.getJSONObject("filters"));
+                return s.getSearchManga(p, args.getString("query"), filters, c);
+            });
+            case "filters" -> Filters.describe(source(args).getFilterList());
+            case "settings" -> Settings.describe(source(args));
+            case "configure" -> Settings.apply(source(args), args.getJSONObject("changes"));
             case "update" -> update(args);
             case "pages" -> pages(args);
             case "image" -> image(args);
@@ -82,7 +91,8 @@ final class Extensions {
                 .fluentPut("id", String.valueOf(catalogue.getId()))
                 .fluentPut("name", catalogue.getName())
                 .fluentPut("lang", catalogue.getLang())
-                .fluentPut("supportsLatest", catalogue.getSupportsLatest());
+                .fluentPut("supportsLatest", catalogue.getSupportsLatest())
+                .fluentPut("configurable", catalogue instanceof ConfigurableSource);
             if (catalogue instanceof HttpSource http) {
                 entry.put("baseUrl", http.getBaseUrl());
             }

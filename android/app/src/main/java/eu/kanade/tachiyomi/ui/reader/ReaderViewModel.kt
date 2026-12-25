@@ -29,6 +29,8 @@ import eu.kanade.tachiyomi.data.saver.Location
 import eu.kanade.tachiyomi.data.sync.SyncDataJob
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
+import dev.errnolink.tsuzuki.data.merge.use.asOriginManga
+import dev.errnolink.tsuzuki.data.merge.use.isMergeUseEnabled
 import eu.kanade.tachiyomi.source.online.MetadataSource
 import eu.kanade.tachiyomi.source.online.all.MergedSource
 import eu.kanade.tachiyomi.ui.reader.chapter.ReaderChapterItem
@@ -36,6 +38,7 @@ import eu.kanade.tachiyomi.ui.reader.loader.ChapterLoader
 import eu.kanade.tachiyomi.ui.reader.loader.DownloadPageLoader
 import eu.kanade.tachiyomi.ui.reader.loader.HttpPageLoader
 import dev.errnolink.tsuzuki.reader.PagePreloadPolicy
+import dev.errnolink.tsuzuki.reader.ReaderSyncEvent
 import dev.errnolink.tsuzuki.data.library.PageTotals
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
@@ -56,27 +59,32 @@ import eu.kanade.tachiyomi.util.storage.cacheImageDir
 import exh.metadata.metadata.RaisedSearchMetadata
 import exh.source.MERGED_SOURCE_ID
 import exh.source.getMainSource
+import exh.source.isEhBasedManga
 
 import exh.util.defaultReaderType
 import exh.util.mangaType
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import logcat.LogPriority
 import android.os.SystemClock
@@ -89,22 +97,27 @@ import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.decoder.ImageDecoder
+import tachiyomi.domain.chapter.interactor.GetChapter
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.interactor.GetMergedChaptersByMangaId
 import tachiyomi.domain.chapter.interactor.UpdateChapter
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.service.getChapterSort
+import tachiyomi.domain.chapter.service.resolveMergedChapter
 import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.domain.history.interactor.GetNextChapters
 import tachiyomi.domain.history.interactor.UpsertHistory
 import tachiyomi.domain.history.model.HistoryUpdate
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.GetFlatMetadataById
+import tachiyomi.domain.manga.interactor.GetConvertedMergeInfo
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.interactor.GetMergedMangaById
 import tachiyomi.domain.manga.interactor.GetMergedReferencesById
+import tachiyomi.domain.manga.model.ConvertedMergeInfo
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.repository.MergeOriginRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.source.local.isLocal
 import uy.kohesive.injekt.Injekt
@@ -116,7 +129,7 @@ import java.util.Date
  * Presenter used by the activity to perform background operations.
  */
 class ReaderViewModel @JvmOverloads constructor(
-    private val savedState: SavedStateHandle,
+    savedState: SavedStateHandle,
     private val sourceManager: SourceManager = Injekt.get(),
     private val downloadManager: DownloadManager = Injekt.get(),
     private val downloadProvider: DownloadProvider = Injekt.get(),
@@ -142,6 +155,9 @@ class ReaderViewModel @JvmOverloads constructor(
     private val getMergedMangaById: GetMergedMangaById = Injekt.get(),
     private val getMergedReferencesById: GetMergedReferencesById = Injekt.get(),
     private val getMergedChaptersByMangaId: GetMergedChaptersByMangaId = Injekt.get(),
+    private val getConvertedMergeInfo: GetConvertedMergeInfo = Injekt.get(),
+    private val mergeOriginRepository: MergeOriginRepository? = runCatching { Injekt.get<MergeOriginRepository>() }.getOrNull(),
+    private val getChapter: GetChapter? = runCatching { Injekt.get<GetChapter>() }.getOrNull(),
     // SY <--
 ) : ViewModel() {
 
@@ -169,29 +185,15 @@ class ReaderViewModel @JvmOverloads constructor(
     val currentChapter: Chapter?
         get() = state.value.currentChapter?.chapter?.toDomainChapter()
 
-    /**
-     * The chapter id of the currently loaded chapter. Used to restore from process kill.
-     */
-    private var chapterId = savedState.get<Long>("chapter_id") ?: -1L
-        set(value) {
-            savedState["chapter_id"] = value
-            field = value
-        }
+    private val position = ReaderPosition(savedState)
+    private var chapterId = position.chapterId ?: -1L
 
-    /**
-     * The visible page index of the currently loaded chapter. Used to restore from process kill.
-     */
     // KMK -->
     private var progressWriteJob: Job? = null
     private var pageSyncDebounce: Job? = null
     private var lastSyncSignalledChapterUrl: String? = null
     private var lastLifecycleSyncAt = 0L
     // KMK <--
-    private var chapterPageIndex = savedState.get<Int>("page_index") ?: -1
-        set(value) {
-            savedState["page_index"] = value
-            field = value
-        }
 
     // KMK -->
     fun handleDownloadAction(chapter: Chapter, action: ChapterDownloadAction) {
@@ -208,15 +210,14 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     private fun downloadChapter(chapter: Chapter) {
         viewModelScope.launch {
-            val manga = manga?.let {
-                if (it.source == MERGED_SOURCE_ID) {
-                    state.value.mergedManga?.get(chapter.mangaId) ?: return@launch
-                } else {
-                    it
-                }
-            } ?: return@launch
+            val currentManga = refreshIfMoved() ?: return@launch
+            val manga = if (currentManga.source == MERGED_SOURCE_ID) {
+                state.value.mergedManga?.get(chapter.mangaId) ?: return@launch
+            } else {
+                currentManga
+            }
             downloadManager.downloadChapters(manga, listOf(chapter))
-            downloadManager.startDownloads()
+            downloadManager.startDownloads(byReader = true)
         }
     }
 
@@ -231,12 +232,17 @@ class ReaderViewModel @JvmOverloads constructor(
     private fun deleteChapter(chapter: Chapter) {
         viewModelScope.launchNonCancellable {
             try {
-                val manga = if (manga?.source == MERGED_SOURCE_ID) {
+                val currentManga = refreshIfMoved() ?: return@launchNonCancellable
+                val manga = if (currentManga.source == MERGED_SOURCE_ID) {
                     state.value.mergedManga?.get(chapter.mangaId) ?: return@launchNonCancellable
                 } else {
-                    manga ?: return@launchNonCancellable
+                    currentManga
                 }
-                val source = sourceManager.get(manga.source) ?: return@launchNonCancellable
+                val source = if (state.value.convertedMerge != null) {
+                    sourceManager.getOrStub(manga.source)
+                } else {
+                    sourceManager.get(manga.source) ?: return@launchNonCancellable
+                }
                 downloadManager.deleteChapters(
                     listOf(chapter),
                     manga,
@@ -283,44 +289,87 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     private var chapterList: List<ReaderChapter> = emptyList()
 
-    private suspend fun preloadChapterLists(manga: Manga) {
-        // KMK -->
-        unfilteredChapterList = if (manga.source == MERGED_SOURCE_ID) {
+    @Volatile
+    private var unfilteredChapterListLoaded = false
+
+    private suspend fun ensureUnfilteredChapterList(manga: Manga): List<Chapter> {
+        if (unfilteredChapterListLoaded) return unfilteredChapterList
+        val list = if (manga.source == MERGED_SOURCE_ID || state.value.convertedMerge != null) {
             getMergedChaptersByMangaId.await(manga.id, dedupe = false, applyFilter = false)
         } else {
             getChaptersByMangaId.await(manga.id, applyFilter = false)
         }
-        // KMK <--
+        unfilteredChapterList = list
+        unfilteredChapterListLoaded = true
+        return list
+    }
 
-        // SY -->
-        val (chapters, mangaMap) = if (manga.source == MERGED_SOURCE_ID) {
-            getMergedChaptersByMangaId.await(manga.id, applyFilter = true) to
-                state.value.mergedManga
+    private suspend fun preloadChapterLists(manga: Manga) {
+        // KMK -->
+        // Only merged manga needs the unfiltered chapter list before chapter 1 can be resolved;
+        // regular manga loads it lazily after the initial chapter opens so cold open runs one
+        // SQLite chapter query instead of two.
+        val convertedMerge = state.value.convertedMerge
+        val isMergedTitle = manga.source == MERGED_SOURCE_ID || convertedMerge != null
+        val (chapters, mangaMap) = if (isMergedTitle) {
+            coroutineScope {
+                val unfilteredDeferred = async {
+                    getMergedChaptersByMangaId.await(manga.id, dedupe = false, applyFilter = false)
+                }
+                val filteredDeferred = async {
+                    getMergedChaptersByMangaId.await(manga.id, applyFilter = true)
+                }
+                unfilteredChapterList = unfilteredDeferred.await()
+                unfilteredChapterListLoaded = true
+                filteredDeferred.await() to state.value.mergedManga
+            }
         } else {
+            unfilteredChapterListLoaded = false
             getChaptersByMangaId.await(manga.id, applyFilter = true) to null
         }
-        // SY <--
+        // KMK <--
 
         fun isChapterDownloaded(chapter: Chapter): Boolean {
-            val chapterManga = mangaMap?.get(chapter.mangaId) ?: manga
-            return downloadManager.isChapterDownloaded(
-                chapterName = chapter.name,
-                chapterScanlator = chapter.scanlator,
-                chapterUrl = chapter.url,
-                mangaTitle = chapterManga.ogTitle,
-                sourceId = chapterManga.source,
-            )
+            val origin = convertedMerge?.originFor(chapter)
+            val chapterManga = origin?.asOriginManga(manga)
+                ?: mangaMap?.get(chapter.mangaId)
+                ?: manga
+            return if (origin?.sourceDir != null || origin?.titleDir != null) {
+                downloadManager.isChapterDownloaded(
+                    chapterName = chapter.name,
+                    chapterScanlator = chapter.scanlator,
+                    chapterUrl = chapter.url,
+                    mangaTitle = chapterManga.ogTitle,
+                    sourceId = chapterManga.source,
+                    sourceDirName = origin.sourceDir,
+                    mangaDirName = origin.titleDir,
+                )
+            } else {
+                downloadManager.isChapterDownloaded(
+                    chapterName = chapter.name,
+                    chapterScanlator = chapter.scanlator,
+                    chapterUrl = chapter.url,
+                    mangaTitle = chapterManga.ogTitle,
+                    sourceId = chapterManga.source,
+                )
+            }
         }
 
-        val selectedChapter = chapters.find { it.id == chapterId }
-            ?: error("Requested chapter of id $chapterId not found in chapter list")
+        val selectedChapter = if (isMergedTitle) {
+            resolveMergedChapter(chapterId, chapters, unfilteredChapterList)
+        } else {
+            chapters.find { it.id == chapterId }
+        } ?: error("Requested chapter of id $chapterId not found in chapter list")
+        if (selectedChapter.id != chapterId) chapterId = selectedChapter.id
 
+        val skipRead = readerPreferences.skipRead().get()
+        val skipFiltered = readerPreferences.skipFiltered().get()
         val chaptersForReader = when {
-            (readerPreferences.skipRead().get() || readerPreferences.skipFiltered().get()) -> {
+            (skipRead || skipFiltered) -> {
                 val filteredChapters = chapters.filterNot {
                     when {
-                        readerPreferences.skipRead().get() && it.read -> true
-                        readerPreferences.skipFiltered().get() -> {
+                        skipRead && it.read -> true
+                        skipFiltered -> {
                             (manga.unreadFilterRaw == Manga.CHAPTER_SHOW_READ && !it.read) ||
                                 (manga.unreadFilterRaw == Manga.CHAPTER_SHOW_UNREAD && it.read) ||
                                 // SY -->
@@ -349,8 +398,9 @@ class ReaderViewModel @JvmOverloads constructor(
             else -> chapters
         }
 
+        val comparator = getChapterSort(manga, sortDescending = false)
         chapterList = chaptersForReader
-            .sortedWith(getChapterSort(manga, sortDescending = false))
+            .sortedWith(comparator)
             .run {
                 if (readerPreferences.skipDupe().get()) {
                     removeDuplicates(selectedChapter)
@@ -360,7 +410,22 @@ class ReaderViewModel @JvmOverloads constructor(
             }
             .run {
                 if (basePreferences.downloadedOnly().get()) {
-                    filterDownloaded(manga, mangaMap)
+                    val filtered = filterDownloaded(manga, mangaMap)
+                    dev.errnolink.tsuzuki.reader.retainSelectedDownloadedChapter(
+                        filtered = filtered,
+                        selectedChapter = selectedChapter,
+                        comparator = comparator,
+                    ) { chapter ->
+                        val chapterManga = mangaMap?.get(chapter.mangaId) ?: manga
+                        downloadManager.isChapterDownloaded(
+                            chapterName = chapter.name,
+                            chapterScanlator = chapter.scanlator,
+                            chapterUrl = chapter.url,
+                            mangaTitle = chapterManga.ogTitle,
+                            sourceId = chapterManga.source,
+                            skipCache = true,
+                        )
+                    }
                 } else {
                     this
                 }
@@ -373,23 +438,6 @@ class ReaderViewModel @JvmOverloads constructor(
     private val downloadAheadAmount = downloadPreferences.autoDownloadWhileReading().get()
 
     init {
-        // To save state
-        state.map { it.viewerChapters?.currChapter }
-            .distinctUntilChanged()
-            .filterNotNull()
-            // SY -->
-            .drop(1) // allow the loader to set the first page and chapter id
-            // SY <-
-            .onEach { currentChapter ->
-                if (chapterPageIndex >= 0) {
-                    // Restore from SavedState
-                    currentChapter.requestedPage = chapterPageIndex
-                } else if (!currentChapter.chapter.read) {
-                    currentChapter.requestedPage = currentChapter.chapter.last_page_read
-                }
-                chapterId = currentChapter.chapter.id!!
-            }
-            .launchIn(viewModelScope)
 
         // SY -->
         state.mapLatest { it.ehAutoscrollFreq }
@@ -427,10 +475,8 @@ class ReaderViewModel @JvmOverloads constructor(
     fun onActivityFinish() {
         deletePendingChapters()
         // KMK -->
-        // Explicit exit: flush progress/history, then signal sync; the
-        // following onPause coalesces into this request.
         viewModelScope.launchNonCancellable {
-            flushReaderState()
+            flushReaderState(ReaderSyncEvent.Exit)
         }
         // KMK <--
     }
@@ -439,7 +485,7 @@ class ReaderViewModel @JvmOverloads constructor(
      * Whether this presenter is initialized yet.
      */
     fun needsInit(): Boolean {
-        return manga == null
+        return manga == null || state.value.viewerChapters == null
     }
 
     /**
@@ -448,33 +494,126 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     suspend fun init(mangaId: Long, initialChapterId: Long /* SY --> */, page: Int?/* SY <-- */): Result<Boolean> {
         if (!needsInit()) return Result.success(true)
+        // The activity can be recreated while the first chapter loads. The load belongs to this
+        // view model, so the new activity waits for it instead of starting a second one.
+        val load = synchronized(initialLoadLock) {
+            initialLoad?.takeIf { it.isActive }
+                ?: viewModelScope.async { loadInitially(mangaId, initialChapterId, page) }.also { initialLoad = it }
+        }
+        return load.await()
+    }
+
+    private val initialLoadLock = Any()
+    private var initialLoad: Deferred<Result<Boolean>>? = null
+    private val moveRefreshMutex = Mutex()
+
+    /**
+     * If the open title moved while the reader stayed open (e.g. legacy merge conversion),
+     * rebinds state, chapter metadata, and the chapter loader to the title as it is now.
+     */
+    internal suspend fun refreshIfMoved(): Manga? {
+        val current = manga ?: return null
+        val repo = mergeOriginRepository ?: return current
+        val currentId = repo.currentMangaId(current.id)
+        if (currentId == current.id) return current
+        return moveRefreshMutex.withLock {
+            val latest = manga ?: return@withLock null
+            val targetId = repo.currentMangaId(latest.id)
+            if (targetId == latest.id) return@withLock latest
+            val moved = getManga.await(targetId) ?: return@withLock latest
+            val converted = if (moved.source != MERGED_SOURCE_ID && isMergeUseEnabled()) {
+                getConvertedMergeInfo.await(moved.id)
+            } else {
+                null
+            }
+            val freshChapters = if (converted != null) {
+                getMergedChaptersByMangaId.await(moved.id, dedupe = false, applyFilter = false)
+            } else {
+                getChaptersByMangaId.await(moved.id, applyFilter = false)
+            }
+            val byId = freshChapters.associateBy { it.id }
+            chapterList.forEach { rc ->
+                byId[rc.chapter.id]?.let { fresh ->
+                    rc.chapter.manga_id = fresh.mangaId
+                    rc.chapter.origin_id = fresh.originId
+                }
+            }
+            unfilteredChapterList = freshChapters
+            unfilteredChapterListLoaded = true
+            val source = sourceManager.getOrStub(moved.source)
+            mutableState.update {
+                it.copy(
+                    manga = moved,
+                    mergedManga = if (converted != null) null else it.mergedManga,
+                    convertedMerge = converted,
+                )
+            }
+            runCatching { Injekt.get<Application>() }.getOrNull()?.let { context ->
+                loader = ChapterLoader(
+                    context = context,
+                    downloadManager = downloadManager,
+                    downloadProvider = downloadProvider,
+                    manga = moved,
+                    source = source,
+                    sourceManager = sourceManager,
+                    readerPrefs = readerPreferences,
+                    mergedReferences = emptyList(),
+                    mergedManga = null,
+                    convertedMerge = converted,
+                )
+            }
+            moved
+        }
+    }
+
+    private suspend fun loadInitially(mangaId: Long, initialChapterId: Long, page: Int?): Result<Boolean> {
+        mutableState.update { it.copy(initialLoadError = null) }
         return withIOContext {
             try {
-                val manga = getManga.await(mangaId)
+                val resolvedMangaId = mergeOriginRepository?.currentMangaId(mangaId) ?: mangaId
+                val manga = getManga.await(resolvedMangaId)
+                    ?: getChapter?.await(initialChapterId)?.mangaId
+                        ?.takeIf { it != resolvedMangaId }
+                        ?.let { getManga.await(it) }
                 if (manga != null) {
                     // SY -->
                     sourceManager.isInitialized.first { it }
                     val source = sourceManager.getOrStub(manga.source)
                     val metadataSource = source.getMainSource<MetadataSource<*, *>>()
-                    val metadata = if (metadataSource != null) {
-                        getFlatMetadataById.await(mangaId)?.raise(metadataSource.metaClass)
-                    } else {
-                        null
-                    }
-                    val mergedReferences = if (source is MergedSource) {
-                        runBlocking {
-                            getMergedReferencesById.await(manga.id)
+                    val (metadata, mergedReferences, mergedManga) = coroutineScope {
+                        val metadataDeferred = if (metadataSource != null) {
+                            async {
+                                getFlatMetadataById.await(manga.id)?.raise(metadataSource.metaClass)
+                            }
+                        } else {
+                            null
                         }
-                    } else {
-                        emptyList()
+                        val refsDeferred = if (source is MergedSource) {
+                            async { getMergedReferencesById.await(manga.id) }
+                        } else {
+                            null
+                        }
+                        val mergedMangaDeferred = if (source is MergedSource) {
+                            async {
+                                getMergedMangaById.await(manga.id).associateBy { it.id }
+                            }
+                        } else {
+                            null
+                        }
+                        val convertedDeferred = if (source !is MergedSource && isMergeUseEnabled()) {
+                            async { getConvertedMergeInfo.await(manga.id) }
+                        } else {
+                            null
+                        }
+                        val convertedMerge = convertedDeferred?.await()
+                        mutableState.update { it.copy(convertedMerge = convertedMerge) }
+                        Triple(
+                            metadataDeferred?.await(),
+                            refsDeferred?.await().orEmpty(),
+                            mergedMangaDeferred?.await(),
+                        )
                     }
-                    val mergedManga = if (source is MergedSource) {
-                        runBlocking {
-                            getMergedMangaById.await(manga.id)
-                        }.associateBy { it.id }
-                    } else {
-                        null
-                    }
+                    val convertedMerge = state.value.convertedMerge
                     val relativeTime = uiPreferences.relativeTime().get()
                     val autoScrollFreq = readerPreferences.autoscrollInterval().get()
                     // SY <--
@@ -510,6 +649,7 @@ class ReaderViewModel @JvmOverloads constructor(
                         mergedReferences = mergedReferences,
                         mergedManga = mergedManga,
                         // SY <--
+                        convertedMerge = convertedMerge,
                     )
 
                     preloadChapterLists(manga)
@@ -517,10 +657,13 @@ class ReaderViewModel @JvmOverloads constructor(
                     loadChapter(
                         loader!!,
                         chapterList.first { chapterId == it.chapter.id },
-                        // SY -->
-                        page,
-                        // SY <--
+                        position.initialPage(chapterId, initialChapterId, page),
                     )
+                    if (!unfilteredChapterListLoaded) {
+                        viewModelScope.launchIO {
+                            runCatching { ensureUnfilteredChapterList(manga) }
+                        }
+                    }
                     Result.success(true)
                 } else {
                     // Unlikely but okay
@@ -540,18 +683,23 @@ class ReaderViewModel @JvmOverloads constructor(
         // KMK -->
         val manga = manga ?: return emptyList()
         val mangaList = state.value.mergedManga?.takeIf { it.isNotEmpty() } ?: mapOf(manga.id to manga)
+        val convertedMerge = state.value.convertedMerge
         // KMK <--
 
         val currentChapter = getCurrentChapter()
+        val dateFormat = UiPreferences.dateFormat(uiPreferences.dateFormat().get())
 
         return chapterList.map {
+            val domainChapter = it.chapter.toDomainChapter()!!
             ReaderChapterItem(
-                chapter = it.chapter.toDomainChapter()!!,
+                chapter = domainChapter,
                 // KMK -->
-                manga = mangaList[it.chapter.manga_id] ?: manga,
+                manga = convertedMerge?.originFor(domainChapter)?.asOriginManga(manga)
+                    ?: mangaList[it.chapter.manga_id]
+                    ?: manga,
                 // KMK <--
                 isCurrent = it.chapter.id == currentChapter?.chapter?.id,
-                dateFormat = UiPreferences.dateFormat(uiPreferences.dateFormat().get()),
+                dateFormat = dateFormat,
             )
         }
     }
@@ -567,8 +715,38 @@ class ReaderViewModel @JvmOverloads constructor(
         // SY -->
         page: Int? = null,
         // SY <--
+        navTarget: dev.errnolink.tsuzuki.reader.engine.model.ChapterNavTarget? = null,
+        alreadyOnScreen: Boolean = false,
     ): ViewerChapters {
-        loader.loadChapter(chapter /* SY --> */, page/* SY <-- */)
+        refreshIfMoved()
+        val activeLoader = this.loader ?: loader
+        val left = state.value.viewerChapters?.currChapter
+        activeLoader.loadChapter(chapter /* SY --> */, page/* SY <-- */)
+        // Only now: when the new chapter fails to load, the reader stays where it is.
+        if (left != null && left !== chapter) left.pageLoader?.cancelPrefetch()
+
+        val pages = chapter.pages
+        if (navTarget != null && !pages.isNullOrEmpty()) {
+            when (navTarget) {
+                dev.errnolink.tsuzuki.reader.engine.model.ChapterNavTarget.Start -> {
+                    chapter.requestedPage = 0
+                }
+                dev.errnolink.tsuzuki.reader.engine.model.ChapterNavTarget.End -> {
+                    chapter.requestedPage = pages.lastIndex
+                }
+                dev.errnolink.tsuzuki.reader.engine.model.ChapterNavTarget.Resume -> Unit
+            }
+        }
+        // Start fetching the initial visible page immediately on IO while the UI mounts. When the
+        // chapter was scrolled into, the viewer already asked for the page on screen, and the
+        // requested page may be another one.
+        if (!pages.isNullOrEmpty() && !alreadyOnScreen) {
+            val initialPage = pages.getOrNull(chapter.requestedPage.coerceIn(0, pages.lastIndex))
+            if (initialPage != null) {
+                chapter.pageLoader?.prefetchInitialPage(initialPage)
+            }
+        }
+        chapter.pageLoader?.resumePrefetch()
 
         val chapterPos = chapterList.indexOf(chapter)
         val newChapters = ViewerChapters(
@@ -578,6 +756,8 @@ class ReaderViewModel @JvmOverloads constructor(
         )
 
         withUIContext {
+            chapterId = chapter.chapter.id!!
+            position.save(chapterId, chapter.requestedPage)
             mutableState.update {
                 // Add new references first to avoid unnecessary recycling
                 newChapters.ref()
@@ -587,6 +767,7 @@ class ReaderViewModel @JvmOverloads constructor(
                 it.copy(
                     viewerChapters = newChapters,
                     bookmarked = newChapters.currChapter.chapter.bookmark,
+                    initialLoadError = null,
                 )
             }
         }
@@ -607,7 +788,7 @@ class ReaderViewModel @JvmOverloads constructor(
             restartReadTimer()
 
             try {
-                loadChapter(loader, chapter)
+                loadChapter(loader, chapter, alreadyOnScreen = true)
             } catch (e: Throwable) {
                 if (e is CancellationException) {
                     throw e
@@ -629,23 +810,29 @@ class ReaderViewModel @JvmOverloads constructor(
     }
 
     /**
-     * Called when the user is going to load the prev/next chapter through the toolbar buttons.
+     * Called when the user is going to load the prev/next chapter through the toolbar buttons or
+     * chapter transition navigation. Returns true only when the chapter loaded and became active.
      */
-    private suspend fun loadAdjacent(chapter: ReaderChapter) {
-        val loader = loader ?: return
+    internal suspend fun loadAdjacent(
+        chapter: ReaderChapter,
+        navTarget: dev.errnolink.tsuzuki.reader.engine.model.ChapterNavTarget? = null,
+    ): Boolean {
+        val loader = loader ?: return false
 
         logcat { "Loading adjacent ${chapter.chapter.url}" }
 
         mutableState.update { it.copy(isLoadingAdjacentChapter = true) }
-        try {
+        return try {
             withIOContext {
-                loadChapter(loader, chapter)
+                loadChapter(loader, chapter, navTarget = navTarget)
             }
+            true
         } catch (e: Throwable) {
             if (e is CancellationException) {
                 throw e
             }
             logcat(LogPriority.ERROR, e)
+            false
         } finally {
             mutableState.update { it.copy(isLoadingAdjacentChapter = false) }
         }
@@ -659,24 +846,44 @@ class ReaderViewModel @JvmOverloads constructor(
         if (chapter.state is ReaderChapter.State.Loaded || chapter.state == ReaderChapter.State.Loading) {
             return
         }
+        refreshIfMoved()
 
         /*
          * This code is likely deprecated since once `chapter.pageLoader` is initialized with [HttpPageLoader],
          * it would set `chapter.state` to `Loading` or `Loaded` and return early already.
          */
         if (chapter.pageLoader?.isLocal == false) {
-            val manga = state.value.mergedManga?.get(chapter.chapter.manga_id) ?: manga ?: return
+            val baseManga = manga ?: return
+            val origin = state.value.convertedMerge?.originById(chapter.chapter.origin_id)
+            val chapterManga = origin?.asOriginManga(baseManga)
+                ?: state.value.mergedManga?.get(chapter.chapter.manga_id)
+                ?: baseManga
             val dbChapter = chapter.chapter
-            val isDownloaded = downloadManager.isChapterDownloaded(
-                dbChapter.name,
-                dbChapter.scanlator,
-                dbChapter.url,
-                // SY -->
-                manga.ogTitle,
-                // SY <--
-                manga.source,
-                skipCache = true,
-            )
+            val isDownloaded = if (origin?.sourceDir != null || origin?.titleDir != null) {
+                downloadManager.isChapterDownloaded(
+                    dbChapter.name,
+                    dbChapter.scanlator,
+                    dbChapter.url,
+                    // SY -->
+                    chapterManga.ogTitle,
+                    // SY <--
+                    chapterManga.source,
+                    skipCache = true,
+                    sourceDirName = origin.sourceDir,
+                    mangaDirName = origin.titleDir,
+                )
+            } else {
+                downloadManager.isChapterDownloaded(
+                    dbChapter.name,
+                    dbChapter.scanlator,
+                    dbChapter.url,
+                    // SY -->
+                    chapterManga.ogTitle,
+                    // SY <--
+                    chapterManga.source,
+                    skipCache = true,
+                )
+            }
             if (isDownloaded) {
                 chapter.state = ReaderChapter.State.Wait
             }
@@ -718,7 +925,8 @@ class ReaderViewModel @JvmOverloads constructor(
         val selectedChapter = page.chapter
         (selectedChapter.pageLoader as? HttpPageLoader)?.previewPages?.value = null
         val pages = selectedChapter.pages ?: return
-
+        selectedChapter.requestedPage = page.index
+        position.save(selectedChapter.chapter.id!!, page.index)
         // Save last page read and mark as read if needed
         // KMK -->
         progressWriteJob = viewModelScope.launchNonCancellable {
@@ -742,27 +950,43 @@ class ReaderViewModel @JvmOverloads constructor(
 
     private fun downloadNextChapters() {
         if (downloadAheadAmount == 0) return
-        val manga = manga ?: return
+        if (manga == null) return
 
         // Only download ahead if current + next chapter is already downloaded too to avoid jank
         if (getCurrentChapter()?.pageLoader !is DownloadPageLoader) return
         val nextChapter = state.value.viewerChapters?.nextChapter?.chapter ?: return
 
-        // KMK -->
-        val mangas = state.value.mergedManga ?: mapOf(manga.id to manga)
-        val nextChapterManga = mangas[nextChapter.manga_id] ?: return
-        // KMK <--
-
         viewModelScope.launchIO {
-            val isNextChapterDownloaded = downloadManager.isChapterDownloaded(
-                nextChapter.name,
-                nextChapter.scanlator,
-                nextChapter.url,
-                // KMK -->
-                nextChapterManga.ogTitle,
-                nextChapterManga.source,
-                // KMK <--
-            )
+            val manga = refreshIfMoved() ?: return@launchIO
+            // KMK -->
+            val convertedMerge = state.value.convertedMerge
+            val nextOrigin = convertedMerge?.originById(nextChapter.origin_id)
+            val mangas = state.value.mergedManga ?: mapOf(manga.id to manga)
+            val nextChapterManga = nextOrigin?.asOriginManga(manga) ?: mangas[nextChapter.manga_id] ?: return@launchIO
+            // KMK <--
+            val isNextChapterDownloaded = if (nextOrigin?.sourceDir != null || nextOrigin?.titleDir != null) {
+                downloadManager.isChapterDownloaded(
+                    nextChapter.name,
+                    nextChapter.scanlator,
+                    nextChapter.url,
+                    // KMK -->
+                    nextChapterManga.ogTitle,
+                    nextChapterManga.source,
+                    sourceDirName = nextOrigin.sourceDir,
+                    mangaDirName = nextOrigin.titleDir,
+                    // KMK <--
+                )
+            } else {
+                downloadManager.isChapterDownloaded(
+                    nextChapter.name,
+                    nextChapter.scanlator,
+                    nextChapter.url,
+                    // KMK -->
+                    nextChapterManga.ogTitle,
+                    nextChapterManga.source,
+                    // KMK <--
+                )
+            }
             if (!isNextChapterDownloaded) return@launchIO
 
             val chaptersToDownload = getNextChapters.await(manga.id, nextChapter.id!!).run {
@@ -774,12 +998,21 @@ class ReaderViewModel @JvmOverloads constructor(
             }.take(downloadAheadAmount)
 
             // KMK -->
-            chaptersToDownload.groupBy { it.mangaId }.forEach { (mangaId, chapters) ->
-                val chapterManga = mangas[mangaId] ?: return@forEach
+            if (convertedMerge != null) {
                 downloadManager.downloadChapters(
-                    chapterManga,
-                    chapters,
+                    manga,
+                    chaptersToDownload,
+                    asked = false,
                 )
+            } else {
+                chaptersToDownload.groupBy { it.mangaId }.forEach { (mangaId, chapters) ->
+                    val chapterManga = mangas[mangaId] ?: return@forEach
+                    downloadManager.downloadChapters(
+                        chapterManga,
+                        chapters,
+                        asked = false,
+                    )
+                }
             }
             // KMK <--
         }
@@ -852,10 +1085,9 @@ class ReaderViewModel @JvmOverloads constructor(
         mutableState.update {
             it.copy(currentPage = pageIndex + 1)
         }
-        readerChapter.requestedPage = pageIndex
-        chapterPageIndex = pageIndex
 
         if (!incognitoMode && page.status !is Page.State.Error) {
+            refreshIfMoved()
             readerChapter.chapter.last_page_read = pageIndex
 
             val completed = readerChapter.pages?.lastIndex == pageIndex ||
@@ -924,18 +1156,18 @@ class ReaderViewModel @JvmOverloads constructor(
      * Flushes pending progress and history, then requests a sync. Used by reader
      * pause/exit; duplicate finish+pause requests are coalesced.
      */
-    suspend fun flushReaderState() {
+    internal suspend fun flushReaderState(event: ReaderSyncEvent) {
         if (needsInit()) return
         progressWriteJob?.join()
         updateHistory()
-        requestReaderLifecycleSync()
+        requestReaderLifecycleSync(event)
     }
 
-    private fun requestReaderLifecycleSync() {
+    private fun requestReaderLifecycleSync(event: ReaderSyncEvent) {
         if (needsInit() || incognitoMode) return
         val syncTriggerOpt = syncPreferences.getSyncTriggerOptions()
         val pendingPageSync = pageSyncDebounce?.isActive == true
-        if (!pendingPageSync && !syncTriggerOpt.syncOnReaderPause && !syncTriggerOpt.syncOnReaderExit) return
+        if (!event.shouldSync(syncTriggerOpt, pendingPageSync)) return
 
         val now = SystemClock.elapsedRealtime()
         if (now - lastLifecycleSyncAt < LIFECYCLE_SYNC_COALESCE_MS) return
@@ -947,7 +1179,20 @@ class ReaderViewModel @JvmOverloads constructor(
 
     private suspend fun updateChapterProgressOnComplete(readerChapter: ReaderChapter) {
         readerChapter.chapter.read = true
-
+        val currentManga = manga
+        // SY -->
+        if (currentManga?.isEhBasedManga() == true) {
+            val allChapters = ensureUnfilteredChapterList(currentManga)
+            viewModelScope.launchNonCancellable {
+                val chapterUpdates = allChapters
+                    .filter { it.sourceOrder > readerChapter.chapter.source_order }
+                    .map { chapter ->
+                        ChapterUpdate(id = chapter.id, read = true)
+                    }
+                updateChapter.awaitAll(chapterUpdates)
+            }
+        }
+        // SY <--
 
         updateTrackChapterRead(readerChapter)
         deleteChapterIfNeeded(readerChapter)
@@ -956,7 +1201,8 @@ class ReaderViewModel @JvmOverloads constructor(
             .contains(LibraryPreferences.MARK_DUPLICATE_CHAPTER_READ_EXISTING)
         if (!markDuplicateAsRead) return
 
-        val duplicateUnreadChapters = unfilteredChapterList
+        val allChapters = if (currentManga != null) ensureUnfilteredChapterList(currentManga) else unfilteredChapterList
+        val duplicateUnreadChapters = allChapters
             .mapNotNull { chapter ->
                 if (
                     !chapter.read &&
@@ -985,6 +1231,7 @@ class ReaderViewModel @JvmOverloads constructor(
         getCurrentChapter()?.let { readerChapter ->
             if (incognitoMode) return@let
 
+            refreshIfMoved()
             val chapterId = readerChapter.chapter.id!!
             val endTime = Date()
             val sessionReadDuration = chapterReadStartTime?.let { endTime.time - it } ?: 0
@@ -996,18 +1243,51 @@ class ReaderViewModel @JvmOverloads constructor(
 
     /**
      * Called from the activity to load and set the next chapter as active.
+     * Returns true only when the chapter loaded cleanly.
      */
-    suspend fun loadNextChapter() {
-        val nextChapter = state.value.viewerChapters?.nextChapter ?: return
-        loadAdjacent(nextChapter)
+    suspend fun loadNextChapter(
+        navTarget: dev.errnolink.tsuzuki.reader.engine.model.ChapterNavTarget =
+            dev.errnolink.tsuzuki.reader.engine.model.ChapterNavTarget.Resume,
+    ): Boolean {
+        val nextChapter = state.value.viewerChapters?.nextChapter ?: return false
+        return loadAdjacent(nextChapter, navTarget)
     }
 
     /**
      * Called from the activity to load and set the previous chapter as active.
+     * Returns true only when the chapter loaded cleanly.
      */
-    suspend fun loadPreviousChapter() {
-        val prevChapter = state.value.viewerChapters?.prevChapter ?: return
-        loadAdjacent(prevChapter)
+    suspend fun loadPreviousChapter(
+        navTarget: dev.errnolink.tsuzuki.reader.engine.model.ChapterNavTarget =
+            dev.errnolink.tsuzuki.reader.engine.model.ChapterNavTarget.Resume,
+    ): Boolean {
+        val prevChapter = state.value.viewerChapters?.prevChapter ?: return false
+        return loadAdjacent(prevChapter, navTarget)
+    }
+
+    fun setInitialLoadError(error: Throwable) {
+        mutableState.update {
+            it.copy(initialLoadError = error.message?.takeIf(String::isNotBlank) ?: error.javaClass.simpleName)
+        }
+    }
+
+    fun clearInitialLoadError() {
+        mutableState.update { it.copy(initialLoadError = null) }
+    }
+
+    fun getInitialWebViewUrl(): String? {
+        getChapterUrl()?.let { return it }
+        val currentManga = manga ?: return null
+        val source = getSource() ?: return null
+        val requestedChapter = chapterList.firstOrNull { it.chapter.id == chapterId }?.chapter
+        if (requestedChapter != null) {
+            runCatching { source.getChapterUrl(requestedChapter) }.getOrNull()?.let { return it }
+        }
+        return runCatching {
+            val base = source.baseUrl.trimEnd('/')
+            val url = currentManga.url
+            if (url.startsWith("http://") || url.startsWith("https://")) url else "$base$url"
+        }.getOrNull()
     }
 
     /**
@@ -1017,16 +1297,33 @@ class ReaderViewModel @JvmOverloads constructor(
         return state.value.currentChapter
     }
 
-    fun getSource() = manga?.source?.let { sourceManager.getOrStub(it) } as? HttpSource
+    fun getSource(): HttpSource? {
+        val converted = state.value.convertedMerge
+        if (converted != null) {
+            val currentOriginId = getCurrentChapter()?.chapter?.origin_id
+                ?: chapterList.firstOrNull { it.chapter.id == chapterId }?.chapter?.origin_id
+            converted.originById(currentOriginId)?.source?.let { sourceId ->
+                (sourceManager.getOrStub(sourceId) as? HttpSource)?.let { return it }
+            }
+            (manga?.source?.let { sourceManager.getOrStub(it) } as? HttpSource)?.let { return it }
+            return converted.activeOrigins.firstNotNullOfOrNull { sourceManager.getOrStub(it.source) as? HttpSource }
+        }
+        return manga?.source?.let { sourceManager.getOrStub(it) } as? HttpSource
+    }
 
     fun getChapterUrl(): String? {
         val sChapter = getCurrentChapter()?.chapter ?: return null
-        val source = if (manga?.source == MERGED_SOURCE_ID) {
-            state.value.mergedManga?.get(sChapter.manga_id)?.source?.let { sourceId ->
+        val converted = state.value.convertedMerge
+        val source = when {
+            converted != null -> converted.originById(sChapter.origin_id)?.source?.let { sourceId ->
                 sourceManager.getOrStub(sourceId) as? HttpSource
             }
-        } else {
-            getSource()
+            manga?.source == MERGED_SOURCE_ID -> {
+                state.value.mergedManga?.get(sChapter.manga_id)?.source?.let { sourceId ->
+                    sourceManager.getOrStub(sourceId) as? HttpSource
+                }
+            }
+            else -> getSource()
         } ?: return null
 
         return try {
@@ -1100,24 +1397,29 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     fun setMangaReadingMode(readingMode: ReadingMode) {
         val manga = manga ?: return
-        runBlocking(Dispatchers.IO) {
-            setMangaViewerFlags.awaitSetReadingMode(manga.id, readingMode.flagValue.toLong())
-            val currChapters = state.value.viewerChapters
-            if (currChapters != null) {
-                // Save current page
-                val currChapter = currChapters.currChapter
-                currChapter.requestedPage = currChapter.chapter.last_page_read
-
-                mutableState.update {
-                    it.copy(
-                        manga = getManga.await(manga.id),
-                        viewerChapters = currChapters,
-                    )
+        // Never blocking: the event below is taken on the main thread, so a second choice would wait for itself.
+        viewModelScope.launch {
+            // One after the other, so the last choice is the one that stays, and saved even if the reader closes meanwhile.
+            val changed = withContext(NonCancellable) {
+                readingModeChange.withLock {
+                    withIOContext {
+                        val currentManga = refreshIfMoved() ?: manga
+                        setMangaViewerFlags.awaitSetReadingMode(currentManga.id, readingMode.flagValue.toLong())
+                        getManga.await(currentManga.id)
+                    }
                 }
-                eventChannel.send(Event.ReloadViewerChapters)
             }
+            val currChapters = state.value.viewerChapters ?: return@launch
+            // Save current page
+            val currChapter = currChapters.currChapter
+            currChapter.requestedPage = currChapter.chapter.last_page_read
+
+            mutableState.update { it.copy(manga = changed, viewerChapters = currChapters) }
+            eventChannel.send(Event.ReloadViewerChapters)
         }
     }
+
+    private val readingModeChange = Mutex()
 
     /**
      * Returns the orientation type used by this manga or the default one.
@@ -1137,7 +1439,8 @@ class ReaderViewModel @JvmOverloads constructor(
     fun setMangaOrientationType(orientation: ReaderOrientation) {
         val manga = manga ?: return
         viewModelScope.launchIO {
-            setMangaViewerFlags.awaitSetOrientation(manga.id, orientation.flagValue.toLong())
+            val currentManga = refreshIfMoved() ?: manga
+            setMangaViewerFlags.awaitSetOrientation(currentManga.id, orientation.flagValue.toLong())
             val currChapters = state.value.viewerChapters
             if (currChapters != null) {
                 // Save current page
@@ -1146,7 +1449,7 @@ class ReaderViewModel @JvmOverloads constructor(
 
                 mutableState.update {
                     it.copy(
-                        manga = getManga.await(manga.id),
+                        manga = getManga.await(currentManga.id),
                         viewerChapters = currChapters,
                     )
                 }
@@ -1530,9 +1833,10 @@ class ReaderViewModel @JvmOverloads constructor(
         val stream = page.stream ?: return
 
         viewModelScope.launchNonCancellable {
+            val currentManga = refreshIfMoved() ?: manga
             val result = try {
-                manga.editCover(Injekt.get(), stream())
-                if (manga.isLocal() || manga.favorite) {
+                currentManga.editCover(Injekt.get(), stream())
+                if (currentManga.isLocal() || currentManga.favorite) {
                     SetAsCoverResult.Success
                 } else {
                     SetAsCoverResult.AddToLibraryFirst
@@ -1567,7 +1871,8 @@ class ReaderViewModel @JvmOverloads constructor(
         val context = Injekt.get<Application>()
 
         viewModelScope.launchNonCancellable {
-            trackChapter.await(context, manga.id, readerChapter.chapter.chapter_number.toDouble())
+            val currentManga = refreshIfMoved() ?: manga
+            trackChapter.await(context, currentManga.id, readerChapter.chapter.chapter_number.toDouble())
         }
     }
 
@@ -1577,17 +1882,17 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     private fun enqueueDeleteReadChapters(chapter: ReaderChapter) {
         if (!chapter.chapter.read) return
-        val mergedManga = state.value.mergedManga
-        // SY -->
-        val manga = if (mergedManga.isNullOrEmpty()) {
-            manga
-        } else {
-            mergedManga[chapter.chapter.manga_id]
-        } ?: return
-        // SY <--
-
         viewModelScope.launchNonCancellable {
-            downloadManager.enqueueChaptersToDelete(listOf(chapter.chapter.toDomainChapter()!!), manga)
+            val currentManga = refreshIfMoved() ?: return@launchNonCancellable
+            val mergedManga = state.value.mergedManga
+            // SY -->
+            val targetManga = if (mergedManga.isNullOrEmpty()) {
+                currentManga
+            } else {
+                mergedManga[chapter.chapter.manga_id]
+            } ?: return@launchNonCancellable
+            // SY <--
+            downloadManager.enqueueChaptersToDelete(listOf(chapter.chapter.toDomainChapter()!!), targetManga)
         }
     }
 
@@ -1608,6 +1913,7 @@ class ReaderViewModel @JvmOverloads constructor(
         val viewerChapters: ViewerChapters? = null,
         val bookmarked: Boolean = false,
         val isLoadingAdjacentChapter: Boolean = false,
+        val initialLoadError: String? = null,
         val currentPage: Int = -1,
         val dialog: Dialog? = null,
         val menuVisible: Boolean = false,
@@ -1618,6 +1924,7 @@ class ReaderViewModel @JvmOverloads constructor(
         val currentPageText: String = "",
         val meta: RaisedSearchMetadata? = null,
         val mergedManga: Map<Long, Manga>? = null,
+        val convertedMerge: ConvertedMergeInfo? = null,
         val ehUtilsVisible: Boolean = false,
         val lastShiftDoubleState: Boolean? = null,
         val indexPageToShift: Int? = null,

@@ -25,7 +25,7 @@ import java.util.List;
 import java.util.Map;
 
 final class DexConverter {
-    private static final String OBJECT = "Ljava/lang/Object;";
+    static final String VERSION = "2";
     private static final int PUBLIC_CONSTRUCTOR = 0x1 | 0x10000;
 
     private DexConverter() {
@@ -49,6 +49,9 @@ final class DexConverter {
             .computeFrames(true)
             .to(temp);
         copyResources(apk, temp);
+        try (var classes = java.nio.file.FileSystems.newFileSystem(temp, Map.of("create", "false"))) {
+            InterfaceCalls.repair(classes.getPath("/"));
+        }
         Files.move(temp, jar, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
     }
 

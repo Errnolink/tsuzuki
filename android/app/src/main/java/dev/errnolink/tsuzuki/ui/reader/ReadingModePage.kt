@@ -1,6 +1,5 @@
 package dev.errnolink.tsuzuki.ui.reader
 
-import dev.errnolink.tsuzuki.designsystem.SegmentedControl
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import androidx.compose.runtime.Composable
@@ -20,19 +19,21 @@ import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import java.text.NumberFormat
 
+/** What the short sheet leaves out: the rarer choices for the way of reading that is on. */
 @Composable
-internal fun ReadingModePage(screenModel: ReaderSettingsScreenModel) {
-    TsuzukiText(stringResource(MR.strings.pref_category_for_this_series), style = TsuzukiTheme.typography.headline)
+internal fun RestOfReadingOptions(screenModel: ReaderSettingsScreenModel, mode: ReadingMode) {
+    RotationChoice(screenModel)
+    if (mode.type == ReadingMode.ViewerType.Webtoon) {
+        WebtoonViewerSettings(screenModel, mode, rest = true)
+        if (mode == ReadingMode.CONTINUOUS_VERTICAL) WebtoonWithGapsViewerSettings(screenModel, rest = true)
+    } else {
+        PagerViewerSettings(screenModel, rest = true)
+    }
+}
+
+@Composable
+private fun RotationChoice(screenModel: ReaderSettingsScreenModel) {
     val manga by screenModel.mangaFlow.collectAsState()
-
-    val readingMode = remember(manga) { ReadingMode.fromPreference(manga?.readingMode?.toInt()) }
-    ReaderChoice(
-        stringResource(MR.strings.viewer),
-        ReadingMode.entries.map { stringResource(it.stringRes) },
-        ReadingMode.entries.indexOf(readingMode),
-        { screenModel.onChangeReadingMode(ReadingMode.entries[it]) },
-    )
-
     val orientation = remember(manga) { ReaderOrientation.fromPreference(manga?.readerOrientation?.toInt()) }
     ReaderChoice(
         stringResource(MR.strings.rotation_type),
@@ -40,25 +41,13 @@ internal fun ReadingModePage(screenModel: ReaderSettingsScreenModel) {
         ReaderOrientation.entries.indexOf(orientation),
         { screenModel.onChangeOrientation(ReaderOrientation.entries[it]) },
     )
-
-    if (ComposeReaderState.activeKind == ComposeReaderKind.Webtoon) {
-        WebtoonViewerSettings(
-            screenModel,
-            // KMK -->
-            readingMode,
-            // KMK <--
-        )
-        // SY -->
-        WebtoonWithGapsViewerSettings(screenModel)
-        // SY <--
-    } else {
-        PagerViewerSettings(screenModel)
-    }
 }
 
 @Composable
-private fun PagerViewerSettings(screenModel: ReaderSettingsScreenModel) {
-    TsuzukiText(stringResource(MR.strings.pager_viewer), style = TsuzukiTheme.typography.headline)
+private fun PagerViewerSettings(screenModel: ReaderSettingsScreenModel, rest: Boolean = false) {
+    if (!rest) {
+        TsuzukiText(stringResource(MR.strings.pager_viewer), style = TsuzukiTheme.typography.headline)
+    }
 
     val navigationModePager by screenModel.preferences.navigationModePager().collectAsState()
     val pagerNavInverted by screenModel.preferences.pagerNavInverted().collectAsState()
@@ -67,15 +56,18 @@ private fun PagerViewerSettings(screenModel: ReaderSettingsScreenModel) {
         onSelect = screenModel.preferences.navigationModePager()::set,
         invertMode = pagerNavInverted,
         onSelectInvertMode = screenModel.preferences.pagerNavInverted()::set,
+        rest = rest,
     )
 
     val imageScaleType by screenModel.preferences.imageScaleType().collectAsState()
-    ReaderChoice(
-        stringResource(MR.strings.pref_image_scale_type),
-        ReaderPreferences.ImageScaleType.map { stringResource(it) },
-        imageScaleType - 1,
-        { screenModel.preferences.imageScaleType().set(it + 1) },
-    )
+    if (!rest) {
+        ReaderChoice(
+            stringResource(MR.strings.pref_image_scale_type),
+            ReaderPreferences.ImageScaleType.map { stringResource(it) },
+            imageScaleType - 1,
+            { screenModel.preferences.imageScaleType().set(it + 1) },
+        )
+    }
 
     val zoomStart by screenModel.preferences.zoomStart().collectAsState()
     ReaderChoice(
@@ -89,23 +81,31 @@ private fun PagerViewerSettings(screenModel: ReaderSettingsScreenModel) {
     val pageLayout by screenModel.preferences.pageLayout().collectAsState()
     ReaderChoice(
         stringResource(SYMR.strings.page_layout),
-        ReaderPreferences.PageLayouts.map { stringResource(it) },
+        ReaderPreferences.PageLayouts.map { label ->
+            stringResource(if (rest && label == SYMR.strings.automatic_orientation) MR.strings.tsuzuki_automatic else label)
+        },
         pageLayout,
         screenModel.preferences.pageLayout()::set,
     )
     // SY <--
 
     // KMK -->
-    ReaderToggle(label = stringResource(KMR.strings.pref_viewer_nav_smaller_tap_zone), pref = screenModel.preferences.smallerTapZone())
-    // KMK <--
+    ReaderSettingGroup {
+        ReaderToggle(label = stringResource(KMR.strings.pref_viewer_nav_smaller_tap_zone), pref = screenModel.preferences.smallerTapZone())
+        // KMK <--
 
-    ReaderToggle(label = stringResource(MR.strings.pref_crop_borders), pref = screenModel.preferences.cropBorders())
+        if (!rest) {
+            ReaderToggle(label = stringResource(MR.strings.pref_crop_borders), pref = screenModel.preferences.cropBorders())
+        }
+    }
 
     // KMK -->
     if (imageScaleType in ReaderPreferences.zoomWideImagesAllowedList) {
         // KMK <--
         val landscapeZoom by screenModel.preferences.landscapeZoom().collectAsState()
-        ReaderToggle(label = stringResource(MR.strings.pref_landscape_zoom), pref = screenModel.preferences.landscapeZoom())
+        ReaderSettingGroup {
+            ReaderToggle(label = stringResource(MR.strings.pref_landscape_zoom), pref = screenModel.preferences.landscapeZoom())
+        }
         if (landscapeZoom) {
             val landscapeZoomType by screenModel.preferences.landscapeZoomType().collectAsState()
             ReaderChoice(
@@ -117,34 +117,34 @@ private fun PagerViewerSettings(screenModel: ReaderSettingsScreenModel) {
         }
     }
 
-    ReaderToggle(label = stringResource(MR.strings.pref_navigate_pan), pref = screenModel.preferences.navigateToPan())
+    ReaderSettingGroup {
+        ReaderToggle(label = stringResource(MR.strings.pref_navigate_pan), pref = screenModel.preferences.navigateToPan())
 
-    val dualPageSplitPaged by screenModel.preferences.dualPageSplitPaged().collectAsState()
-    ReaderToggle(label = stringResource(MR.strings.pref_dual_page_split), pref = screenModel.preferences.dualPageSplitPaged())
+        ReaderToggle(label = stringResource(MR.strings.pref_dual_page_split), pref = screenModel.preferences.dualPageSplitPaged())
 
-    if (dualPageSplitPaged) {
-        ReaderToggle(label = stringResource(MR.strings.pref_dual_page_invert), pref = screenModel.preferences.dualPageInvertPaged())
+        val dualPageRotateToFit by screenModel.preferences.dualPageRotateToFit().collectAsState()
+        ReaderToggle(label = stringResource(MR.strings.pref_page_rotate), pref = screenModel.preferences.dualPageRotateToFit())
+
+        if (dualPageRotateToFit) {
+            ReaderToggle(label = stringResource(MR.strings.pref_page_rotate_invert), pref = screenModel.preferences.dualPageRotateToFitInvert())
+        }
+
+        // SY -->
+        ReaderToggle(label = stringResource(MR.strings.pref_page_transitions), pref = screenModel.preferences.pageTransitionsPager())
+
+        ReaderToggle(label = stringResource(SYMR.strings.invert_double_pages), pref = screenModel.preferences.invertDoublePages())
+
+        // KMK -->
+        val pagedDisableZoomIn by screenModel.preferences.pagedDisableZoomIn().collectAsState()
+        ReaderToggle(
+            label = stringResource(KMR.strings.pref_paged_disable_zoom_in),
+            pref = screenModel.preferences.pagedDisableZoomIn(),
+        )
+        if (!pagedDisableZoomIn) {
+            ReaderToggle(label = stringResource(MR.strings.pref_double_tap_zoom), pref = screenModel.preferences.pagedDoubleTapZoomEnabled())
+        }
+        // KMK <--
     }
-
-    val dualPageRotateToFit by screenModel.preferences.dualPageRotateToFit().collectAsState()
-    ReaderToggle(label = stringResource(MR.strings.pref_page_rotate), pref = screenModel.preferences.dualPageRotateToFit())
-
-    if (dualPageRotateToFit) {
-        ReaderToggle(label = stringResource(MR.strings.pref_page_rotate_invert), pref = screenModel.preferences.dualPageRotateToFitInvert())
-    }
-
-    // SY -->
-    ReaderToggle(label = stringResource(MR.strings.pref_page_transitions), pref = screenModel.preferences.pageTransitionsPager())
-
-    ReaderToggle(label = stringResource(SYMR.strings.invert_double_pages), pref = screenModel.preferences.invertDoublePages())
-
-    // KMK -->
-    ReaderToggle(label = stringResource(KMR.strings.pref_paged_disable_zoom_in), pref = screenModel.preferences.pagedDisableZoomIn())
-    val pagedDisableZoomIn by screenModel.preferences.pagedDisableZoomIn().collectAsState()
-    if (!pagedDisableZoomIn) {
-        ReaderToggle(label = stringResource(MR.strings.pref_double_tap_zoom), pref = screenModel.preferences.pagedDoubleTapZoomEnabled())
-    }
-    // KMK <--
 
     val centerMarginType by screenModel.preferences.centerMarginType().collectAsState()
     ReaderChoice(
@@ -162,10 +162,13 @@ private fun WebtoonViewerSettings(
     // KMK -->
     readingMode: ReadingMode,
     // KMK <--
+    rest: Boolean = false,
 ) {
     val numberFormat = remember { NumberFormat.getPercentInstance() }
 
-    TsuzukiText(stringResource(MR.strings.webtoon_viewer), style = TsuzukiTheme.typography.headline)
+    if (!rest) {
+        TsuzukiText(stringResource(MR.strings.webtoon_viewer), style = TsuzukiTheme.typography.headline)
+    }
 
     val navigationModeWebtoon by screenModel.preferences.navigationModeWebtoon().collectAsState()
     val webtoonNavInverted by screenModel.preferences.webtoonNavInverted().collectAsState()
@@ -174,6 +177,7 @@ private fun WebtoonViewerSettings(
         onSelect = screenModel.preferences.navigationModeWebtoon()::set,
         invertMode = webtoonNavInverted,
         onSelectInvertMode = screenModel.preferences.webtoonNavInverted()::set,
+        rest = rest,
     )
 
     // KMK -->
@@ -190,56 +194,72 @@ private fun WebtoonViewerSettings(
     }
     // KMK <--
 
-    val webtoonSidePadding by screenModel.preferences.webtoonSidePadding().collectAsState()
-    ReaderSettingSlider(
-        value = webtoonSidePadding,
-        valueRange = ReaderPreferences.let { it.WEBTOON_PADDING_MIN..it.WEBTOON_PADDING_MAX },
-        label = stringResource(MR.strings.pref_webtoon_side_padding),
-        valueString = numberFormat.format(webtoonSidePadding / 100f),
-        onChange = { screenModel.preferences.webtoonSidePadding().set(it) },
-    )
-
-    // KMK -->
-    ReaderToggle(label = stringResource(KMR.strings.pref_viewer_nav_smaller_tap_zone), pref = screenModel.preferences.smallerTapZone())
-    // KMK <--
-
-    ReaderToggle(label = stringResource(MR.strings.pref_crop_borders), pref = screenModel.preferences.cropBordersWebtoon())
-
-    // SY -->
-    ReaderToggle(label = stringResource(SYMR.strings.pref_smooth_scroll), pref = screenModel.preferences.smoothAutoScroll())
-
-    ReaderToggle(label = stringResource(MR.strings.pref_page_transitions), pref = screenModel.preferences.pageTransitionsWebtoon())
-    // SY <--
-
-    val dualPageSplitWebtoon by screenModel.preferences.dualPageSplitWebtoon().collectAsState()
-    ReaderToggle(label = stringResource(MR.strings.pref_dual_page_split), pref = screenModel.preferences.dualPageSplitWebtoon())
-
-    if (dualPageSplitWebtoon) {
-        ReaderToggle(label = stringResource(MR.strings.pref_dual_page_invert), pref = screenModel.preferences.dualPageInvertWebtoon())
+    if (!rest) {
+        val webtoonSidePadding by screenModel.preferences.webtoonSidePadding().collectAsState()
+        ReaderSettingGroup {
+            ReaderSettingSlider(
+                value = webtoonSidePadding,
+                valueRange = ReaderPreferences.let { it.WEBTOON_PADDING_MIN..it.WEBTOON_PADDING_MAX },
+                label = stringResource(MR.strings.pref_webtoon_side_padding),
+                valueString = numberFormat.format(webtoonSidePadding / 100f),
+                onChange = { screenModel.preferences.webtoonSidePadding().set(it) },
+            )
+        }
     }
 
-    val dualPageRotateToFitWebtoon by screenModel.preferences.dualPageRotateToFitWebtoon().collectAsState()
-    ReaderToggle(label = stringResource(MR.strings.pref_page_rotate), pref = screenModel.preferences.dualPageRotateToFitWebtoon())
+    // KMK -->
+    ReaderSettingGroup {
+        ReaderToggle(label = stringResource(KMR.strings.pref_viewer_nav_smaller_tap_zone), pref = screenModel.preferences.smallerTapZone())
+        // KMK <--
 
-    if (dualPageRotateToFitWebtoon) {
-        ReaderToggle(label = stringResource(MR.strings.pref_page_rotate_invert), pref = screenModel.preferences.dualPageRotateToFitInvertWebtoon())
+        if (!rest) {
+            ReaderToggle(label = stringResource(MR.strings.pref_crop_borders), pref = screenModel.preferences.cropBordersWebtoon())
+        }
+
+        // SY -->
+        ReaderToggle(label = stringResource(SYMR.strings.pref_smooth_scroll), pref = screenModel.preferences.smoothAutoScroll())
+
+        ReaderToggle(label = stringResource(MR.strings.pref_page_transitions), pref = screenModel.preferences.pageTransitionsWebtoon())
+        // SY <--
     }
 
-    ReaderToggle(label = stringResource(MR.strings.pref_double_tap_zoom), pref = screenModel.preferences.webtoonDoubleTapZoomEnabled())
-    // KMK -->
-    ReaderToggle(label = stringResource(KMR.strings.pref_pinch_to_zoom), pref = screenModel.preferences.webtoonPinchToZoomEnabled())
-    // KMK <--
-    ReaderToggle(label = stringResource(MR.strings.pref_webtoon_disable_zoom_out), pref = screenModel.preferences.webtoonDisableZoomOut())
-    ReaderToggle(label = stringResource(MR.strings.tsuzuki_split_tall_pages), pref = screenModel.preferences.splitTallPages())
+    ReaderSettingGroup {
+        val dualPageSplitWebtoon by screenModel.preferences.dualPageSplitWebtoon().collectAsState()
+        ReaderToggle(label = stringResource(MR.strings.pref_dual_page_split), pref = screenModel.preferences.dualPageSplitWebtoon())
+
+        if (dualPageSplitWebtoon) {
+            ReaderToggle(label = stringResource(MR.strings.pref_dual_page_invert), pref = screenModel.preferences.dualPageInvertWebtoon())
+        }
+
+        val dualPageRotateToFitWebtoon by screenModel.preferences.dualPageRotateToFitWebtoon().collectAsState()
+        ReaderToggle(label = stringResource(MR.strings.pref_page_rotate), pref = screenModel.preferences.dualPageRotateToFitWebtoon())
+
+        if (dualPageRotateToFitWebtoon) {
+            ReaderToggle(label = stringResource(MR.strings.pref_page_rotate_invert), pref = screenModel.preferences.dualPageRotateToFitInvertWebtoon())
+        }
+
+        ReaderToggle(label = stringResource(MR.strings.pref_double_tap_zoom), pref = screenModel.preferences.webtoonDoubleTapZoomEnabled())
+        // KMK -->
+        ReaderToggle(label = stringResource(KMR.strings.pref_pinch_to_zoom), pref = screenModel.preferences.webtoonPinchToZoomEnabled())
+        // KMK <--
+        ReaderToggle(label = stringResource(MR.strings.pref_webtoon_disable_zoom_out), pref = screenModel.preferences.webtoonDisableZoomOut())
+        ReaderToggle(label = stringResource(MR.strings.tsuzuki_split_tall_pages), pref = screenModel.preferences.splitTallPages())
+    }
 }
 
 // SY -->
 @Composable
-private fun WebtoonWithGapsViewerSettings(screenModel: ReaderSettingsScreenModel) {
-    TsuzukiText(stringResource(MR.strings.vertical_plus_viewer), style = TsuzukiTheme.typography.headline)
+private fun WebtoonWithGapsViewerSettings(screenModel: ReaderSettingsScreenModel, rest: Boolean = false) {
+    if (!rest) {
+        TsuzukiText(stringResource(MR.strings.vertical_plus_viewer), style = TsuzukiTheme.typography.headline)
+    }
 
-    ReaderToggle(label = stringResource(MR.strings.pref_crop_borders), pref = screenModel.preferences.cropBordersContinuousVertical())
-    ReaderToggle(label = stringResource(KMR.strings.pref_smart_scale_long_strip_gap), pref = screenModel.preferences.longStripGapSmartScale())
+    ReaderSettingGroup {
+        if (!rest) {
+            ReaderToggle(label = stringResource(MR.strings.pref_crop_borders), pref = screenModel.preferences.cropBordersContinuousVertical())
+        }
+        ReaderToggle(label = stringResource(KMR.strings.pref_smart_scale_long_strip_gap), pref = screenModel.preferences.longStripGapSmartScale())
+    }
 }
 // SY <--
 
@@ -249,13 +269,16 @@ private fun TapZonesItems(
     onSelect: (Int) -> Unit,
     invertMode: ReaderPreferences.TappingInvertMode,
     onSelectInvertMode: (ReaderPreferences.TappingInvertMode) -> Unit,
+    rest: Boolean,
 ) {
-    ReaderChoice(
-        stringResource(MR.strings.pref_viewer_nav),
-        ReaderPreferences.TapZones.map { stringResource(it) },
-        selected,
-        onSelect,
-    )
+    if (!rest) {
+        ReaderChoice(
+            stringResource(MR.strings.pref_viewer_nav),
+            ReaderPreferences.TapZones.map { stringResource(it) },
+            selected,
+            onSelect,
+        )
+    }
 
     if (selected != 5) {
         ReaderChoice(

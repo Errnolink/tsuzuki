@@ -2,6 +2,7 @@
 package dev.errnolink.tsuzuki.reader.engine.loader
 
 import android.content.Context
+import coil3.transform.Transformation
 import dev.errnolink.tsuzuki.reader.engine.domain.CheckTallPageUseCase
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderChapter
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderPage
@@ -14,6 +15,7 @@ import java.util.concurrent.TimeoutException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -42,13 +45,15 @@ class ReaderPreloadControllerImpl(
     private val checkTallPage: CheckTallPageUseCase = CheckTallPageUseCase(),
     override var onPageSplit: ((ReaderPage, List<ReaderPageSplit>) -> Unit)? = null,
     private val isSplitTallPagesEnabled: () -> Boolean = { false },
-    private val getScreenHeight: () -> Int = {
+    val getScreenHeight: () -> Int = {
         val config = context.resources.configuration
         val density = context.resources.displayMetrics.density
         val windowHeightPx = (config.screenHeightDp * density).toInt()
         if (windowHeightPx > 0) windowHeightPx else context.resources.displayMetrics.heightPixels
     },
     private val onRequestPreloadChapter: ((ReaderChapter) -> Unit)? = null,
+    /** What the viewer does to an item before drawing it, asked for each warm-up. */
+    private val transformationsFor: (ReaderUiItem) -> List<Transformation> = { emptyList() },
     private val maxConcurrentDownloads: Int = MAX_CONCURRENT_DOWNLOADS,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ReaderPreloadController {
@@ -59,6 +64,7 @@ class ReaderPreloadControllerImpl(
         const val MAX_MEMORY_PRELOAD_PAGES = 4
         const val MAX_MEMORY_PRELOAD_SLICES = 12
         const val MIN_MEMORY_PRELOAD_SLICES = 6
+        const val INITIAL_SPLIT_WARM_COUNT = 3
         const val DEBOUNCE_DELAY_MS = 50L
         const val DOWNLOAD_TIMEOUT_MS = 60_000L
         const val DOMAIN_KEY_PREFIX = "domain"
@@ -73,7 +79,12 @@ class ReaderPreloadControllerImpl(
     private val activeDownloads = ConcurrentHashMap<String, Job>()
     private val retryCounts = ConcurrentHashMap<String, Int>()
 
+    /** Bounds the pages fetched ahead. The page on screen does not wait for it. */
     private val downloadSemaphore = Semaphore(maxConcurrentDownloads)
+
+    /** The item fetched as the page on screen, and the extra request that raised it to that. */
+    private var currentKey: String? = null
+    private var promotion: Job? = null
 
     private var activeOrchestratorJob: Job? = null
     private var lastActiveIndex: Int = -1
@@ -238,19 +249,36 @@ class ReaderPreloadControllerImpl(
                         continue
                     }
 
+                    val isCurrent = index == safeStart
+                    if (isCurrent && currentKey != key) {
+                        promotion?.cancel()
+                        promotion = null
+                    }
+
                     // If already actively downloading, let it continue
                     if (activeDownloads[key]?.isActive == true) {
+                        // It was asked for as a neighbour and may still be waiting behind others.
+                        // Now that it is on screen, ask again as the current page.
+                        if (isCurrent && currentKey != key) {
+                            promotion =
+                                scope.launch(ioDispatcher) {
+                                    loadItemToDisk(item, key, isCurrentPage = true)
+                                }
+                        }
+                        if (isCurrent) currentKey = key
                         continue
                     }
+                    if (isCurrent) currentKey = key
 
                     updatePageStatus(key, PreloadPageStatus.DiskQueued)
 
+                    // Started after it is in activeDownloads, so its own cleanup always finds it.
                     val job =
-                        scope.launch(ioDispatcher) {
+                        scope.launch(ioDispatcher, start = CoroutineStart.LAZY) {
                             try {
-                                downloadSemaphore.withPermit {
+                                downloadSemaphore.withPermitUnless(isCurrent) {
                                     updatePageStatus(key, PreloadPageStatus.DiskDownloading)
-                                    val success = loadItemToDisk(item, key)
+                                    val success = loadItemToDisk(item, key, isCurrentPage = isCurrent)
                                     if (success) {
                                         preloadedDiskKeys.add(key)
                                         updatePageStatus(key, PreloadPageStatus.DiskReady)
@@ -266,15 +294,25 @@ class ReaderPreloadControllerImpl(
                                                 item.page,
                                                 preloadMemory = shouldWarmMemory,
                                             )
-                                        } else if (shouldWarmMemory) {
-                                            warmItemMemory(item, key, isWebtoon)
+                                        } else {
+                                            if (
+                                                isWebtoon &&
+                                                    item is ReaderUiItem.Page &&
+                                                    item.page.aspectRatio <= 0f
+                                            ) {
+                                                checkTallPage.probeAspectRatio(item.page)
+                                            }
+                                            if (shouldWarmMemory) {
+                                                warmItemMemory(item, key, isWebtoon)
+                                            }
                                         }
                                     } else {
                                         preloadedDiskKeys.remove(key)
                                     }
                                 }
                             } finally {
-                                activeDownloads.remove(key)
+                                // Not the entry of a newer download of the same page.
+                                activeDownloads.remove(key, coroutineContext.job)
                                 _state.update { current ->
                                     if (
                                         activeDownloads.isEmpty() &&
@@ -288,6 +326,7 @@ class ReaderPreloadControllerImpl(
                             }
                         }
                     activeDownloads[key] = job
+                    job.start()
                 }
 
                 _state.update { current ->
@@ -304,7 +343,26 @@ class ReaderPreloadControllerImpl(
         return "${DOMAIN_KEY_PREFIX}_split_${split.page.chapter.chapter.id}_${split.page.index}_${split.topOffset}"
     }
 
-    private suspend fun loadItemToDisk(item: ReaderUiItem, key: String): Boolean {
+    private suspend fun <T> Semaphore.withPermitUnless(exempt: Boolean, action: suspend () -> T): T =
+        if (exempt) action() else withPermit { action() }
+
+    private suspend fun dispatchLoadPage(
+        loader: PageLoader,
+        page: ReaderPage,
+        isCurrentPage: Boolean,
+    ) {
+        if (loader is PrioritizedPageLoader) {
+            loader.loadPage(page, isCurrentPage)
+        } else {
+            loader.loadPage(page)
+        }
+    }
+
+    private suspend fun loadItemToDisk(
+        item: ReaderUiItem,
+        key: String,
+        isCurrentPage: Boolean = false,
+    ): Boolean {
         return try {
             when (item) {
                 is ReaderUiItem.Page -> {
@@ -324,7 +382,7 @@ class ReaderPreloadControllerImpl(
                                 page.chapter.pageLoader?.let { loader ->
                                     launch(ioDispatcher) {
                                         try {
-                                            loader.loadPage(page)
+                                            dispatchLoadPage(loader, page, isCurrentPage)
                                         } catch (e: Exception) {
                                             if (e !is CancellationException) {
                                                 logcat(LogPriority.ERROR) {
@@ -341,7 +399,7 @@ class ReaderPreloadControllerImpl(
                                 extra.chapter.pageLoader?.let { loader ->
                                     launch(ioDispatcher) {
                                         try {
-                                            loader.loadPage(extra)
+                                            dispatchLoadPage(loader, extra, isCurrentPage)
                                         } catch (e: Exception) {
                                             if (e !is CancellationException) {
                                                 logcat(LogPriority.ERROR) {
@@ -416,7 +474,7 @@ class ReaderPreloadControllerImpl(
                             page.chapter.pageLoader?.let { loader ->
                                 launch(ioDispatcher) {
                                     try {
-                                        loader.loadPage(page)
+                                        dispatchLoadPage(loader, page, isCurrentPage)
                                     } catch (e: Exception) {
                                         if (e !is CancellationException) {
                                             logcat(LogPriority.ERROR) {
@@ -468,48 +526,65 @@ class ReaderPreloadControllerImpl(
     }
 
     private fun warmItemMemory(item: ReaderUiItem, key: String, isWebtoon: Boolean) {
-        if (!preloadedMemoryKeys.add(key)) return
-
-        updatePageStatus(key, PreloadPageStatus.MemoryDecoding)
-
         when (item) {
             is ReaderUiItem.Page -> {
-                memoryCacheWarmManager.warmMemoryCache(
-                    key = key,
-                    data = item.page,
-                    crossfade = !isWebtoon,
-                    onSuccess = { updatePageStatus(key, PreloadPageStatus.MemoryReady) },
-                    onError = { throwable ->
-                        preloadedMemoryKeys.remove(key)
-                        val count = retryCounts.getOrDefault(key, 0)
-                        updatePageStatus(key, PreloadPageStatus.Error(throwable, count))
-                    },
-                )
+                val transformations = transformationsFor(item)
+                if (!warm(key, item.page, crossfade = !isWebtoon, transformations)) return
                 item.extraPage?.let { extra ->
-                    val extraKey = "${key}_extra"
                     memoryCacheWarmManager.warmMemoryCache(
-                        key = extraKey,
+                        key = "${key}_extra",
                         data = extra,
                         crossfade = !isWebtoon,
+                        transformations = transformations,
                     )
                 }
             }
-            is ReaderUiItem.SplitPage -> {
-                memoryCacheWarmManager.warmMemoryCache(
-                    key = key,
-                    data = item.split,
-                    crossfade = false,
-                    onSuccess = { updatePageStatus(key, PreloadPageStatus.MemoryReady) },
-                    onError = { throwable ->
-                        preloadedMemoryKeys.remove(key)
-                        val count = retryCounts.getOrDefault(key, 0)
-                        updatePageStatus(key, PreloadPageStatus.Error(throwable, count))
-                    },
-                )
-            }
-            is ReaderUiItem.Transition -> {
-                updatePageStatus(key, PreloadPageStatus.Idle)
-            }
+            is ReaderUiItem.SplitPage -> warm(key, item.split, crossfade = false, transformationsFor(item))
+            is ReaderUiItem.Transition -> updatePageStatus(key, PreloadPageStatus.Idle)
+        }
+    }
+
+    /**
+     * Decodes [data] into the memory cache, unless that was done for this window or the cache has
+     * no room for more. Without room the key stays free, so the next position asks again.
+     */
+    private fun warm(
+        key: String,
+        data: Any,
+        crossfade: Boolean,
+        transformations: List<Transformation>,
+    ): Boolean {
+        if (key in preloadedMemoryKeys || memoryCacheWarmManager.isFull()) return false
+        if (!preloadedMemoryKeys.add(key)) return false
+        updatePageStatus(key, PreloadPageStatus.MemoryDecoding)
+        memoryCacheWarmManager.warmMemoryCache(
+            key = key,
+            data = data,
+            crossfade = crossfade,
+            onSuccess = { updatePageStatus(key, PreloadPageStatus.MemoryReady) },
+            onError = { throwable ->
+                preloadedMemoryKeys.remove(key)
+                val count = retryCounts.getOrDefault(key, 0)
+                updatePageStatus(key, PreloadPageStatus.Error(throwable, count))
+            },
+            transformations = transformations,
+        )
+        return true
+    }
+
+    private fun warmTallPage(page: ReaderPage, splits: List<ReaderPageSplit>) {
+        if (splits.isEmpty()) {
+            val item = ReaderUiItem.Page(page)
+            warm(
+                "${DOMAIN_KEY_PREFIX}_page_${page.chapter.chapter.id}_${page.index}",
+                page,
+                crossfade = false,
+                transformationsFor(item),
+            )
+            return
+        }
+        splits.take(INITIAL_SPLIT_WARM_COUNT).forEach { split ->
+            warm(splitDomainKey(split), split, crossfade = false, transformationsFor(ReaderUiItem.SplitPage(split)))
         }
     }
 
@@ -521,49 +596,8 @@ class ReaderPreloadControllerImpl(
         val precomputed = page.precomputedSplits
         if (precomputed != null) {
             checkedTallPages.add(page)
-            if (precomputed.isNotEmpty()) {
-                if (preloadMemory) {
-                    precomputed.forEach { split ->
-                        val splitKey = splitDomainKey(split)
-                        if (preloadedMemoryKeys.add(splitKey)) {
-                            updatePageStatus(splitKey, PreloadPageStatus.MemoryDecoding)
-                            memoryCacheWarmManager.warmMemoryCache(
-                                key = splitKey,
-                                data = split,
-                                crossfade = false,
-                                onSuccess = {
-                                    updatePageStatus(splitKey, PreloadPageStatus.MemoryReady)
-                                },
-                                onError = { throwable ->
-                                    preloadedMemoryKeys.remove(splitKey)
-                                    val count = retryCounts.getOrDefault(splitKey, 0)
-                                    updatePageStatus(
-                                        splitKey,
-                                        PreloadPageStatus.Error(throwable, count),
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-                onPageSplit?.invoke(page, precomputed)
-            } else if (preloadMemory) {
-                val key = "${DOMAIN_KEY_PREFIX}_page_${page.chapter.chapter.id}_${page.index}"
-                if (preloadedMemoryKeys.add(key)) {
-                    updatePageStatus(key, PreloadPageStatus.MemoryDecoding)
-                    memoryCacheWarmManager.warmMemoryCache(
-                        key = key,
-                        data = page,
-                        crossfade = false,
-                        onSuccess = { updatePageStatus(key, PreloadPageStatus.MemoryReady) },
-                        onError = { throwable ->
-                            preloadedMemoryKeys.remove(key)
-                            val count = retryCounts.getOrDefault(key, 0)
-                            updatePageStatus(key, PreloadPageStatus.Error(throwable, count))
-                        },
-                    )
-                }
-            }
+            if (preloadMemory) warmTallPage(page, precomputed)
+            if (precomputed.isNotEmpty()) onPageSplit?.invoke(page, precomputed)
             return
         }
 
@@ -572,53 +606,10 @@ class ReaderPreloadControllerImpl(
         itemScope.launch(ioDispatcher) {
             try {
                 page.statusFlow.first { it == Page.State.Ready }
-                val screenHeight = getScreenHeight()
-                val splits = checkTallPage(page, screenHeight)
-                page.precomputedSplits = splits ?: emptyList()
-                if (splits != null && splits.isNotEmpty()) {
-                    if (preloadMemory) {
-                        splits.forEach { split ->
-                            val splitKey = splitDomainKey(split)
-                            if (preloadedMemoryKeys.add(splitKey)) {
-                                updatePageStatus(splitKey, PreloadPageStatus.MemoryDecoding)
-                                memoryCacheWarmManager.warmMemoryCache(
-                                    key = splitKey,
-                                    data = split,
-                                    crossfade = false,
-                                    onSuccess = {
-                                        updatePageStatus(splitKey, PreloadPageStatus.MemoryReady)
-                                    },
-                                    onError = { throwable ->
-                                        preloadedMemoryKeys.remove(splitKey)
-                                        val count = retryCounts.getOrDefault(splitKey, 0)
-                                        updatePageStatus(
-                                            splitKey,
-                                            PreloadPageStatus.Error(throwable, count),
-                                        )
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    onPageSplit?.invoke(page, splits)
-                } else if (preloadMemory) {
-                    val key =
-                        "${DOMAIN_KEY_PREFIX}_page_${page.chapter.chapter.id}_${page.index}"
-                    if (preloadedMemoryKeys.add(key)) {
-                        updatePageStatus(key, PreloadPageStatus.MemoryDecoding)
-                        memoryCacheWarmManager.warmMemoryCache(
-                            key = key,
-                            data = page,
-                            crossfade = false,
-                            onSuccess = { updatePageStatus(key, PreloadPageStatus.MemoryReady) },
-                            onError = { throwable ->
-                                preloadedMemoryKeys.remove(key)
-                                val count = retryCounts.getOrDefault(key, 0)
-                                updatePageStatus(key, PreloadPageStatus.Error(throwable, count))
-                            },
-                        )
-                    }
-                }
+                val splits = checkTallPage(page, getScreenHeight()).orEmpty()
+                page.precomputedSplits = splits
+                if (preloadMemory) warmTallPage(page, splits)
+                if (splits.isNotEmpty()) onPageSplit?.invoke(page, splits)
             } catch (e: Exception) {
                 if (e is CancellationException) {
                     checkedTallPages.remove(page)
@@ -662,12 +653,13 @@ class ReaderPreloadControllerImpl(
         }
         val isWebtoon = item is ReaderUiItem.SplitPage || lastIsWebtoon
         val retryJob =
-            scope.launch(ioDispatcher) {
+            scope.launch(ioDispatcher, start = CoroutineStart.LAZY) {
                 updatePageStatus(key, PreloadPageStatus.DiskQueued)
                 try {
-                    downloadSemaphore.withPermit {
+                    // The reader tapped Retry on a page it is looking at.
+                    downloadSemaphore.withPermitUnless(true) {
                         updatePageStatus(key, PreloadPageStatus.DiskDownloading)
-                        val success = loadItemToDisk(item, key)
+                        val success = loadItemToDisk(item, key, isCurrentPage = true)
                         if (success) {
                             preloadedDiskKeys.add(key)
                             updatePageStatus(key, PreloadPageStatus.DiskReady)
@@ -675,7 +667,7 @@ class ReaderPreloadControllerImpl(
                         }
                     }
                 } finally {
-                    activeDownloads.remove(key)
+                    activeDownloads.remove(key, coroutineContext.job)
                     _state.update { current ->
                         if (
                             activeDownloads.isEmpty() && memoryCacheWarmManager.activeCount() == 0
@@ -687,12 +679,16 @@ class ReaderPreloadControllerImpl(
                     }
                 }
             }
-        activeDownloads[key] = retryJob
+        activeDownloads.put(key, retryJob)?.cancel()
+        retryJob.start()
     }
 
     override fun release() {
         activeOrchestratorJob?.cancel()
         activeOrchestratorJob = null
+        promotion?.cancel()
+        promotion = null
+        currentKey = null
         lastActiveIndex = -1
         lastItems = null
         lastPreloadAmount = -1

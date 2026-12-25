@@ -32,6 +32,7 @@ class BuildWebtoonItemsUseCase(
         screenHeight: Int = 0,
         existingItems: List<ReaderUiItem> = emptyList(),
         hadTransitionForNext: Boolean = false,
+        allowSplits: Boolean = true,
     ): Result {
         val tallSplitPages = mutableSetOf<ReaderPage>()
         val newItems = mutableListOf<ReaderUiItem>()
@@ -50,6 +51,7 @@ class BuildWebtoonItemsUseCase(
                         existingItems = existingItems,
                         tallSplitPages = tallSplitPages,
                         screenHeight = screenHeight,
+                        allowSplits = allowSplits,
                     )
                 )
             }
@@ -67,6 +69,7 @@ class BuildWebtoonItemsUseCase(
                     existingItems = existingItems,
                     tallSplitPages = tallSplitPages,
                     screenHeight = screenHeight,
+                    allowSplits = allowSplits,
                 )
             )
         }
@@ -97,6 +100,7 @@ class BuildWebtoonItemsUseCase(
                         existingItems = existingItems,
                         tallSplitPages = tallSplitPages,
                         screenHeight = screenHeight,
+                        allowSplits = allowSplits,
                     )
                 )
             }
@@ -116,7 +120,11 @@ class BuildWebtoonItemsUseCase(
         existingItems: List<ReaderUiItem>,
         tallSplitPages: MutableSet<ReaderPage>,
         screenHeight: Int,
+        allowSplits: Boolean,
     ): List<ReaderUiItem> {
+        if (!allowSplits) {
+            return pages.map { ReaderUiItem.Page(it) }
+        }
         return pages.flatMap { page ->
             val existingSplits =
                 existingItems.filterIsInstance<ReaderUiItem.SplitPage>().filter {

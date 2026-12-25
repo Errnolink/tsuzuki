@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Tsuzuki.Core.Library;
 using Tsuzuki.Core.Sources;
 using Tsuzuki.Core.Storage;
@@ -9,6 +8,7 @@ namespace Tsuzuki.Presentation.Tests;
 public sealed class LibraryViewModelTests : IDisposable
 {
     private const long Source = 2499283573021220255;
+    private static readonly TimeSpan Coalesce = TimeSpan.FromMilliseconds(40);
 
     private readonly LibraryDatabase db;
     private readonly SqliteLibraryStore store;
@@ -43,9 +43,9 @@ public sealed class LibraryViewModelTests : IDisposable
         return id;
     }
 
-    private (LibraryViewModel Model, List<LibraryViewChange> Changes) Model(Func<bool>? readerOpen = null, ILibraryStore? library = null)
+    private (LibraryViewModel Model, List<LibraryViewChange> Changes) Model(Func<bool>? readerOpen = null, ILibraryStore? library = null, TimeProvider? clock = null)
     {
-        var model = new LibraryViewModel(library ?? store, _ => "MangaDex", ui, readerOpen ?? (() => false), TimeSpan.FromMilliseconds(40));
+        var model = new LibraryViewModel(library ?? store, _ => "MangaDex", ui, readerOpen ?? (() => false), Coalesce, clock: clock);
         var changes = new List<LibraryViewChange>();
         model.Changed += (_, change) => changes.Add(change);
         return (model, changes);
@@ -72,17 +72,21 @@ public sealed class LibraryViewModelTests : IDisposable
         {
             ids.Add(await AddAsync("Title " + i, 3, 0));
         }
-        var (model, changes) = Model();
-        model.Activate();
+        var time = new ManualTime();
+        var (model, changes) = Model(clock: time);
+        ui.Post(model.Activate);
         await Until(() => model.Loaded && changes.Count == 1);
 
         foreach (var id in ids)
         {
             await store.SetChaptersReadAsync([.. (await store.GetChaptersAsync(id)).Take(1).Select(c => c.ChapterId)], true);
         }
+        await ui.IdleAsync();
+        time.Advance(Coalesce);
         await Until(() => changes.Count >= 2);
-        await Task.Delay(300);
+        await ui.IdleAsync();
 
+        Assert.False(time.HasTimers);
         Assert.Equal(2, changes.Count);
         Assert.All(model.All, e => Assert.Equal(2, e.UnreadCount));
     }
@@ -93,11 +97,11 @@ public sealed class LibraryViewModelTests : IDisposable
         await AddAsync("Yotsuba&!", 5, 5);
         await AddAsync("Yotsuba Side Stories", 5, 2);
         await AddAsync("Blue Lock", 5, 0);
-        var (model, changes) = Model();
-        model.Activate();
+        var (model, _) = Model();
+        ui.Post(model.Activate);
         await Until(() => model.Loaded);
 
-        await model.SetQueryAsync(new LibraryQuery(Search: "yotsuba", UnreadOnly: true));
+        await ui.RunAsync(() => model.SetQueryAsync(new LibraryQuery(Search: "yotsuba", UnreadOnly: true)));
 
         var only = Assert.Single(model.Visible);
         Assert.Equal("Yotsuba Side Stories", only.Title);
@@ -110,15 +114,15 @@ public sealed class LibraryViewModelTests : IDisposable
         await AddAsync("Fast", 2, 0);
         var slow = new SlowStatuses(store);
         var (model, _) = Model(library: slow);
-        model.Activate();
+        ui.Post(model.Activate);
         await Until(() => model.Loaded);
 
-        slow.Hold = true;
-        var older = model.SetQueryAsync(new LibraryQuery(Status: (long)MangaStatus.Ongoing));
-        var newer = model.SetQueryAsync(new LibraryQuery(Search: "fast"));
+
+        var older = ui.RunAsync(() => model.SetQueryAsync(new LibraryQuery(Status: (long)MangaStatus.Ongoing)));
+        var newer = ui.RunAsync(() => model.SetQueryAsync(new LibraryQuery(Search: "fast")));
         await newer;
-        slow.Hold = false;
         await older;
+        Assert.Equal(0, slow.DetailReads);
 
         Assert.Equal("Fast", Assert.Single(model.Visible).Title);
     }
@@ -129,7 +133,7 @@ public sealed class LibraryViewModelTests : IDisposable
         var id = await AddAsync("Yotsuba&!", 4, 0);
         var readerOpen = true;
         var (model, changes) = Model(() => readerOpen);
-        model.Activate();
+        ui.Post(model.Activate);
         await Until(() => model.Loaded && changes.Count == 1);
         var before = changes.Count;
 
@@ -143,38 +147,17 @@ public sealed class LibraryViewModelTests : IDisposable
         await Until(() => changes.Count > before);
     }
 
-    private sealed class SerialUi : IUiThread, IDisposable
-    {
-        private readonly BlockingCollection<Action> work = [];
-        private readonly Thread thread;
-
-        public SerialUi()
-        {
-            thread = new Thread(() =>
-            {
-                foreach (var item in work.GetConsumingEnumerable())
-                {
-                    item();
-                }
-            }) { IsBackground = true };
-            thread.Start();
-        }
-
-        public void Post(Action action) => work.Add(action);
-
-        public void Dispose() => work.CompleteAdding();
-    }
-
     private sealed class SlowStatuses(ILibraryStore inner) : ILibraryStore
     {
-        public volatile bool Hold;
+        public Task<IReadOnlyList<LibraryTitle>> GetTitlesAsync(CancellationToken ct = default) => inner.GetTitlesAsync(ct);
+        public Task<bool> HasUncategorisedAsync(CancellationToken ct = default) => inner.HasUncategorisedAsync(ct);
+        public Task<IReadOnlySet<long>> GetMergedIdsAsync(CancellationToken ct = default) => inner.GetMergedIdsAsync(ct);
+        public Task<bool> IsVisibleFavouriteAsync(long mangaId, CancellationToken ct = default) => inner.IsVisibleFavouriteAsync(mangaId, ct);
+        public int DetailReads;
 
         public async Task<MangaDetails?> GetMangaAsync(long mangaId, CancellationToken ct = default)
         {
-            while (Hold)
-            {
-                await Task.Delay(10, ct);
-            }
+            DetailReads++;
             return await inner.GetMangaAsync(mangaId, ct);
         }
 
@@ -195,6 +178,7 @@ public sealed class LibraryViewModelTests : IDisposable
         public Task SetChaptersReadAsync(IReadOnlyList<long> chapterIds, bool read, CancellationToken ct = default) => inner.SetChaptersReadAsync(chapterIds, read, ct);
         public Task SetMangaCategoriesAsync(long mangaId, IReadOnlyList<long> categoryUids, CancellationToken ct = default) => inner.SetMangaCategoriesAsync(mangaId, categoryUids, ct);
         public Task<CategoryInfo> CreateCategoryAsync(string name, CancellationToken ct = default) => inner.CreateCategoryAsync(name, ct);
+        public Task RenameCategoryAsync(long uid, string name, CancellationToken ct = default) => inner.RenameCategoryAsync(uid, name, ct);
         public Task FlushAsync(CancellationToken ct = default) => inner.FlushAsync(ct);
         public IDisposable BeginBatch() => inner.BeginBatch();
 

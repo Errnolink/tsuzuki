@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.track.shikimori.dto
 
+import dev.errnolink.tsuzuki.data.track.TrackerToken
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -14,8 +15,11 @@ data class SMOAuth(
     @SerialName("expires_in")
     val expiresIn: Long,
     @SerialName("refresh_token")
-    val refreshToken: String?,
-)
+    override val refreshToken: String?,
+    // Tsuzuki: the app that got this login
+    @SerialName("client_id")
+    override val clientId: String? = null,
+) : TrackerToken
 
 // Access token lives 1 day
 fun SMOAuth.isExpired() = (System.currentTimeMillis() / 1000) > (createdAt + expiresIn - 3600)

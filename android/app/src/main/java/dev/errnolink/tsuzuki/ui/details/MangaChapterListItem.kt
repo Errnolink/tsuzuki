@@ -1,12 +1,10 @@
 package dev.errnolink.tsuzuki.ui.details
 
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
-import eu.kanade.presentation.util.formatChapterNumber
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import androidx.compose.runtime.Immutable
-import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -37,7 +35,6 @@ import dev.errnolink.tsuzuki.designsystem.X
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import androidx.compose.ui.draw.clip
 import eu.kanade.tachiyomi.data.download.model.Download
-import dev.errnolink.tsuzuki.designsystem.SwipeActionSpec
 import dev.errnolink.tsuzuki.designsystem.SwipeEdge
 import dev.errnolink.tsuzuki.designsystem.SwipeRow
 import tachiyomi.domain.library.service.LibraryPreferences
@@ -84,13 +81,14 @@ internal fun chapterRowProgress(lastPageRead: Long?, pageTotal: Int?, strings: C
     return ChapterRowProgress(strings.pageProgressPattern.format(read + 1))
 }
 
-internal val chapterNameNumberPrefix = Regex("""^(?i)ch(apter)?\.?\s*([0-9]+(\.[0-9]+)?)\b(.*)$""")
-
-internal fun chapterRowTitle(name: String, number: Double, displayByNumber: Boolean, strings: ChapterRowStrings): String {
-    if (displayByNumber) return strings.chapterNumberPattern.format(formatChapterNumber(number))
-    val match = chapterNameNumberPrefix.find(name) ?: return name
-    return strings.chapterShortPattern.format(formatChapterNumber(match.groupValues[2].toDouble())) + match.groupValues[4]
-}
+internal fun chapterRowTitle(name: String, number: Double, displayByNumber: Boolean, strings: ChapterRowStrings): String =
+    ChapterLabel.formatRowTitle(
+        name = name,
+        number = number,
+        displayByNumber = displayByNumber,
+        chapterNumberPattern = strings.chapterNumberPattern,
+        chapterShortPattern = strings.chapterShortPattern,
+    )
 
 /** The meta line under the title: scanlator · date · progress ("Unavailable" replaces progress). */
 internal fun chapterRowMeta(
@@ -185,14 +183,17 @@ fun MangaChapterListItem(
     onDownloadClick: ((ChapterDownloadAction) -> Unit)?,
     onChapterSwipe: (LibraryPreferences.ChapterSwipeAction) -> Unit,
     modifier: Modifier = Modifier,
-    shape: CornerBasedShape = RoundedCornerShape(TsuzukiCorners.cover),
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(TsuzukiCorners.cover),
     actions: (@Composable () -> Unit)? = null,
     unavailable: Boolean = false,
     languageLabel: String? = null,
     isCurrent: Boolean = false,
     nested: Boolean = false,
     otherGroups: Int = 0,
-    showDivider: Boolean = true,
+    /** The number in front; takes the place of [title]. */
+    numbered: NumberedChapter? = null,
+    /** False leaves the download control out; its place stays, so every row ends on the same line. */
+    showDownload: Boolean = true,
 ) {
     val colors = TsuzukiTheme.colors
     val strings = chapterRowStrings()
@@ -210,19 +211,19 @@ fun MangaChapterListItem(
     }
     val rowContent: @Composable () -> Unit = {
         CurrentChapterRowContent(
-            title = title, date = date,
-            scanlator = listOfNotNull(sourceName, scanlator)
+            title = title, numbered = numbered, date = date,
+            scanlator = listOfNotNull(languageLabel, sourceName, scanlator)
                 .filter { it.isNotBlank() }
                 .joinToString(" · ")
                 .ifEmpty { null },
             read = read, bookmark = bookmark, selected = selected, selectionMode = selectionMode,
             downloadIndicatorEnabled = downloadIndicatorEnabled,
+            showDownload = showDownload,
             downloadStateProvider = downloadStateProvider,
             downloadProgressProvider = downloadProgressProvider,
             onDownloadClick = onDownloadClick,
             unavailable = unavailable,
             isCurrent = isCurrent, nested = nested, otherGroups = otherGroups,
-            showDivider = showDivider,
             progress = progress, actions = actions,
             chapterSwipeStartAction = chapterSwipeStartAction, chapterSwipeEndAction = chapterSwipeEndAction,
             onChapterSwipe = onChapterSwipe,

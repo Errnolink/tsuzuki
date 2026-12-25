@@ -1,6 +1,5 @@
 package eu.kanade.tachiyomi.ui.reader.setting
 
-import android.os.Build
 import androidx.compose.ui.graphics.BlendMode
 import dev.icerock.moko.resources.StringResource
 import dev.errnolink.tsuzuki.ui.reader.viewer.ReaderScaleType
@@ -10,7 +9,6 @@ import tachiyomi.core.common.preference.getEnum
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.i18n.sy.SYMR
-import dev.errnolink.tsuzuki.ui.reader.ReaderBarStyle
 
 class ReaderPreferences(
     private val preferenceStore: PreferenceStore,
@@ -31,11 +29,12 @@ class ReaderPreferences(
     fun flashPageInterval() = preferenceStore.getInt("pref_reader_flash_interval", 1)
 
     fun flashColor() = preferenceStore.getEnum("pref_reader_flash_mode", FlashColor.BLACK)
-    fun betaReaderBarStyle() = preferenceStore.getEnum("pref_beta_reader_bar_style", ReaderBarStyle.Classic)
 
     fun doubleTapAnimSpeed() = preferenceStore.getInt("pref_double_tap_anim_speed", 500)
 
     fun showPageNumber() = preferenceStore.getBoolean("pref_show_page_number_key", true)
+
+    fun progressLine() = preferenceStore.getEnum("pref_reader_progress_line", ProgressLine.OFF)
 
     fun showReadingMode() = preferenceStore.getBoolean("pref_show_reading_mode", true)
 
@@ -178,7 +177,7 @@ class ReaderPreferences(
 
     // SY -->
 
-    fun readerThreads() = preferenceStore.getInt("eh_reader_threads", 2)
+    fun readerThreads() = dev.errnolink.tsuzuki.reader.FlooredIntPreference(preferenceStore.getInt("eh_reader_threads", 2), 1)
 
     fun readerInstantRetry() = preferenceStore.getBoolean("eh_reader_instant_retry", true)
 
@@ -230,6 +229,13 @@ class ReaderPreferences(
         HORIZONTAL(MR.strings.tapping_inverted_horizontal, shouldInvertHorizontal = true),
         VERTICAL(MR.strings.tapping_inverted_vertical, shouldInvertVertical = true),
         BOTH(MR.strings.tapping_inverted_both, shouldInvertHorizontal = true, shouldInvertVertical = true),
+    }
+
+    /** The edge of the screen a thin line shows the progress on while the controls are hidden. */
+    enum class ProgressLine(val titleRes: StringResource) {
+        OFF(MR.strings.off),
+        TOP(MR.strings.pref_progress_line_top),
+        BOTTOM(MR.strings.pref_progress_line_bottom),
     }
 
     enum class ReaderHideThreshold(val threshold: Int) {
@@ -311,15 +317,13 @@ class ReaderPreferences(
                     MR.strings.filter_mode_screen to BlendMode.Screen,
                 ),
             )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                addAll(
-                    listOf(
-                        MR.strings.filter_mode_overlay to BlendMode.Overlay,
-                        MR.strings.filter_mode_lighten to BlendMode.Lighten,
-                        MR.strings.filter_mode_darken to BlendMode.Darken,
-                    ),
-                )
-            }
+            addAll(
+                listOf(
+                    MR.strings.filter_mode_overlay to BlendMode.Overlay,
+                    MR.strings.filter_mode_lighten to BlendMode.Lighten,
+                    MR.strings.filter_mode_darken to BlendMode.Darken,
+                ),
+            )
         }
 
         // SY -->

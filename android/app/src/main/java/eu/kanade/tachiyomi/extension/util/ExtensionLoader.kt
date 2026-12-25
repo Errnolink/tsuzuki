@@ -24,6 +24,9 @@ import mihon.domain.extension.model.ExtensionStore
 import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.injectLazy
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * Class that handles the loading of the extensions. Supports two kinds of extensions:
@@ -71,38 +74,68 @@ internal object ExtensionLoader {
 
     private const val PRIVATE_EXTENSION_EXTENSION = "ext"
 
+internal fun replaceExtensionFileAtomically(source: File, target: File): Boolean {
+    val dir = target.parentFile ?: return false
+    if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory) return false
+    val cutoff = System.currentTimeMillis() - 60 * 60 * 1000L
+    dir.listFiles { _, name -> name.endsWith(".tmp") }?.filter { it.lastModified() < cutoff }?.forEach(File::delete)
+    val temporary = File.createTempFile(target.name + ".", ".tmp", dir)
+    return try {
+        source.inputStream().use { input ->
+            FileOutputStream(temporary).use { output ->
+                input.copyTo(output)
+                output.fd.sync()
+            }
+        }
+        temporary.setReadOnly()
+        Files.move(
+            temporary.toPath(),
+            target.toPath(),
+            StandardCopyOption.ATOMIC_MOVE,
+            StandardCopyOption.REPLACE_EXISTING,
+        )
+        true
+    } catch (e: Exception) {
+        logcat(LogPriority.ERROR, e) { "Failed to write extension file." }
+        temporary.delete()
+        false
+    }
+}
+
     private fun getPrivateExtensionDir(context: Context) = File(context.filesDir, "exts")
 
-    fun installPrivateExtensionFile(context: Context, file: File): Boolean {
-        val extension = context.packageManager.getPackageArchiveInfo(file.absolutePath, PACKAGE_FLAGS)
-            ?.takeIf { isPackageAnExtension(it) } ?: return false
-        val currentExtension = getExtensionPackageInfoFromPkgName(context, extension.packageName)
-
-        if (currentExtension != null) {
-            if (PackageInfoCompat.getLongVersionCode(extension) <
-                PackageInfoCompat.getLongVersionCode(currentExtension)
-            ) {
-                logcat(LogPriority.ERROR) { "Installed extension version is higher. Downgrading is not allowed." }
-                return false
-            }
-
-            val extensionSignatures = getSignatures(extension)
-            if (extensionSignatures.isNullOrEmpty()) {
-                logcat(LogPriority.ERROR) { "Extension to be installed is not signed." }
-                return false
-            }
-
-            if (!extensionSignatures.containsAll(getSignatures(currentExtension)!!)) {
-                logcat(LogPriority.ERROR) { "Installed extension signature is not matched." }
+    fun installPrivateExtensionFile(
+        context: Context,
+        file: File,
+        expectedPkgName: String,
+        expectedSigningKey: String,
+        expectedStoreIndexUrl: String?,
+        approvedStores: List<ExtensionStore>,
+    ): Boolean {
+        val verification = dev.errnolink.tsuzuki.extension.ExtensionApkVerifier.verify(
+            context = context,
+            apkFile = file,
+            expectedPkgName = expectedPkgName,
+            expectedSigningKey = expectedSigningKey,
+            expectedStoreIndexUrl = expectedStoreIndexUrl,
+            approvedStores = approvedStores,
+            enforceNonDowngrade = true,
+        )
+        val valid = when (verification) {
+            is dev.errnolink.tsuzuki.extension.ExtensionApkVerifier.VerificationResult.Valid -> verification
+            is dev.errnolink.tsuzuki.extension.ExtensionApkVerifier.VerificationResult.Rejected -> {
+                logcat(LogPriority.ERROR) {
+                    "Rejected private extension install for '$expectedPkgName' (${verification.reason}): ${verification.message}"
+                }
                 return false
             }
         }
 
+        val extension = valid.archiveInfo
         val target = File(getPrivateExtensionDir(context), "${extension.packageName}.$PRIVATE_EXTENSION_EXTENSION")
         return try {
-            target.delete()
-            file.copyAndSetReadOnlyTo(target, overwrite = true)
-            if (currentExtension != null) {
+            if (!replaceExtensionFileAtomically(file, target)) return false
+            if (valid.hasExistingInstall) {
                 ExtensionInstallReceiver.notifyReplaced(context, extension.packageName)
             } else {
                 ExtensionInstallReceiver.notifyAdded(context, extension.packageName)
@@ -110,7 +143,6 @@ internal object ExtensionLoader {
             true
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to copy extension file." }
-            target.delete()
             false
         }
     }
@@ -296,7 +328,8 @@ internal object ExtensionLoader {
                 signatures.last(),
                 // KMK -->
                 storeName = stores.firstOrNull { store ->
-                    signatures.all { it == store.signingKey }
+                    store.isTrustedForExtensions &&
+                        signatures.all { it.equals(store.signingKey, ignoreCase = true) }
                 }?.let { store ->
                     store.badgeLabel.takeIf(String::isNotBlank) ?: store.name
                 },
@@ -365,7 +398,8 @@ internal object ExtensionLoader {
             // KMK -->
             signatureHash = signatures.last(),
             storeName = stores.firstOrNull { store ->
-                signatures.all { it == store.signingKey }
+                store.isTrustedForExtensions &&
+                    signatures.all { it.equals(store.signingKey, ignoreCase = true) }
             }?.let { store ->
                 store.badgeLabel.takeIf(String::isNotBlank) ?: store.name
             },
@@ -402,7 +436,7 @@ internal object ExtensionLoader {
      * @param pkgInfo The package info of the application.
      */
     private fun isPackageAnExtension(pkgInfo: PackageInfo): Boolean {
-        return pkgInfo.reqFeatures.orEmpty().any { it.name == EXTENSION_FEATURE }
+        return dev.errnolink.tsuzuki.extension.ExtensionApkVerifier.isPackageAnExtension(pkgInfo)
     }
 
     /**
@@ -412,19 +446,7 @@ internal object ExtensionLoader {
      * @return List SHA256 digest of the signatures
      */
     private fun getSignatures(pkgInfo: PackageInfo): List<String>? {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val signingInfo = pkgInfo.signingInfo!!
-            if (signingInfo.hasMultipleSigners()) {
-                signingInfo.apkContentsSigners
-            } else {
-                signingInfo.signingCertificateHistory
-            }
-        } else {
-            @Suppress("DEPRECATION")
-            pkgInfo.signatures
-        }
-            ?.map { Hash.sha256(it.toByteArray()) }
-            ?.toList()
+        return dev.errnolink.tsuzuki.extension.ExtensionApkVerifier.extractSignatureHashes(pkgInfo)
     }
 
     /**

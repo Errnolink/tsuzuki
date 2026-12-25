@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="new_chapter_widget_shadow_narrow" format="float" type="dimen">4.5</item>
+    <item name="new_chapter_widget_shadow_middle" format="float" type="dimen">9</item>
+    <item name="new_chapter_widget_shadow_wide" format="float" type="dimen">18</item>
+</resources>

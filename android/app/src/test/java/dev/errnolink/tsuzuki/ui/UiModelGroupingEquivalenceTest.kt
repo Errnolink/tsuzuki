@@ -1,22 +1,17 @@
 package dev.errnolink.tsuzuki.ui
 
-import dev.errnolink.tsuzuki.ui.history.prepareHistoryUiModels
 import dev.errnolink.tsuzuki.ui.updates.prepareUpdatesUiModels
-import eu.kanade.presentation.history.HistoryUiModel
 import eu.kanade.presentation.updates.UpdatesUiModel
 import eu.kanade.tachiyomi.data.download.model.Download
-import eu.kanade.tachiyomi.ui.history.HistoryScreenModel
 import eu.kanade.tachiyomi.ui.updates.UpdatesItem
 import eu.kanade.tachiyomi.ui.updates.UpdatesScreenModel
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
-import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.manga.interactor.GetCustomMangaInfo
 import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.domain.manga.repository.CustomMangaRepository
@@ -25,7 +20,6 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.addSingleton
 import java.time.LocalDate
 import java.time.ZoneId
-import java.util.Date
 
 class UiModelGroupingEquivalenceTest {
 
@@ -124,50 +118,5 @@ class UiModelGroupingEquivalenceTest {
             preparedModels.map { it.toEquivalenceKey() },
         )
         assertEquals(5, preparedModels.size)
-    }
-
-    @Test
-    fun `prepareHistoryUiModels matches state getUiModel output on fixture history`() = runTest {
-        val date1 = Date(dateToMillis(2026, 10, 8))
-        val date2 = Date(dateToMillis(2026, 10, 9))
-
-        val list = listOf(
-            HistoryWithRelations(
-                id = 1L,
-                chapterId = 101L,
-                mangaId = 1L,
-                ogTitle = "Manga One",
-                chapterNumber = 1.0,
-                read = true,
-                lastPageRead = 20L,
-                totalCountCalculated = 20L,
-                readCountCalculated = 1L,
-                readAt = date2,
-                readDuration = 120L,
-                coverData = MangaCover(1L, 1L, true, "", 0L),
-            ),
-            HistoryWithRelations(
-                id = 2L,
-                chapterId = 201L,
-                mangaId = 2L,
-                ogTitle = "Manga Two",
-                chapterNumber = 2.0,
-                read = true,
-                lastPageRead = 15L,
-                totalCountCalculated = 15L,
-                readCountCalculated = 1L,
-                readAt = date1,
-                readDuration = 90L,
-                coverData = MangaCover(2L, 1L, true, "", 0L),
-            ),
-        )
-
-        val state = HistoryScreenModel.State(isLoading = false, list = list.toImmutableList())
-
-        val directModels: List<HistoryUiModel> = state.getUiModel()
-        val preparedModels: List<HistoryUiModel> = prepareHistoryUiModels(state)
-
-        assertEquals(directModels, preparedModels)
-        assertEquals(4, preparedModels.size)
     }
 }

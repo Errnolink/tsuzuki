@@ -4,7 +4,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,11 +18,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import dev.errnolink.tsuzuki.designsystem.M3Motion
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.reader.ReaderTurnSignals
 import dev.errnolink.tsuzuki.reader.TurnEdge
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.util.system.isNightMode
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -41,18 +44,20 @@ fun ReaderTurnGlow(modifier: Modifier = Modifier) {
     val flash by ReaderTurnSignals.flash.collectAsState()
     val motion = TsuzukiTheme.motion
     val progress = remember { Animatable(1f) }
-    LaunchedEffect(flash.seq) {
-        if (flash.edge == TurnEdge.None) {
+    LaunchedEffect(flash.seq, motion.reduced) {
+        if (motion.reduced || flash.edge == TurnEdge.None) {
             progress.snapTo(1f)
         } else {
             progress.snapTo(0f)
-            progress.animateTo(1f, tween(520, easing = TurnGlowEasing))
+            progress.animateTo(1f, tween(M3Motion.Long2, easing = TurnGlowEasing))
         }
     }
     if (motion.reduced) return
     val prefs = remember { Injekt.get<ReaderPreferences>() }
     val readerTheme by prefs.readerTheme().collectAsState()
-    val dark = dev.errnolink.tsuzuki.reader.readerCanvasDark(readerTheme, isSystemInDarkTheme())
+    val context = LocalContext.current
+    val systemDark = remember(LocalConfiguration.current) { context.isNightMode() }
+    val dark = dev.errnolink.tsuzuki.reader.readerCanvasDark(readerTheme, systemDark)
     val base = if (dark) Color.White else TsuzukiTheme.colors.accent
     val f = progress.value
     if (f >= 1f || f <= 0f) return

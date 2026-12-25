@@ -3,13 +3,10 @@ package dev.errnolink.tsuzuki.ui.browse
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -17,10 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.shape.CornerBasedShape
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateListOf
@@ -28,32 +22,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import dev.errnolink.tsuzuki.designsystem.DetentSheet
-import dev.errnolink.tsuzuki.designsystem.SheetKind
 import dev.errnolink.tsuzuki.designsystem.GroupedRow
 import dev.errnolink.tsuzuki.designsystem.InsetGroupedList
 import dev.errnolink.tsuzuki.designsystem.PillButton
 import dev.errnolink.tsuzuki.designsystem.Pin
 import dev.errnolink.tsuzuki.designsystem.PinFilled
-import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
-import dev.errnolink.tsuzuki.designsystem.TsuzukiText
-import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
-import dev.errnolink.tsuzuki.designsystem.TsuzukiCorners
 import dev.errnolink.tsuzuki.designsystem.SectionHeader
+import dev.errnolink.tsuzuki.designsystem.SheetKind
+import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
 import dev.errnolink.tsuzuki.designsystem.TsuzukiSize
-import eu.kanade.domain.source.model.installedExtension
-import eu.kanade.presentation.browse.components.SourceIcon
+import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
+import dev.errnolink.tsuzuki.designsystem.groupRowShape
+import dev.errnolink.tsuzuki.mangadex.MangaDexDestination
+import dev.errnolink.tsuzuki.mangadex.openMangaDexDestination
 import dev.errnolink.tsuzuki.ui.shell.ShellEmpty
 import dev.errnolink.tsuzuki.ui.shell.SkeletonCaption
 import dev.errnolink.tsuzuki.ui.shell.SkeletonCrossfade
 import dev.errnolink.tsuzuki.ui.shell.SourceRowSkeleton
-import dev.errnolink.tsuzuki.mangadex.MangaDexDestination
-import dev.errnolink.tsuzuki.mangadex.openMangaDexDestination
+import eu.kanade.presentation.browse.SourceUiModel
+import eu.kanade.presentation.browse.components.SourceIcon
 import eu.kanade.tachiyomi.ui.browse.source.SourcesScreenModel
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreenModel.Listing
 import eu.kanade.tachiyomi.util.system.LocaleHelper
@@ -64,7 +57,6 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.source.local.isLocal
-import eu.kanade.presentation.browse.SourceUiModel
 
 @Composable
 fun SourcesScreen(
@@ -85,7 +77,7 @@ fun SourcesScreen(
                 InsetGroupedList(title = "MangaDex") {
                     GroupedRow("MangaDex home", chevron = true, onClick = { openMangaDexDestination(navigator, MangaDexDestination.Home) })
                     GroupedRow("MangaDex feed", chevron = true, onClick = { openMangaDexDestination(navigator, MangaDexDestination.Feed) })
-                    GroupedRow("My MangaDex lists", chevron = true, onClick = { openMangaDexDestination(navigator, MangaDexDestination.Lists) }, divider = false)
+                    GroupedRow("My MangaDex lists", chevron = true, onClick = { openMangaDexDestination(navigator, MangaDexDestination.Lists) })
                 }
             }
         }
@@ -101,13 +93,7 @@ fun SourcesScreen(
                         SkeletonCaption(36.dp, 0.25f)
                         repeat(8) { index ->
                             SourceRowSkeleton(
-                                shape = RoundedCornerShape(
-                                    topStart = if (index == 0) TsuzukiCorners.field else 0.dp,
-                                    topEnd = if (index == 0) TsuzukiCorners.field else 0.dp,
-                                    bottomStart = if (index == 7) TsuzukiCorners.field else 0.dp,
-                                    bottomEnd = if (index == 7) TsuzukiCorners.field else 0.dp,
-                                ),
-                                divider = index < 7,
+                                shape = groupRowShape(first = index == 0, last = index == 7),
                                 index = index,
                             )
                         }
@@ -137,12 +123,7 @@ fun SourcesScreen(
                             )
                             is SourceUiModel.Item -> SourceListRow(
                                 model.source, state.showLatest, state.showPin, onClickItem, onLongClickItem, onClickPin,
-                                shape = RoundedCornerShape(
-                                    topStart = if (state.items.getOrNull(index - 1) !is SourceUiModel.Item) TsuzukiCorners.field else 0.dp,
-                                    topEnd = if (state.items.getOrNull(index - 1) !is SourceUiModel.Item) TsuzukiCorners.field else 0.dp,
-                                    bottomStart = if (state.items.getOrNull(index + 1) !is SourceUiModel.Item) TsuzukiCorners.field else 0.dp,
-                                    bottomEnd = if (state.items.getOrNull(index + 1) !is SourceUiModel.Item) TsuzukiCorners.field else 0.dp,
-                                ),
+                                shape = groupRowShape(first = state.items.getOrNull(index - 1) !is SourceUiModel.Item, last = state.items.getOrNull(index + 1) !is SourceUiModel.Item),
                                 divider = state.items.getOrNull(index + 1) is SourceUiModel.Item,
                             )
                         }
@@ -160,7 +141,7 @@ private fun SourceListRow(
     onClickItem: (Source, Listing) -> Unit,
     onLongClickItem: (Source) -> Unit,
     onClickPin: (Source) -> Unit,
-    shape: CornerBasedShape,
+    shape: Shape,
     divider: Boolean,
 ) {
     val colors = TsuzukiTheme.colors
@@ -221,7 +202,7 @@ fun SourceOptionsDialog(
             GroupedRow(stringResource(if (source.isExcludedFromDataSaver) SYMR.strings.data_saver_stop_exclude else SYMR.strings.data_saver_exclude), onClick = it)
         }
         if (onClickSettings != null && !source.isLocal()) {
-            GroupedRow(stringResource(MR.strings.label_extension_info), onClick = onClickSettings, divider = false)
+            GroupedRow(stringResource(MR.strings.label_extension_info), onClick = onClickSettings)
         }
     }
 }

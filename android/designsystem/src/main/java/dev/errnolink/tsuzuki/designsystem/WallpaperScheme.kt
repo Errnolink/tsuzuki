@@ -18,6 +18,24 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 
+/** Where the wallpaper's scheme comes from. Tests put another wallpaper here. */
+@androidx.annotation.RequiresApi(31)
+object WallpaperSchemes {
+    @androidx.annotation.VisibleForTesting
+    var read: (Context, Boolean) -> ColorScheme = { context, dark -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context) }
+}
+
+/** Whether the colours on this screen came from the wallpaper. */
+val LocalWallpaperColours = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** Whether buttons, links and marks take their colour from a cover: only while the wallpaper gives none. */
+@Composable
+fun coversLendAccent(): Boolean = !LocalWallpaperColours.current
+
+/** These surfaces with the accent of [other], unless it could not be found on them. */
+fun TsuzukiColors.withAccentOf(other: TsuzukiColors): TsuzukiColors =
+    if (contrastRatio(other.accent, background) >= MinControlContrast) copy(accent = other.accent, onAccent = other.onAccent) else this
+
 /** Minimum contrast for ink over its fill (WCAG AA body text). */
 private const val MinInkContrast = 4.5f
 
@@ -89,7 +107,7 @@ internal fun rememberWallpaperColors(dark: Boolean): TsuzukiColors? {
     }
     return remember(context, dark, wallpaperVersion, configuration) {
         wallpaperColors(
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context),
+            WallpaperSchemes.read(context, dark),
             dark,
         )
     }

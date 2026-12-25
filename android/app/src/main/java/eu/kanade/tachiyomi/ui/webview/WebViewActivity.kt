@@ -63,7 +63,11 @@ class WebViewActivity : BaseActivity() {
         (sourceManager.get(intent.extras!!.getLong(SOURCE_KEY)) as? HttpSource)?.let { source ->
             try {
                 headers = source.headers.toMultimap().mapValues { it.value.getOrNull(0) ?: "" }
-            } catch (e: Exception) {
+                // KMK -->
+                // Throwable, not Exception: an Error from the extension's headersBuilder() (TODO(), a class missing
+                // from the app) would crash the app instead of opening the page without the source's headers
+            } catch (e: Throwable) {
+                // KMK <--
                 logcat(LogPriority.ERROR, e) { "Failed to build headers" }
             }
         }

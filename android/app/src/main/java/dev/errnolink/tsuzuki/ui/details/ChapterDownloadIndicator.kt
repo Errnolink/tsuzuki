@@ -1,14 +1,15 @@
 package dev.errnolink.tsuzuki.ui.details
 
-import androidx.compose.foundation.shape.CircleShape
 import dev.errnolink.tsuzuki.designsystem.CircleAlert
+import dev.errnolink.tsuzuki.designsystem.MaterialSymbols
+import dev.errnolink.tsuzuki.designsystem.MenuSymbols
 import dev.errnolink.tsuzuki.designsystem.ProgressMark
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import dev.errnolink.tsuzuki.designsystem.CircleCheck
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -19,20 +20,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import dev.errnolink.tsuzuki.designsystem.ContextMenuAction
 import dev.errnolink.tsuzuki.designsystem.minimumTouchTarget
-import dev.errnolink.tsuzuki.designsystem.GlassMenu
+import dev.errnolink.tsuzuki.designsystem.PullDownMenu
+import dev.errnolink.tsuzuki.designsystem.PullDownMenuItem
+import dev.errnolink.tsuzuki.designsystem.menuMorphSource
+import dev.errnolink.tsuzuki.designsystem.rememberMenuMorphSource
 import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
 import dev.errnolink.tsuzuki.designsystem.ArrowDown
 import dev.errnolink.tsuzuki.designsystem.Download
-import dev.errnolink.tsuzuki.designsystem.Trash2
-import dev.errnolink.tsuzuki.designsystem.X
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -57,7 +58,7 @@ fun ChapterDownloadIndicator(
     var showActions by remember { mutableStateOf(false) }
     val progress = downloadProgressProvider().coerceIn(0, 100)
     val boxSize = when { quiet -> 32.dp; compact -> 28.dp; else -> 44.dp }
-    val iconSize = when { quiet -> 16.dp; compact -> 17.dp; else -> IndicatorSize }
+    val iconSize = when { quiet -> 20.dp; compact -> 17.dp; else -> IndicatorSize }
     val innerArrowSize = when { quiet -> 9.dp; compact -> 10.dp; else -> 16.dp }
     val label = when (state) {
         Download.State.NOT_DOWNLOADED -> stringResource(MR.strings.tsuzuki_download_chapter)
@@ -66,8 +67,13 @@ fun ChapterDownloadIndicator(
         Download.State.DOWNLOADED -> stringResource(MR.strings.tsuzuki_downloaded_chapter)
         Download.State.ERROR -> stringResource(MR.strings.tsuzuki_download_failed_retry)
     }
+    val source = rememberMenuMorphSource(borderless = true)
+    // A deleted or cancelled chapter changes at once, while its menu is still closing.
+    val menuState = remember { arrayOf(state) }
+    if (showActions) menuState[0] = state
     Box(
         modifier
+            .menuMorphSource(source)
             .minimumTouchTarget()
             .combinedClickable(
                 enabled = enabled,
@@ -87,15 +93,7 @@ fun ChapterDownloadIndicator(
     ) {
         // the painted circle keeps its 28-44 dp size inside the 48 dp hit box
         Box(
-            Modifier
-                .size(boxSize)
-                .then(
-                    if (quiet) {
-                        Modifier.shadow(2.dp, CircleShape, clip = false).background(colors.elevated, CircleShape)
-                    } else {
-                        Modifier
-                    },
-                ),
+            Modifier.size(boxSize),
             contentAlignment = Alignment.Center,
         ) {
         when (state) {
@@ -121,31 +119,19 @@ fun ChapterDownloadIndicator(
             }
         }
         }
-        if (showActions) {
-            GlassMenu(
-                expanded = true,
-                label = label,
-                actions = when (state) {
-                    Download.State.DOWNLOADED -> listOf(
-                        ContextMenuAction(
-                            stringResource(MR.strings.tsuzuki_delete_downloaded_chapter),
-                            icon = { Icon(TsuzukiIcons.Trash2, null, tint = colors.destructive) },
-                            destructive = true,
-                        ) { onClick(ChapterDownloadAction.DELETE) },
-                    )
-                    Download.State.QUEUE, Download.State.DOWNLOADING -> listOf(
-                        ContextMenuAction(stringResource(MR.strings.tsuzuki_cancel_download), icon = { Icon(TsuzukiIcons.X, null, tint = colors.text) }) {
-                            onClick(ChapterDownloadAction.CANCEL)
-                        },
-                    )
-                    else -> listOf(
-                        ContextMenuAction(stringResource(MR.strings.tsuzuki_download_now), icon = { Icon(TsuzukiIcons.ArrowDown, null, tint = colors.text) }) {
-                            onClick(ChapterDownloadAction.START_NOW)
-                        },
-                    )
-                },
-                onDismissRequest = { showActions = false },
+        PullDownMenu(expanded = showActions, onDismissRequest = { showActions = false }, paneTitle = label, morphSource = source) {
+            @Composable
+            fun Row(text: String, icon: ImageVector, action: ChapterDownloadAction, destructive: Boolean = false) = PullDownMenuItem(
+                text = text, icon = icon, destructive = destructive, modifier = Modifier.heightIn(min = 48.dp),
+                onClick = { showActions = false; onClick(action) },
             )
+            when (menuState[0]) {
+                Download.State.DOWNLOADED ->
+                    Row(stringResource(MR.strings.tsuzuki_delete_downloaded_chapter), MenuSymbols.Delete, ChapterDownloadAction.DELETE, destructive = true)
+                Download.State.QUEUE, Download.State.DOWNLOADING ->
+                    Row(stringResource(MR.strings.tsuzuki_cancel_download), MaterialSymbols.Close, ChapterDownloadAction.CANCEL)
+                else -> Row(stringResource(MR.strings.tsuzuki_download_now), MaterialSymbols.ArrowDown, ChapterDownloadAction.START_NOW)
+            }
         }
     }
 }

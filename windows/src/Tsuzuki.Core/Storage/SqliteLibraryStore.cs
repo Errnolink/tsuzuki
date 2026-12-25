@@ -7,7 +7,7 @@ using static Tsuzuki.Core.Storage.SyncRows;
 
 namespace Tsuzuki.Core.Storage;
 
-public sealed class SqliteLibraryStore : ILibraryStore
+public sealed class SqliteLibraryStore : ILibraryStore, IMergedListings
 {
     private static readonly TimeSpan BatchFlushInterval = TimeSpan.FromSeconds(2);
 
@@ -76,17 +76,17 @@ public sealed class SqliteLibraryStore : ILibraryStore
         RaiseChanged(ids, ChangeOrigin.Source, null, Array.Empty<ProgressHandoff>());
     }
 
-    private void RaiseSourceChanged(long mangaId)
+    internal void RaiseSourceChanged(params long[] mangaIds)
     {
         lock (_batchGate)
         {
             if (_batchDepth > 0)
             {
-                _batchedIds.Add(mangaId);
+                foreach (var id in mangaIds) _batchedIds.Add(id);
                 return;
             }
         }
-        RaiseChanged(new[] { mangaId }, ChangeOrigin.Source, null, Array.Empty<ProgressHandoff>());
+        RaiseChanged(mangaIds, ChangeOrigin.Source, null, Array.Empty<ProgressHandoff>());
     }
 
     private sealed class SourceBatch(SqliteLibraryStore store) : IDisposable
@@ -99,13 +99,63 @@ public sealed class SqliteLibraryStore : ILibraryStore
         }
     }
 
+    public Task<IReadOnlyList<LibraryTitle>> GetTitlesAsync(CancellationToken ct = default) =>
+        _db.ReadAsync(db =>
+        {
+            var hidden = HiddenChildrenOfFavourites(db);
+            var covers = CoversOf(db);
+            var titles = new List<LibraryTitle>();
+            db.QueryEach("SELECT id, source, title, thumbnail_url FROM manga WHERE favorite = 1 ORDER BY title", r =>
+            {
+                if (!hidden.Contains(r.GetInt64(0)))
+                    titles.Add(new(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3)) { CoverSource = covers.GetValueOrDefault(r.GetInt64(0), r.GetInt64(1)) });
+            });
+            return (IReadOnlyList<LibraryTitle>)titles;
+        }, ct);
+
+    public Task<bool> HasUncategorisedAsync(CancellationToken ct = default) =>
+        _db.ReadAsync(db =>
+        {
+            var hidden = HiddenChildrenOfFavourites(db);
+            return db.Query("SELECT id FROM manga WHERE favorite = 1 AND NOT EXISTS (SELECT 1 FROM manga_category WHERE manga_id = manga.id)")
+                .Any(row => !hidden.Contains(row.Long("id")));
+        }, ct);
+
+    public Task<IReadOnlySet<long>> GetMergedIdsAsync(CancellationToken ct = default) =>
+        _db.ReadAsync(db =>
+        {
+            var ids = db.Query("SELECT id FROM manga WHERE favorite = 1 AND (source = $source OR id IN (SELECT parent_id FROM merged_ref))", ("$source", MergedSourceId))
+                .Select(row => row.Long("id")).ToHashSet();
+            ids.ExceptWith(HiddenChildrenOfFavourites(db));
+            return (IReadOnlySet<long>)ids;
+        }, ct);
+
+    public Task<IReadOnlyList<MergedListing>?> GetListingsAsync(long mangaId, CancellationToken ct = default) => !_db.MergeStore
+        ? Task.FromResult<IReadOnlyList<MergedListing>?>(null)
+        : _db.ReadAsync(db => db.Query("""
+            SELECT o.listing_id, o.source, o.url, o.title, o.source = t.info_source AND o.url = t.info_url AS info
+            FROM merge_origin o JOIN merge_title t ON t.manga_id = o.manga_id
+            WHERE o.manga_id = $id AND o.role <> 'detached' ORDER BY o.priority, o.id
+            """, ("$id", Resolve(db, mangaId))).Select(r => new MergedListing(r.LongOrNull("listing_id"), r.Long("source"), r.Text("url"), r.Text("title"), r.Bool("info"))).ToList()
+            is { Count: > 0 } listings ? (IReadOnlyList<MergedListing>?)listings : null, ct);
+
+    private long Resolve(Microsoft.Data.Sqlite.SqliteConnection db, long mangaId) => _db.MergeStore ? MergeTitles.Resolve(db, mangaId) : mangaId;
+
+    public Task<bool> IsVisibleFavouriteAsync(long mangaId, CancellationToken ct = default) =>
+        _db.ReadAsync(db => db.Scalar<long>("""
+            SELECT EXISTS(SELECT 1 FROM manga m
+            WHERE m.id = $id AND m.favorite = 1 AND NOT EXISTS (
+                SELECT 1 FROM merged_ref r JOIN manga p ON p.id = r.parent_id
+                WHERE r.child_source = m.source AND r.child_url = m.url AND p.favorite = 1 AND m.id <> p.id))
+            """, ("$id", Resolve(db, mangaId))) != 0, ct);
+
     public Task<IReadOnlyList<LibraryEntry>> GetLibraryAsync(CancellationToken ct = default) =>
         _db.ReadAsync(db =>
         {
             FillFavouriteOwners(db);
-            var parents = new List<(long Id, long Source, string Url, string Title, string? Thumbnail, long DateAdded)>();
-            db.QueryEach("SELECT id, source, url, title, thumbnail_url, date_added FROM manga WHERE favorite = 1 ORDER BY title",
-                r => parents.Add((r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4), r.GetInt64(5))));
+            var parents = new List<(long Id, long Source, string Url, string Title, string? Thumbnail, long DateAdded, MangaStatus Status)>();
+            db.QueryEach("SELECT id, source, url, title, thumbnail_url, date_added, status FROM manga WHERE favorite = 1 ORDER BY title",
+                r => parents.Add((r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4), r.GetInt64(5), (MangaStatus)r.GetInt64(6))));
             var hiddenChildren = HiddenChildrenOfFavourites(db);
             var stats = new Dictionary<long, (int Unread, int Total, long LastRead)>();
             db.QueryEach("""
@@ -140,8 +190,17 @@ public sealed class SqliteLibraryStore : ILibraryStore
             var mergedParents = new HashSet<long>();
             db.QueryEach("SELECT DISTINCT parent_id FROM merged_ref WHERE parent_id IN (SELECT id FROM manga WHERE favorite = 1)",
                 r => mergedParents.Add(r.GetInt64(0)));
+            var readableTitles = new HashSet<long>();
+            if (_db.MergeStore)
+            {
+                db.QueryEach("SELECT manga_id, source FROM merge_origin WHERE role <> 'detached'", r =>
+                {
+                    if (_readable(r.GetInt64(1))) readableTitles.Add(r.GetInt64(0));
+                });
+            }
+            var covers = CoversOf(db);
             var entries = new List<LibraryEntry>(parents.Count);
-            foreach (var (id, source, url, title, thumbnail, dateAdded) in parents)
+            foreach (var (id, source, url, title, thumbnail, dateAdded, status) in parents)
             {
                 if (hiddenChildren.Contains(id)) continue;
                 stats.TryGetValue(id, out var stat);
@@ -157,10 +216,13 @@ public sealed class SqliteLibraryStore : ILibraryStore
                     dateAdded,
                     categoryUids.TryGetValue(id, out var uids) ? uids : [],
                     source.ToString() == MergedSourceId || mergedParents.Contains(id),
-                    _readable(source)));
+                    _readable(source) || readableTitles.Contains(id), status) { CoverSource = covers.GetValueOrDefault(id, source) });
             }
             return (IReadOnlyList<LibraryEntry>)entries;
-        });
+        }, ct);
+
+    private Dictionary<long, long> CoversOf(Microsoft.Data.Sqlite.SqliteConnection db, long? mangaId = null) =>
+        _db.MergeStore ? CoverSources.Read(db, mangaId) : [];
 
     private static HashSet<long> HiddenChildrenOfFavourites(Microsoft.Data.Sqlite.SqliteConnection db)
     {
@@ -175,7 +237,7 @@ public sealed class SqliteLibraryStore : ILibraryStore
     }
 
     public Task<bool> HasFavouritesAsync(CancellationToken ct = default) =>
-        _db.ReadAsync(db => db.Scalar<long>("SELECT EXISTS(SELECT 1 FROM manga WHERE favorite = 1)") != 0);
+        _db.ReadAsync(db => db.Scalar<long>("SELECT EXISTS(SELECT 1 FROM manga WHERE favorite = 1)") != 0, ct);
 
     public Task<IReadOnlySet<string>> GetFavouriteKeysAsync(CancellationToken ct = default) =>
         _db.ReadAsync(db => (IReadOnlySet<string>)db.Query("""
@@ -184,16 +246,17 @@ public sealed class SqliteLibraryStore : ILibraryStore
                     JOIN merged_ref r ON r.child_source = c.source AND r.child_url = c.url
                     JOIN manga p ON p.id = r.parent_id
                     WHERE p.favorite = 1)
-                """).Select(r => r.Long("source") + "|" + r.Text("url")).ToHashSet());
+                """).Select(r => r.Long("source") + "|" + r.Text("url")).ToHashSet(), ct);
 
     public Task<IReadOnlyList<CategoryInfo>> GetCategoriesAsync(CancellationToken ct = default) =>
         _db.ReadAsync(db => (IReadOnlyList<CategoryInfo>)db.Query(
                 "SELECT uid, name, sort FROM category WHERE deleted = 0 ORDER BY sort")
-            .Select(r => new CategoryInfo(r.Long("uid"), r.Text("name"), (int)r.Long("sort"))).ToList());
+            .Select(r => new CategoryInfo(r.Long("uid"), r.Text("name"), (int)r.Long("sort"))).ToList(), ct);
 
     public Task<MangaDetails?> GetMangaAsync(long mangaId, CancellationToken ct = default) =>
         _db.ReadAsync(db =>
         {
+            mangaId = Resolve(db, mangaId);
             var row = db.Query("""
                 SELECT source, url, title, author, artist, description, genres, status, thumbnail_url, favorite, date_added, last_chapter_refresh
                 FROM manga WHERE id = $id
@@ -204,17 +267,30 @@ public sealed class SqliteLibraryStore : ILibraryStore
             var refs = db.Query("SELECT child_source, child_url, is_info, priority FROM merged_ref WHERE parent_id = $id ORDER BY priority, child_source, child_url", ("$id", mangaId))
                 .Select(r => new MergedRef(r.Long("child_source"), r.Text("child_url"), r.Bool("is_info"), (int)r.Long("priority")))
                 .ToList();
+            if (_db.MergeStore)
+            {
+                var listings = db.Query("""
+                    SELECT o.source, o.url, o.priority, o.source = t.info_source AND o.url = t.info_url AS info
+                    FROM merge_origin o JOIN merge_title t ON t.manga_id = o.manga_id
+                    WHERE o.manga_id = $id AND o.role <> 'detached' ORDER BY o.priority, o.source, o.url
+                    """, ("$id", mangaId));
+                if (listings.Count > 0) refs = listings.Select(r => new MergedRef(r.Long("source"), r.Text("url"), r.Bool("info"), (int)r.Long("priority"))).ToList();
+            }
             var genres = row.Text("genres").Split('\u001f', StringSplitOptions.RemoveEmptyEntries).ToList();
             return (MangaDetails?)new MangaDetails(
                 mangaId, row.Long("source"), row.Text("url"), row.Text("title"),
                 row.TextOrNull("author"), row.TextOrNull("artist"), row.TextOrNull("description"),
                 genres, (MangaStatus)(int)row.Long("status"), row.TextOrNull("thumbnail_url"),
-                row.Bool("favorite"), row.Long("date_added"), uids, refs, row.Long("last_chapter_refresh"));
-        });
+                row.Bool("favorite"), row.Long("date_added"), uids, refs, row.Long("last_chapter_refresh"))
+            {
+                CoverSource = CoversOf(db, mangaId).GetValueOrDefault(mangaId, row.Long("source")),
+            };
+        }, ct);
 
     public Task<long?> FindMangaIdAsync(long source, string url, CancellationToken ct = default) =>
         _db.ReadAsync(db => db.Scalar<long?>(
-            "SELECT id FROM manga WHERE source = $s AND url = $u", ("$s", source), ("$u", url)));
+            "SELECT id FROM manga WHERE source = $s AND url = $u", ("$s", source), ("$u", url))
+            ?? (_db.MergeStore ? db.Scalar<long?>("SELECT manga_id FROM merge_alias WHERE source = $s AND url = $u AND state = 'merged'", ("$s", source), ("$u", url)) : null), ct);
 
     private const string ChapterSelect = """
         SELECT ch.id, ch.manga_id, m.source, ch.url, ch.name, ch.scanlator, ch.chapter_number, ch.date_upload,
@@ -231,14 +307,14 @@ public sealed class SqliteLibraryStore : ILibraryStore
                     SELECT $id UNION
                     SELECT c.id FROM merged_ref r JOIN manga c ON c.source = r.child_source AND c.url = r.child_url
                     WHERE r.parent_id = $id)
-                """, r => rows.Add(ChapterRowOf(r)), ("$id", mangaId));
+                """, r => rows.Add(ChapterRowOf(r)), ("$id", Resolve(db, mangaId)));
             rows.Sort((a, b) =>
             {
                 var order = b.SourceOrder.CompareTo(a.SourceOrder);
                 return order != 0 ? order : string.CompareOrdinal(b.Url, a.Url);
             });
             return (IReadOnlyList<ChapterRow>)rows;
-        });
+        }, ct);
 
     public Task<ChapterRow?> GetChapterAsync(long chapterId, CancellationToken ct = default) =>
         _db.ReadAsync(db =>
@@ -246,7 +322,7 @@ public sealed class SqliteLibraryStore : ILibraryStore
             ChapterRow? row = null;
             db.QueryEach(ChapterSelect + " WHERE ch.id = $id", r => row = ChapterRowOf(r), ("$id", chapterId));
             return row;
-        });
+        }, ct);
 
     private ChapterRow ChapterRowOf(Microsoft.Data.Sqlite.SqliteDataReader r)
     {
@@ -273,10 +349,13 @@ public sealed class SqliteLibraryStore : ILibraryStore
     public Task<IReadOnlyList<HistoryEntry>> GetHistoryAsync(int limit, CancellationToken ct = default) =>
         _db.ReadAsync(db =>
         {
+            var covers = CoversOf(db);
             var entries = new List<HistoryEntry>();
             db.QueryEach("""
                 SELECT m.id, m.title, m.thumbnail_url, ch.id, ch.name, ch.chapter_number, ch.last_page_read, ch.last_read_at, m.source, ch.page_count
-                FROM chapter ch INDEXED BY idx_chapter_history JOIN manga m ON m.id = ch.manga_id
+                FROM chapter ch INDEXED BY idx_chapter_history 
+                """ + TitleOfChapter + """
+
                 WHERE ch.last_read_at > 0 AND (m.favorite = 1 OR m.id IN (
                     SELECT c.id FROM merged_ref r
                     JOIN manga p ON p.id = r.parent_id
@@ -288,21 +367,24 @@ public sealed class SqliteLibraryStore : ILibraryStore
                 r => entries.Add(new HistoryEntry(
                     r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2),
                     r.GetInt64(3), r.GetString(4), r.GetDouble(5), (int)r.GetInt64(6), r.GetInt64(7), r.GetInt64(8),
-                    r.IsDBNull(9) ? null : (int)r.GetInt64(9))),
+                    r.IsDBNull(9) ? null : (int)r.GetInt64(9)) { CoverSource = covers.GetValueOrDefault(r.GetInt64(0), r.GetInt64(8)) }),
                 ("$lim", Math.Max(limit, 0)));
             return (IReadOnlyList<HistoryEntry>)entries;
-        });
+        }, ct);
 
     public Task<IReadOnlyList<UpdateEntry>> GetUpdatesAsync(int limit, CancellationToken ct = default) =>
         _db.ReadAsync(db =>
         {
             FillFavouriteOwners(db);
+            var covers = CoversOf(db);
             var entries = new List<UpdateEntry>();
             foreach (var row in db.Query(
                          """
                          SELECT ch.id AS chapter_id, ch.name, ch.scanlator, ch.chapter_number, ch.date_fetch,
                                 ch.date_upload, ch.read, ch.last_page_read, m.id AS manga_id, m.title, m.thumbnail_url, m.source
-                         FROM chapter ch INDEXED BY idx_chapter_fetch JOIN manga m ON m.id = ch.manga_id
+                         FROM chapter ch INDEXED BY idx_chapter_fetch 
+                         """ + TitleOfChapter + """
+
                          WHERE ch.manga_id IN (SELECT manga_id FROM fav_owners)
                          ORDER BY ch.date_fetch DESC, ch.date_upload DESC, ch.id ASC LIMIT $lim
                          """, ("$lim", limit)))
@@ -311,10 +393,13 @@ public sealed class SqliteLibraryStore : ILibraryStore
                     row.Long("manga_id"), row.Text("title"), row.TextOrNull("thumbnail_url"),
                     row.Long("chapter_id"), row.Text("name"), row.Double("chapter_number"),
                     row.TextOrNull("scanlator"), row.Long("date_fetch"), row.Long("date_upload"),
-                    row.Bool("read"), (int)row.Long("last_page_read"), row.Long("source")));
+                    row.Bool("read"), (int)row.Long("last_page_read"), row.Long("source"))
+                {
+                    CoverSource = covers.GetValueOrDefault(row.Long("manga_id"), row.Long("source")),
+                });
             }
             return (IReadOnlyList<UpdateEntry>)entries;
-        });
+        }, ct);
 
     public Task<IReadOnlyList<ContinueEntry>> GetContinueReadingAsync(int limit, CancellationToken ct = default) =>
         _db.ReadAsync(db =>
@@ -336,15 +421,21 @@ public sealed class SqliteLibraryStore : ILibraryStore
                 DROP TABLE IF EXISTS temp.fav_resume;
                 CREATE TEMP TABLE fav_resume(
                     parent_id INTEGER NOT NULL PRIMARY KEY, chapter_id INTEGER NOT NULL, name TEXT NOT NULL,
-                    chapter_number REAL NOT NULL, page_count INTEGER, last_read_at INTEGER NOT NULL);
-                INSERT INTO fav_resume(parent_id, chapter_id, name, chapter_number, page_count, last_read_at)
-                SELECT lr.parent_id, ch.id, ch.name, MIN(ch.chapter_number), ch.page_count, ch.last_read_at
-                FROM fav_lastread lr
-                CROSS JOIN fav_owners o ON o.parent_id = lr.parent_id
-                CROSS JOIN chapter ch ON ch.manga_id = o.manga_id AND ch.read = 0 AND ch.chapter_number > lr.chapter_number
-                WHERE lr.is_read = 1 AND lr.chapter_number >= 0
-                GROUP BY lr.parent_id
+                    chapter_number REAL NOT NULL, last_page_read INTEGER NOT NULL, page_count INTEGER);
+                INSERT INTO fav_resume(parent_id, chapter_id, name, chapter_number, last_page_read, page_count)
+                SELECT parent_id, id, name, MIN(chapter_number), last_page_read, page_count
+                FROM (
+                    SELECT lr.parent_id AS parent_id, ch.id AS id, ch.name AS name, ch.chapter_number AS chapter_number,
+                           MAX(ch.last_page_read) AS last_page_read, ch.page_count AS page_count
+                    FROM fav_lastread lr
+                    CROSS JOIN fav_owners o ON o.parent_id = lr.parent_id
+                    CROSS JOIN chapter ch ON ch.manga_id = o.manga_id AND ch.chapter_number > lr.chapter_number
+                    WHERE lr.is_read = 1 AND lr.chapter_number >= 0
+                    GROUP BY lr.parent_id, ROUND(ch.chapter_number, 3)
+                    HAVING SUM(ch.read) = 0)
+                GROUP BY parent_id
                 """);
+            var covers = CoversOf(db);
             var entries = new List<ContinueEntry>();
             foreach (var row in db.Query("""
                     SELECT lr.parent_id AS manga_id, m.source AS source, m.title AS title, m.thumbnail_url AS thumbnail_url,
@@ -352,12 +443,11 @@ public sealed class SqliteLibraryStore : ILibraryStore
                            lr.last_page_read AS last_page_read, lr.page_count AS page_count,
                            lr.last_read_at AS last_read_at,
                            r.chapter_id AS resume_id, r.name AS resume_name,
-                           r.chapter_number AS resume_number, r.page_count AS resume_pages,
-                           r.last_read_at AS resume_last_read_at
+                           r.chapter_number AS resume_number, r.last_page_read AS resume_page, r.page_count AS resume_pages
                     FROM fav_lastread lr
                     CROSS JOIN manga m ON m.id = lr.parent_id
                     LEFT JOIN fav_resume r ON r.parent_id = lr.parent_id
-                    ORDER BY CASE WHEN r.chapter_id IS NULL THEN lr.last_read_at ELSE r.last_read_at END DESC, lr.parent_id ASC
+                    ORDER BY lr.last_read_at DESC, lr.parent_id ASC
                     LIMIT $lim
                     """, ("$lim", Math.Max(limit, 0))))
             {
@@ -366,15 +456,14 @@ public sealed class SqliteLibraryStore : ILibraryStore
                 double number;
                 int lastPageRead;
                 int? pageCount;
-                long lastReadAt;
+                var lastReadAt = row.Long("last_read_at");
                 if (row.LongOrNull("resume_id") is { } resumeId)
                 {
                     chapterId = resumeId;
                     name = row.Text("resume_name");
                     number = row.Double("resume_number");
-                    lastPageRead = 0;
+                    lastPageRead = (int)row.Long("resume_page");
                     pageCount = row.LongOrNull("resume_pages") is { } pages ? (int)pages : null;
-                    lastReadAt = row.Long("resume_last_read_at");
                 }
                 else
                 {
@@ -383,14 +472,20 @@ public sealed class SqliteLibraryStore : ILibraryStore
                     number = row.Double("chapter_number");
                     lastPageRead = (int)row.Long("last_page_read");
                     pageCount = row.LongOrNull("page_count") is { } pages ? (int)pages : null;
-                    lastReadAt = row.Long("last_read_at");
                 }
                 entries.Add(new ContinueEntry(
                     row.Long("manga_id"), row.Text("title"), row.TextOrNull("thumbnail_url"),
-                    chapterId, name, number, lastPageRead, pageCount, lastReadAt, null, row.Long("source")));
+                    chapterId, name, number, lastPageRead, pageCount, lastReadAt, null, row.Long("source"))
+                {
+                    CoverSource = covers.GetValueOrDefault(row.Long("manga_id"), row.Long("source")),
+                });
             }
             return (IReadOnlyList<ContinueEntry>)entries;
-        });
+        }, ct);
+
+    private string TitleOfChapter => _db.MergeStore
+        ? "LEFT JOIN merge_origin mo ON mo.listing_id = ch.manga_id CROSS JOIN manga m ON m.id = COALESCE(mo.manga_id, ch.manga_id)"
+        : "JOIN manga m ON m.id = ch.manga_id";
 
     private static void FillFavouriteOwners(Microsoft.Data.Sqlite.SqliteConnection db)
     {
@@ -434,6 +529,12 @@ public sealed class SqliteLibraryStore : ILibraryStore
                     ("$g", genres), ("$st", (long)manga.Status), ("$th", manga.ThumbnailUrl),
                     ("$p", payload));
                 id = db.Scalar<long>("SELECT id FROM manga WHERE source = $s AND url = $u", ("$s", source), ("$u", manga.Url));
+                if (_db.MergeStore) MergeTitles.Attach(db, source, manga.Url);
+            }
+            else if (_db.MergeStore && MergeTitles.OfOwner(db, existing.Long("id")) is not null)
+            {
+                id = existing.Long("id");
+                changed = MergeTitles.RefreshOwner(db, id, manga, NowMs());
             }
             else
             {
@@ -635,20 +736,36 @@ public sealed class SqliteLibraryStore : ILibraryStore
             if (result.Added + result.Updated + result.Removed > 0) RaiseSourceChanged(mangaId);
         });
 
-    private static bool IsSyncable(Microsoft.Data.Sqlite.SqliteConnection db, SqliteRow manga) =>
+    private bool IsSyncable(Microsoft.Data.Sqlite.SqliteConnection db, SqliteRow manga) =>
         manga.Bool("favorite") || manga.Long("version") > 0 || manga.TextOrNull("origin") != null
         || db.Scalar<long>("SELECT EXISTS(SELECT 1 FROM merged_ref WHERE child_source = $s AND child_url = $u)",
-            ("$s", manga.Long("source")), ("$u", manga.Text("url"))) > 0;
+            ("$s", manga.Long("source")), ("$u", manga.Text("url"))) > 0
+        || (_db.MergeStore && db.Scalar<long>("SELECT EXISTS(SELECT 1 FROM merge_origin WHERE source = $s AND url = $u)",
+            ("$s", manga.Long("source")), ("$u", manga.Text("url"))) > 0);
 
     public Task SetFavoriteAsync(long mangaId, bool favorite, CancellationToken ct = default) =>
         _db.WriteAsync(db =>
         {
+            mangaId = Resolve(db, mangaId);
             var row = db.Query("SELECT payload FROM manga WHERE id = $id", ("$id", mangaId)).FirstOrDefault()
                 ?? throw new InvalidOperationException("manga not found: " + mangaId);
             var payload = new MessageParser<BackupManga>(() => new BackupManga()).ParseFrom(row.Blob("payload"));
+            var listingChangedAt = payload.HasFavoriteModifiedAt ? payload.FavoriteModifiedAt : (long?)null;
             payload.Favorite = favorite;
             payload.FavoriteModifiedAt = NowSec();
             if (favorite) payload.DateAdded = NowMs();
+            if (_db.MergeStore)
+            {
+                if (MergeTitles.Bump(db, mangaId, (v, lm) => BumpVersion(db, v, lm), payload.FavoriteModifiedAt))
+                {
+                    if (listingChangedAt is { } at) payload.FavoriteModifiedAt = at;
+                    else payload.ClearFavoriteModifiedAt();
+                    db.ExecuteNonQuery("UPDATE manga SET favorite = $f, date_added = $da, payload = $p WHERE id = $id",
+                        ("$f", favorite), ("$da", payload.DateAdded), ("$p", payload.ToByteArray()), ("$id", mangaId));
+                    return mangaId;
+                }
+                if (MergeTitles.Original(db, mangaId) is { } original) MergeTitles.SetOriginal(db, mangaId, original.Set("favorite", favorite));
+            }
             var (version, modified, seq, origin) = BumpVersion(db, payload.Version, payload.LastModifiedAt);
             payload.Version = version;
             payload.LastModifiedAt = modified;
@@ -668,9 +785,9 @@ public sealed class SqliteLibraryStore : ILibraryStore
         {
             var chapter = db.Query("SELECT id, manga_id, url, read FROM chapter WHERE id = $id", ("$id", chapterId)).FirstOrDefault()
                 ?? throw new InvalidOperationException("chapter not found: " + chapterId);
-            var readChanged = (chapter.Long("read") == 1) != read;
-            ApplyProgress(db, new[] { (chapter.Long("id"), chapter.Long("manga_id"), chapter.Text("url"), lastPageRead, read) });
-            return (MangaId: chapter.Long("manga_id"), ReadChanged: readChanged);
+            var wasRead = chapter.Long("read") == 1;
+            ApplyProgress(db, new[] { (chapter.Long("id"), chapter.Long("manga_id"), chapter.Text("url"), lastPageRead, read || wasRead) });
+            return (MangaId: chapter.Long("manga_id"), ReadChanged: read && !wasRead);
         }, r => RaiseChanged(new[] { r.MangaId }, ChangeOrigin.Local, null, Array.Empty<ProgressHandoff>(), isProgressOnly: !r.ReadChanged));
 
     public Task SetChaptersReadAsync(IReadOnlyList<long> chapterIds, bool read, CancellationToken ct = default) =>
@@ -745,15 +862,33 @@ public sealed class SqliteLibraryStore : ILibraryStore
     public Task SetMangaCategoriesAsync(long mangaId, IReadOnlyList<long> categoryUids, CancellationToken ct = default) =>
         _db.WriteAsync(db =>
         {
+            mangaId = Resolve(db, mangaId);
             db.ExecuteNonQuery("DELETE FROM manga_category WHERE manga_id = $id", ("$id", mangaId));
             foreach (var uid in categoryUids)
             {
                 db.ExecuteNonQuery("INSERT OR IGNORE INTO manga_category(manga_id, category_uid) VALUES ($m, $c)",
                     ("$m", mangaId), ("$c", uid));
             }
-            BumpManga(db, mangaId);
+            if (!_db.MergeStore || !MergeTitles.Bump(db, mangaId, (v, lm) => BumpVersion(db, v, lm))) BumpManga(db, mangaId);
             return mangaId;
         }, id => RaiseChanged(new[] { id }, ChangeOrigin.Local, null, Array.Empty<ProgressHandoff>()));
+
+    public Task RenameCategoryAsync(long uid, string name, CancellationToken ct = default) =>
+        _db.WriteAsync(db =>
+        {
+            var row = db.Query("SELECT payload FROM category WHERE uid = $uid AND deleted = 0", ("$uid", uid)).FirstOrDefault()
+                ?? throw new InvalidOperationException("Category no longer exists");
+            var payload = BackupCategory.Parser.ParseFrom(row.Blob("payload"));
+            var (version, modified, seq, origin) = BumpVersion(db, payload.Version, payload.LastModifiedAt);
+            payload.Name = name;
+            payload.Version = version;
+            payload.LastModifiedAt = modified;
+            db.ExecuteNonQuery("""
+                UPDATE category SET name = $name, version = $v, last_modified_at = $lm, seq = $seq, origin = $o, payload = $p
+                WHERE uid = $uid
+                """, ("$name", name), ("$v", version), ("$lm", modified), ("$seq", seq), ("$o", origin), ("$p", payload.ToByteArray()), ("$uid", uid));
+            return uid;
+        }, _ => RaiseChanged(Array.Empty<long>(), ChangeOrigin.Local, null, Array.Empty<ProgressHandoff>()));
 
     public Task<CategoryInfo> CreateCategoryAsync(string name, CancellationToken ct = default) =>
         _db.WriteAsync(db =>
@@ -790,18 +925,24 @@ public sealed class SqliteLibraryStore : ILibraryStore
     public Task<IReadOnlyList<BackupTracking>> GetTrackingAsync(long mangaId, CancellationToken ct = default) =>
         _db.ReadAsync(db =>
         {
-            var row = db.Query("SELECT payload FROM manga WHERE id = $id", ("$id", mangaId)).FirstOrDefault();
+            var row = db.Query("SELECT payload FROM manga WHERE id = $id", ("$id", Resolve(db, mangaId))).FirstOrDefault();
             if (row == null) return (IReadOnlyList<BackupTracking>)[];
             return BackupManga.Parser.ParseFrom(row.Blob("payload")).Tracking.Select(t => t.Clone()).ToList();
-        });
+        }, ct);
 
     public Task<bool> EditTrackingAsync(long mangaId, Func<Google.Protobuf.Collections.RepeatedField<BackupTracking>, bool> edit, CancellationToken ct = default) =>
         _db.WriteAsync(db =>
         {
+            mangaId = Resolve(db, mangaId);
             var row = db.Query("SELECT payload FROM manga WHERE id = $id", ("$id", mangaId)).FirstOrDefault()
                 ?? throw new InvalidOperationException("manga not found: " + mangaId);
             var payload = BackupManga.Parser.ParseFrom(row.Blob("payload"));
             if (!edit(payload.Tracking)) return false;
+            if (_db.MergeStore && MergeTitles.Bump(db, mangaId, (v, lm) => BumpVersion(db, v, lm)))
+            {
+                db.ExecuteNonQuery("UPDATE manga SET payload = $p WHERE id = $id", ("$p", payload.ToByteArray()), ("$id", mangaId));
+                return true;
+            }
             var (version, modified, seq, origin) = BumpVersion(db, payload.Version, payload.LastModifiedAt);
             payload.Version = version;
             payload.LastModifiedAt = modified;

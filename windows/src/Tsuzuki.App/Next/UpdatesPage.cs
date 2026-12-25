@@ -9,22 +9,22 @@ using Tsuzuki.Core.Library;
 
 namespace Tsuzuki.App.Next;
 
-public sealed partial class UpdatesPage : TzPage, ITzPage, ICoverHost
+public sealed partial class UpdatesPage
+    : TzPage, ITzPage, ICoverHost
 {
-    private sealed record FeedData(IReadOnlyList<UpdateEntry> Updates, IReadOnlyList<LibraryEntry> Entries);
+    private sealed record FeedData(IReadOnlyList<UpdateEntry> Updates, IReadOnlySet<long> Merged);
 
-    private const int UpdatesLimit = 300;
     private const int ShelfSize = 20;
-    private const long MangaDexSource = 2499283573021220255;
 
-    private readonly TextBlock summary = new() { Style = Resource<Style>("CaptionTextBlockStyle") };
+    private readonly TextBlock summary = new() { Style = Resource<Style>("TzCaption") };
+    private readonly Grid header;
+    private readonly Grid body;
     private readonly HomeShelf shelf = new("Continue reading", "See all reading history", () => App.MainWindow.NavigateRootAsync("history"));
-    private readonly TextBlock unreadCount = new() { Style = Resource<Style>("CaptionTextBlockStyle") };
     private readonly FeedTimelineView timeline = new();
-    private readonly StackPanel empty = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Spacing = 8, MaxWidth = 420, Visibility = Visibility.Collapsed };
-    private readonly FontIcon emptyIcon = new() { FontSize = 48, Margin = new Thickness(0, 0, 0, 8) };
-    private readonly TextBlock emptyTitle = new() { Style = Resource<Style>("SubtitleTextBlockStyle"), HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center };
-    private readonly TextBlock emptyBody = new() { Style = Resource<Style>("BodyTextBlockStyle"), HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    private readonly StackPanel empty = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Spacing = Tz.Space.Small, MaxWidth = Tz.Measure.Message, Visibility = Visibility.Collapsed };
+    private readonly FontIcon emptyIcon = new() { FontSize = Tz.Icon.Empty, Margin = new Thickness(0, 0, 0, Tz.Space.Small) };
+    private readonly TextBlock emptyTitle = new() { Style = Resource<Style>("TzSubtitle"), HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center };
+    private readonly TextBlock emptyBody = new() { Style = Resource<Style>("TzBody"), HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap };
     private Tsuzuki.Presentation.FeedViewModel<FeedData>? feed;
     private Tsuzuki.Presentation.FeedViewModel<ContinueEntry>? shelfFeed;
     private readonly HashSet<long> pinned = [];
@@ -33,73 +33,63 @@ public sealed partial class UpdatesPage : TzPage, ITzPage, ICoverHost
     private bool firstLoad = true;
     private bool checking;
 
-    public UpdatesPage() : this(new CommandBar
-    {
-        DefaultLabelPosition = CommandBarDefaultLabelPosition.Right,
-        OverflowButtonVisibility = CommandBarOverflowButtonVisibility.Collapsed,
-        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
-        IsDynamicOverflowEnabled = false,
-    })
+    public UpdatesPage() : this(new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tz.Space.XSmall })
     {
     }
 
-    private UpdatesPage(CommandBar commands)
+    private UpdatesPage(StackPanel commands)
     {
         AutomationProperties.SetName(this, "Updates");
-        unreadCount.Foreground = Resource<Brush>("TextFillColorSecondaryBrush");
-        unreadCount.VerticalAlignment = VerticalAlignment.Center;
-        emptyIcon.FontFamily = Resource<FontFamily>("SymbolThemeFontFamily");
+        emptyIcon.FontFamily = Resource<FontFamily>("TzIconFont");
         emptyIcon.Foreground = Resource<Brush>("TextFillColorTertiaryBrush");
         emptyBody.Foreground = Resource<Brush>("TextFillColorSecondaryBrush");
         empty.Children.Add(emptyIcon);
         empty.Children.Add(emptyTitle);
         empty.Children.Add(emptyBody);
 
-        var unreadToggle = new AppBarToggleButton { Label = "Unread only", Icon = Glyph("\uE71C") };
+        var unreadToggle = ToolButton.CreateToggle(Icons.Filter, "Unread only");
         unreadToggle.Click += (_, _) =>
         {
             unreadOnly = unreadToggle.IsChecked == true;
             ShowFeed();
         };
-        var markAll = new AppBarButton { Label = "Mark all read", Icon = Glyph("\uE8FB") };
+        var markAll = ToolButton.Create(Icons.Check, "Mark all read");
         markAll.Click += (_, _) => _ = Log.Guard("next-updates-mark-all", MarkAllReadAsync);
-        var check = new AppBarButton { Label = "Check for updates", Icon = Glyph("\uE72C") };
+        var check = ToolButton.Create(Icons.Refresh, "Check for updates");
         check.Click += (_, _) => _ = Log.Guard("next-updates-check", () => CheckNowAsync(check));
-        commands.PrimaryCommands.Add(unreadToggle);
-        commands.PrimaryCommands.Add(markAll);
-        commands.PrimaryCommands.Add(check);
+        commands.Children.Add(unreadToggle);
+        commands.Children.Add(markAll);
+        commands.Children.Add(check);
 
         timeline.ChipInvoked += (_, e) => _ = Log.Guard("feed-chip-open", () => AppNav.OpenReaderAsync(e.Item.MangaId, e.Chip.ChapterId, e.Chip.Page, e.Origin));
         timeline.DetailsInvoked += (_, e) => _ = Log.Guard("feed-card-open", () => AppNav.OpenDetailsAsync(e.Item.MangaId, e.Cover));
         timeline.CardMarkRead += (_, e) => _ = Log.Guard("feed-card-mark", () => MarkReadAsync(e.Item.MangaId, e.UnreadIds));
         timeline.DayMarkRead += (_, group) => _ = Log.Guard("feed-day-mark", () => MarkDayReadAsync(group));
 
-        var title = new TextBlock { Text = "Updates", Style = Resource<Style>("TitleTextBlockStyle") };
+        var title = new TextBlock { Text = "Updates", Style = Resource<Style>("TzLargeTitle") };
         AutomationProperties.SetHeadingLevel(title, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
         summary.Foreground = Resource<Brush>("TextFillColorSecondaryBrush");
-        var titles = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Bottom };
+        var titles = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tz.Space.Medium, VerticalAlignment = VerticalAlignment.Top };
+        summary.VerticalAlignment = VerticalAlignment.Center;
         titles.Children.Add(title);
         titles.Children.Add(summary);
         commands.VerticalAlignment = VerticalAlignment.Bottom;
 
-        var header = new Grid { Padding = new Thickness(36, 28, 12, 4) };
+        header = new Grid { RowDefinitions = { new RowDefinition { MinHeight = Tz.Size.PageBar } } };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.Children.Add(titles);
         Grid.SetColumn(commands, 1);
         header.Children.Add(commands);
 
-        var section = new Grid { Margin = new Thickness(0, 20, 0, 8) };
+        var section = new Grid { Margin = new Thickness(0, Tz.Space.Large, 0, Tz.Space.Small) };
         section.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         section.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var sectionTitle = new TextBlock { Text = "New chapters", Style = Resource<Style>("SubtitleTextBlockStyle") };
+        var sectionTitle = new TextBlock { Text = "New chapters", Style = Resource<Style>("TzSubtitle") };
         AutomationProperties.SetHeadingLevel(sectionTitle, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2);
-        unreadCount.Margin = new Thickness(10, 4, 0, 0);
         section.Children.Add(sectionTitle);
-        Grid.SetColumn(unreadCount, 1);
-        section.Children.Add(unreadCount);
 
-        var body = new Grid { Margin = new Thickness(36, 0, 36, 24) };
+        body = new Grid { Margin = new Thickness(Tz.Space.PageRegular, 0, Tz.Space.PageRegular, Tz.Space.Section) };
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -120,6 +110,11 @@ public sealed partial class UpdatesPage : TzPage, ITzPage, ICoverHost
         Grid.SetRow(body, 1);
         root.Children.Add(body);
         Content = root;
+
+        App.MainWindow.Shell.ContentClassChanged += (_, _) => ApplyWidthClass();
+        Loaded += (_, _) => ApplyWidthClass();
+        SizeChanged += (_, _) => FitShelf();
+        ApplyWidthClass();
 
         if (Services.Engine is { } engine)
         {
@@ -170,7 +165,7 @@ public sealed partial class UpdatesPage : TzPage, ITzPage, ICoverHost
         var ui = new DispatcherUi(DispatcherQueue);
         feed = new Tsuzuki.Presentation.FeedViewModel<FeedData>(
             engine.Library,
-            async library => new FeedData[] { new(await library.GetUpdatesAsync(UpdatesLimit), await library.GetLibraryAsync()) },
+            async library => new FeedData[] { new(await library.GetUpdatesAsync(Tsuzuki.Presentation.ShellViewModel.UpdatesShown), await library.GetMergedIdsAsync()) },
             ui,
             () => Ui.ReaderOpen);
         feed.Changed += (_, _) => ShowFeed();
@@ -181,6 +176,14 @@ public sealed partial class UpdatesPage : TzPage, ITzPage, ICoverHost
             () => Ui.ReaderOpen);
         shelfFeed.Changed += (_, _) => SyncShelf(shelfFeed.Items);
         Ui.ReaderClosed += OnReaderClosed;
+    }
+
+    private void ApplyWidthClass()
+    {
+        var shell = App.MainWindow.Shell;
+        var pad = Tz.Space.Page(shell.ContentClass);
+        header.Padding = new Thickness(pad, Tz.Space.PageTop, pad, 0);
+        body.Margin = new Thickness(pad, 0, pad, Tz.Space.Section);
     }
 
     private void OnReaderClosed(object? sender, EventArgs e)
@@ -210,21 +213,18 @@ public sealed partial class UpdatesPage : TzPage, ITzPage, ICoverHost
         {
             return;
         }
-        var data = model.Items is [var loaded] ? loaded : new FeedData([], []);
+        var data = model.Items is [var loaded] ? loaded : new FeedData([], new HashSet<long>());
         var visible = unreadOnly ? data.Updates.Where(u => !u.Read || pinned.Contains(u.MangaId)).ToList() : [.. data.Updates];
         var clusters = Tsuzuki.Presentation.UpdateClusters.Build(visible, unreadOnly: false, RowFormat.Day);
-        var groups = BuildGroups(clusters, data.Entries);
+        var groups = BuildGroups(clusters, data.Merged);
         var unread = data.Updates.Count(u => !u.Read);
-        unreadCount.Text = data.Updates.Count == 0
-            ? string.Empty
-            : unread == 0 ? "All caught up" : unread == 1 ? "1 unread chapter" : $"{unread:N0} unread";
         var changed = timeline.Present(groups);
         summary.Text = data.Updates.Count == 0
             ? string.Empty
             : unread == 0 ? "All caught up" : $"{unread:N0} unread {(unread == 1 ? "chapter" : "chapters")}";
         summary.Visibility = summary.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         var caughtUp = unreadOnly && data.Updates.Count > 0;
-        emptyIcon.Glyph = caughtUp ? "\uE930" : "\uE895";
+        emptyIcon.Glyph = caughtUp ? Icons.CircleCheck : Icons.Refresh;
         emptyTitle.Text = caughtUp ? "You're all caught up" : "No new chapters yet";
         emptyBody.Text = caughtUp
             ? "Every chapter in Updates is read. Turn off Unread only to see them all."
@@ -242,9 +242,8 @@ public sealed partial class UpdatesPage : TzPage, ITzPage, ICoverHost
         }
     }
 
-    private List<FeedGroup> BuildGroups(IReadOnlyList<IReadOnlyList<UpdateEntry>> clusters, IReadOnlyList<LibraryEntry> entries)
+    private List<FeedGroup> BuildGroups(IReadOnlyList<IReadOnlyList<UpdateEntry>> clusters, IReadOnlySet<long> merged)
     {
-        var merged = entries.DistinctBy(e => e.MangaId).ToDictionary(e => e.MangaId, e => e.IsMerged);
         var groups = new List<FeedGroup>();
         foreach (var day in clusters.GroupBy(c => RowFormat.Day(c[0].DateFetch)))
         {
@@ -260,7 +259,7 @@ public sealed partial class UpdatesPage : TzPage, ITzPage, ICoverHost
         return groups;
     }
 
-    private static FeedCardItem Card(IReadOnlyList<UpdateEntry> cluster, IReadOnlyDictionary<long, bool> merged)
+    private static FeedCardItem Card(IReadOnlyList<UpdateEntry> cluster, IReadOnlySet<long> merged)
     {
         var newest = cluster[0];
         var chips = FeedTimeline.Chips(cluster);
@@ -278,9 +277,9 @@ public sealed partial class UpdatesPage : TzPage, ITzPage, ICoverHost
         if (unread == 0)
         {
             var chapter = newest.ChapterNumber >= 0 ? "Ch. " + Format.ChapterNumber(newest.ChapterNumber) : newest.ChapterName;
-            items = [new FeedChipItem($"{chapter} · read", newest.ChapterId, 0, false)];
+            items = [new FeedChipItem($"{chapter}, read", newest.ChapterId, 0, false)];
         }
-        merged.TryGetValue(newest.MangaId, out var isMerged);
+        var isMerged = merged.Contains(newest.MangaId);
         return new FeedCardItem(
             newest.MangaId,
             newest.Title,
@@ -290,7 +289,10 @@ public sealed partial class UpdatesPage : TzPage, ITzPage, ICoverHost
             unread,
             items,
             [.. cluster.Where(u => !u.Read).Select(u => u.ChapterId).Distinct()],
-            unread == 0);
+            unread == 0)
+        {
+            CoverSource = newest.CoverSource,
+        };
     }
 
     private void SyncShelf(IReadOnlyList<ContinueEntry> items)
@@ -304,15 +306,19 @@ public sealed partial class UpdatesPage : TzPage, ITzPage, ICoverHost
         {
             if (i >= row.Count)
             {
-                row.Add(new ContinueTile(lead: i == 0));
+                row.Add(new ContinueTile());
             }
             if (row[i] is ContinueTile tile)
             {
                 tile.Bind(items[i]);
             }
         }
-        shelf.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        FitShelf();
     }
+
+    // A low window has no room for both, and Home has the same shelf.
+    private void FitShelf() =>
+        shelf.Visibility = shelf.Row.Children.Count > 0 && ActualHeight >= Tsuzuki.Presentation.WindowClass.LowBelow ? Visibility.Visible : Visibility.Collapsed;
 
     private async Task MarkDayReadAsync(FeedGroup group)
     {
@@ -375,8 +381,6 @@ public sealed partial class UpdatesPage : TzPage, ITzPage, ICoverHost
         }
     }
 
-    private static FontIcon Glyph(string glyph) =>
-        new() { Glyph = glyph, FontFamily = (Microsoft.UI.Xaml.Media.FontFamily)Application.Current.Resources["SymbolThemeFontFamily"] };
 
     private async Task CheckNowAsync(FrameworkElement anchor)
     {
@@ -392,9 +396,7 @@ public sealed partial class UpdatesPage : TzPage, ITzPage, ICoverHost
         }
         try
         {
-            var result = await LibraryUpdater.RunAsync();
-            Toasts.Show(result.NewChapters > 0 ? $"{result.NewChapters} new chapters" : "You're up to date",
-                result.Failed > 0 ? $"{result.Failed} titles could not be checked" : $"Checked {result.Checked} titles", Icons.Sparkles);
+            await LibraryUpdater.CheckNowAsync();
         }
         finally
         {

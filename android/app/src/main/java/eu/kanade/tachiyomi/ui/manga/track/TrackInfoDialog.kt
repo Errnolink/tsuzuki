@@ -31,6 +31,8 @@ import cafe.adriel.voyager.core.model.screenModelScope
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.errnolink.tsuzuki.data.merge.use.asOriginManga
+import dev.errnolink.tsuzuki.data.merge.use.isMergeUseEnabled
 import dev.errnolink.tsuzuki.designsystem.TsuzukiCorners
 import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
@@ -236,6 +238,7 @@ data class TrackInfoDialogHomeScreen(
         private val getFlatMetadataById: GetFlatMetadataById by injectLazy()
         private val getMangaById: GetManga by injectLazy()
         private val getMergedReferencesById: GetMergedReferencesById by injectLazy()
+        private val mergeOriginRepository: tachiyomi.domain.manga.repository.MergeOriginRepository by injectLazy()
         // KMK <--
 
         init {
@@ -255,7 +258,19 @@ data class TrackInfoDialogHomeScreen(
         // KMK -->
         private suspend fun getMangaForTracking(item: TrackItem): Manga? {
             if (sourceId != MERGED_SOURCE_ID) {
-                return getMangaById.await(mangaId)
+                val owner = getMangaById.await(mangaId) ?: return null
+                if (isMergeUseEnabled()) {
+                    val origins = mergeOriginRepository.getActiveOrigins(mangaId)
+                    if (origins.isNotEmpty()) {
+                        item.tracker as EnhancedTracker
+                        return origins.distinctBy { it.source }.firstNotNullOfOrNull { origin ->
+                            sourceManager.get(origin.source)
+                                ?.takeIf(item.tracker::accept)
+                                ?.let { origin.asOriginManga(owner) }
+                        }
+                    }
+                }
+                return owner
             }
             item.tracker as EnhancedTracker
             val references = getMergedReferencesById.await(mangaId)
@@ -388,10 +403,17 @@ data class TrackInfoDialogHomeScreen(
                 // Show only if the service supports this manga's source
                 // KMK -->
                 .let { trackers ->
-                    val sources = if (source is MergedSource) {
-                        sourceManager.getMergedSources(mangaId)
-                    } else {
-                        listOf(source)
+                    val sources = when {
+                        source is MergedSource -> sourceManager.getMergedSources(mangaId)
+                        isMergeUseEnabled() -> {
+                            val origins = mergeOriginRepository.getActiveOrigins(mangaId)
+                            if (origins.isNotEmpty()) {
+                                origins.map { sourceManager.getOrStub(it.source) }.distinctBy { it.id }
+                            } else {
+                                listOf(source)
+                            }
+                        }
+                        else -> listOf(source)
                     }
                     trackers.filter { (it.tracker as? EnhancedTracker)?.accept(sources) ?: true }
                 }

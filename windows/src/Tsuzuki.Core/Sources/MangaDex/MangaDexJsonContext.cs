@@ -9,7 +9,6 @@ namespace Tsuzuki.Core.Sources.MangaDex;
 [JsonSerializable(typeof(ChapterListResponse))]
 [JsonSerializable(typeof(AtHomeResponse))]
 [JsonSerializable(typeof(AggregateResponse))]
-[JsonSerializable(typeof(MangaStatisticsResponse))]
 [JsonSerializable(typeof(ImageReport))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
 [JsonSerializable(typeof(Dictionary<string, AggregateVolume>))]

@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import androidx.core.net.toUri
 import eu.kanade.tachiyomi.util.system.getParcelableExtraCompat
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import java.io.File
 
 class AppUpdateBroadcast : BroadcastReceiver() {
@@ -36,6 +38,9 @@ class AppUpdateBroadcast : BroadcastReceiver() {
         } else if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             notifier.cancelAll()
             cleanCachedApk(context)
+            if (Injekt.get<dev.errnolink.tsuzuki.preference.TsuzukiPreferences>().smartUpdate().get()) {
+                eu.kanade.tachiyomi.data.library.LibraryUpdateJob.setupTask(context)
+            }
         }
     }
 

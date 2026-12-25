@@ -2,22 +2,15 @@ package dev.errnolink.tsuzuki.designsystem
 
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -28,9 +21,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
@@ -40,25 +34,27 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collect
 import kotlin.math.roundToInt
@@ -74,11 +70,14 @@ import kotlin.math.roundToInt
    rides the keyboard on the IME insets. */
 
 @Stable
-class MorphingSearchState internal constructor() {
-    var expanded by mutableStateOf(false)
+class MorphingSearchState internal constructor(open: Boolean = false) {
+    var expanded by mutableStateOf(open)
         private set
 
-    internal val progress = Animatable(0f, visibilityThreshold = 0.001f)
+    internal val progress = Animatable(if (open) 1f else 0f, visibilityThreshold = 0.001f)
+
+    /** How far the field is on its way: 0 in its trigger, 1 in its place. */
+    val flown: Float get() = progress.value.coerceIn(0f, 1f)
 
     /** Flight progress 0..1 (it overshoots past 1 while the field lands); safe to read in composition. */
     val flightProgress: Float
@@ -90,8 +89,24 @@ class MorphingSearchState internal constructor() {
     /** Search button bounds in window coordinates, captured by [MorphingSearchButton]. */
     internal var sourceBounds by mutableStateOf<Rect?>(null)
 
+    /** The page was left with the field open: it comes back as it was, without the keyboard. */
+    internal var rested = false
+        private set
+
     fun expand() {
+        rested = false
         expanded = true
+    }
+
+    fun rest() {
+        rested = true
+    }
+
+    /** Closed at once, for a page nobody sees. */
+    suspend fun shut() {
+        expanded = false
+        progress.snapTo(0f)
+        source.reveal(wobble = false)
     }
 
     fun collapse() {
@@ -100,7 +115,10 @@ class MorphingSearchState internal constructor() {
 }
 
 @Composable
-fun rememberMorphingSearchState(): MorphingSearchState = remember { MorphingSearchState() }
+fun rememberMorphingSearchState(): MorphingSearchState = rememberSaveable(saver = OpenSearchSaver) { MorphingSearchState() }
+
+/** An open field is still open after the screen was turned. */
+private val OpenSearchSaver = Saver<MorphingSearchState, Boolean>({ it.expanded }, { MorphingSearchState(open = it) })
 
 /* ---- flight geometry (pure; behaviour tests in MorphingSearchTest) ---- */
 
@@ -177,7 +195,6 @@ fun MorphingSearchButton(
     val colors = TsuzukiTheme.colors
     val resolvedDescription = contentDescription ?: LocalTsuzukiComponentLabels.current.search
     val focusRequester = remember { FocusRequester() }
-    val pressState = rememberPressShapeState(interaction, restRadius = CapsuleRestRadius)
     // The circle's last laid-out bounds. The tab bar hands this button another tab's search state
     // on every tab switch without moving, so a state can arrive after the layout callbacks that
     // would give it bounds; the tap supplies them.
@@ -192,20 +209,9 @@ fun MorphingSearchButton(
                 }
             }
             .menuMorphSource(state.source)
-            .then(
-                if (pressState.enabled) {
-                    Modifier.pressShapeScale(pressState)
-                } else {
-                    Modifier.pressScale(interaction)
-                },
-            ),
+            .pressScale(interaction),
     ) {
-        GlassSurface(
-            context = glass,
-            shape = CircleShape,
-            material = GlassMaterial.Thick,
-            modifier = Modifier.matchParentSize(),
-        ) {
+        ControlSurface(glass, Modifier.matchParentSize()) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -223,7 +229,7 @@ fun MorphingSearchButton(
                     .semantics { this.contentDescription = resolvedDescription },
                 contentAlignment = Alignment.Center,
             ) {
-                TsuzukiIcon(TsuzukiIcons.Search, null, Modifier.size(22.dp), tint = colors.text)
+                TsuzukiIcon(TsuzukiIcons.Search, null, Modifier.size(TsuzukiSize.icon), tint = colors.text)
             }
         }
     }
@@ -231,6 +237,30 @@ fun MorphingSearchButton(
     LaunchedEffect(state.source.reformTick) {
         if (state.source.reformTick > 0) focusRequester.requestFocus()
     }
+}
+
+/**
+ * The magnifier of a trigger that draws the rest of itself, as the rail does with its label: it is
+ * where the field takes off and lands. The trigger calls [MorphingSearchState.expand].
+ */
+@Composable
+fun MorphingSearchIcon(state: MorphingSearchState, focus: FocusRequester, modifier: Modifier = Modifier) {
+    var restBounds by remember { mutableStateOf<Rect?>(null) }
+    Box(
+        modifier
+            .onGloballyPositioned {
+                val bounds = it.boundsInWindow()
+                restBounds = bounds
+                if (!state.source.covered && state.progress.value <= 0.001f && !bounds.isEmpty) state.sourceBounds = bounds
+            }
+            .menuMorphSource(state.source),
+        contentAlignment = Alignment.Center,
+    ) {
+        TsuzukiIcon(TsuzukiIcons.Search, null, Modifier.size(TsuzukiSize.icon), tint = TsuzukiTheme.colors.text)
+    }
+    // Another tab's search takes over this place without a new layout.
+    LaunchedEffect(state) { if (state.sourceBounds == null) state.sourceBounds = restBounds?.takeIf { !it.isEmpty } }
+    LaunchedEffect(state.source.reformTick) { if (state.source.reformTick > 0) focus.requestFocus() }
 }
 
 /**
@@ -249,13 +279,23 @@ fun MorphingSearchOverlay(
     hostOrigin: Offset,
     modifier: Modifier = Modifier,
     inlineClose: Boolean = true,
+    /** False while its page is on the way out or in: the field is only drawn, Back and the keyboard are not its own. */
+    live: Boolean = true,
 ) {
+    val room = targetRect
+    // Without its own × the field stands beside the close circle and keeps the room it was given.
+    val widest = if (inlineClose) with(LocalDensity.current) { SearchFieldMaxWidth.toPx() } else Float.MAX_VALUE
+    // A little more room than that is filled too: a narrow rest at both ends would only look out of line.
+    val fills = room.width <= widest + with(LocalDensity.current) { 120.dp.toPx() }
+    @Suppress("NAME_SHADOWING")
+    val targetRect = if (fills) room else Rect(room.center.x - widest / 2, room.top, room.center.x + widest / 2, room.bottom)
     val state = search.state
     val reduced = TsuzukiTheme.motion.reduced
     val density = LocalDensity.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val fieldFocus = remember { FocusRequester() }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     fun close() {
         keyboard?.hide()
@@ -300,11 +340,16 @@ fun MorphingSearchOverlay(
     // Focus the field once the flight actually mounts it (MOT-05): caret and keyboard lead the
     // shape, and the field rides the IME's animated inset to its landing spot. Drop them on close.
     // Requesting before `composing` flips would hit an unattached FocusRequester and lose focus.
+    val typed = remember { booleanArrayOf(false) }
     LaunchedEffect(state.expanded, composing) {
         if (state.expanded && composing) {
+            if (state.rested) return@LaunchedEffect
+            typed[0] = true
             fieldFocus.requestFocus()
             keyboard?.show()
-        } else if (!state.expanded) {
+        } else if (!state.expanded && typed[0]) {
+            // Only what the field took: a field that was never open leaves the page its focus.
+            typed[0] = false
             keyboard?.hide()
             focusManager.clearFocus(force = true)
         }
@@ -312,7 +357,7 @@ fun MorphingSearchOverlay(
 
     // Predictive back scrubs the flight home; a cancel opens it again from where it stopped.
     // Reduced motion skips the scrub but back still closes the field, not the screen.
-    PredictiveBackHandler(enabled = state.expanded) { events ->
+    PredictiveBackHandler(enabled = state.expanded && live) { events ->
         if (reduced) {
             events.collect()
             close()
@@ -358,7 +403,9 @@ fun MorphingSearchOverlay(
         context = glass,
         shape = SearchFlightShape,
         material = GlassMaterial.Thick,
+        // The rects are counted from the left in every language.
         modifier = Modifier
+            .align(AbsoluteAlignment.TopLeft)
             .layout { measurable, _ ->
                 val frame = searchMorphFrame(state.progress.value, opening, from, targetRect)
                 val w = frame.rect.width.roundToInt().coerceAtLeast(1)
@@ -376,6 +423,7 @@ fun MorphingSearchOverlay(
                 },
             ),
     ) {
+        Box(Modifier.matchParentSize().searchGround(SearchFlightShape) { state.flown })
         // The magnifier rides the leading edge the whole way; the field's own icon takes over as the
         // text arrives.
         TsuzukiIcon(
@@ -384,7 +432,7 @@ fun MorphingSearchOverlay(
             Modifier
                 .align(Alignment.CenterStart)
                 .graphicsLayer {
-                    translationX = searchFlightIconOffsetPx(
+                    translationX = (if (rtl) -1f else 1f) * searchFlightIconOffsetPx(
                         fromWidthPx = from.width,
                         iconSizePx = 22.dp.toPx(),
                         fieldLeadingStartPx = 14.dp.toPx(),
@@ -419,6 +467,9 @@ fun MorphingSearchOverlay(
     }
 }
 
+/** Material's widest search bar. A longer one draws the eye away from the results under it. */
+val SearchFieldMaxWidth = 720.dp
+
 /** The flying capsule's outline; computes capsule corner radius directly from the drawn size. */
 private object SearchFlightShape : RoundedRectShape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
@@ -428,6 +479,35 @@ private object SearchFlightShape : RoundedRectShape {
                 cornerRadius = CornerRadius(minOf(size.width, size.height).coerceAtLeast(0f) / 2f),
             ),
         )
+}
+
+/** Leaves a little of the glass to see over covers. */
+private const val SearchGroundAlpha = 0.85f
+
+/**
+ * What an open field and its × stand on in the light: the tone of the grouped rows and the fine edge
+ * of the theme, because pale glass is lost on a pale page. The edge also keeps them apart from rows
+ * that scroll under them. It comes and goes with the flight, [shown] 0..1; in the dark there is none.
+ */
+@Composable
+fun Modifier.searchGround(shape: Shape, shown: () -> Float): Modifier {
+    val colors = TsuzukiTheme.colors
+    if (colors.isDark) return this
+    return drawWithCache {
+        val edge = TsuzukiSpacing.hairline.toPx()
+        val whole = shape.createOutline(size, layoutDirection, this)
+        val inner = shape.createOutline(
+            Size((size.width - edge).coerceAtLeast(0f), (size.height - edge).coerceAtLeast(0f)),
+            layoutDirection,
+            this,
+        )
+        onDrawBehind {
+            val alpha = shown().coerceIn(0f, 1f)
+            if (alpha == 0f) return@onDrawBehind
+            drawOutline(whole, colors.grouped, alpha = alpha * SearchGroundAlpha)
+            translate(edge / 2f, edge / 2f) { drawOutline(inner, colors.separator, alpha = alpha, style = Stroke(edge)) }
+        }
+    }
 }
 
 /**
@@ -458,5 +538,6 @@ private fun GlassSearchField(
         fieldPadding = PaddingValues(0.dp),
         trailing = search.trailing,
         trailingAfterClear = false,
+        clearInside = !search.replacesHeader,
     )
 }

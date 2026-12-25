@@ -8,8 +8,10 @@ import coil3.request.Disposable
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.request.maxBitmapSize
+import coil3.request.transformations
 import coil3.size.Precision
 import coil3.size.Size as CoilSize
+import coil3.transform.Transformation
 import dev.errnolink.tsuzuki.reader.engine.GlLimits
 import dev.errnolink.tsuzuki.reader.engine.decode.maxBitmapBytes
 import java.util.concurrent.ConcurrentHashMap
@@ -25,6 +27,9 @@ open class MemoryCacheWarmManager(
 ) {
     private val activeDisposables = ConcurrentHashMap<String, Disposable>()
 
+    /** Bytes of each warmed picture that is still in the reading window. */
+    private val warmedBytes = ConcurrentHashMap<String, Long>()
+
     private fun getImageLoader(): ImageLoader? {
         if (imageLoaderProvider != null) {
             return imageLoaderProvider.invoke()
@@ -32,12 +37,27 @@ open class MemoryCacheWarmManager(
         return runCatching { context.imageLoader }.getOrNull()
     }
 
+    /**
+     * Whether the window already fills its half of the memory cache, whose size follows the memory
+     * of the device. Warming more than fits throws out the pages just warmed, or the one on screen,
+     * and they are decoded again. What is still being decoded counts as an average picture.
+     */
+    open fun isFull(): Boolean {
+        val limit = (getImageLoader()?.memoryCache?.maxSize ?: return false) / 2
+        val sizes = warmedBytes.values.toList()
+        if (limit <= 0 || sizes.isEmpty()) return false
+        val average = sizes.sum() / sizes.size
+        return sizes.sum() + average * (activeDisposables.size + 1) > limit
+    }
+
+    /** [transformations] must be the ones the viewer will ask for, or the page is decoded twice. */
     open fun warmMemoryCache(
         key: String,
         data: Any,
         crossfade: Boolean = false,
         onSuccess: (() -> Unit)? = null,
         onError: ((Throwable) -> Unit)? = null,
+        transformations: List<Transformation> = emptyList(),
     ) {
         if (isWarming(key)) return
 
@@ -59,9 +79,11 @@ open class MemoryCacheWarmManager(
                 .maxBitmapBytes(GlLimits.MAX_CANVAS_BITMAP_BYTES)
                 .precision(Precision.EXACT)
                 .crossfade(crossfade)
+                .apply { if (transformations.isNotEmpty()) transformations(transformations) }
                 .listener(
-                    onSuccess = { _, _ ->
+                    onSuccess = { _, result ->
                         activeDisposables.remove(key)
+                        warmedBytes[key] = result.image.size
                         onSuccess?.invoke()
                     },
                     onError = { _, result ->
@@ -84,6 +106,7 @@ open class MemoryCacheWarmManager(
     }
 
     open fun cancelAllExcept(retainedKeys: Set<String>) {
+        warmedBytes.keys.retainAll(retainedKeys)
         val iterator = activeDisposables.entries.iterator()
         while (iterator.hasNext()) {
             val entry = iterator.next()
@@ -101,5 +124,6 @@ open class MemoryCacheWarmManager(
     open fun release() {
         activeDisposables.values.forEach { it.dispose() }
         activeDisposables.clear()
+        warmedBytes.clear()
     }
 }

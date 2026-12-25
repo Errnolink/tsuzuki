@@ -8,8 +8,6 @@ import dev.errnolink.tsuzuki.designsystem.NoticeTone
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.icerock.moko.resources.StringResource
 import tachiyomi.presentation.core.i18n.stringResource
-import java.math.RoundingMode
-import java.text.NumberFormat
 
 @Composable
 fun WarningBanner(
@@ -22,15 +20,3 @@ fun WarningBanner(
         tone = NoticeTone.Error,
     )
 }
-
-private val percentFormatter = NumberFormat.getPercentInstance().apply {
-    roundingMode = RoundingMode.DOWN
-    maximumFractionDigits = 0
-}
-
-fun statusLabel(activity: String, progress: Float?): String =
-    if (progress == null || progress < 0.01f) {
-        activity
-    } else {
-        "$activity ${percentFormatter.format(progress)}"
-    }

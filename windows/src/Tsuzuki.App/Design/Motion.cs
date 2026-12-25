@@ -22,6 +22,7 @@ public static class Motion
     public static readonly TimeSpan Short2 = TimeSpan.FromMilliseconds(100);
     public static readonly TimeSpan Short3 = TimeSpan.FromMilliseconds(150);
     public static readonly TimeSpan Short4 = TimeSpan.FromMilliseconds(200);
+    public static readonly TimeSpan Medium0 = TimeSpan.FromMilliseconds(160);
     public static readonly TimeSpan Medium1 = TimeSpan.FromMilliseconds(250);
     public static readonly TimeSpan Medium2 = TimeSpan.FromMilliseconds(300);
     public static readonly TimeSpan Medium4 = TimeSpan.FromMilliseconds(400);
@@ -334,11 +335,6 @@ public static class Motion
         v.StartAnimation(property, s);
     }
 
-    public static void CenterOn(UIElement element)
-    {
-        var v = VisualOf(element);
-        v.CenterPoint = new((float)element.ActualSize.X / 2, (float)element.ActualSize.Y / 2, 0);
-    }
 
     public static async Task Stagger(IReadOnlyList<UIElement> elements, TimeSpan step, float rise = 14)
     {

@@ -1,12 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Actions -->
-    <string name="action_skip_entry">Ne pas migrer</string>
-    <string name="action_search_manually">Rechercher manuellement</string>
-    <string name="action_migrate_now">Migrer maintenant</string>
-    <string name="action_copy_now">Copier maintenant</string>
     <string name="action_clean_titles">Nettoyer les titres</string>
-    <string name="action_start_reading">Commencer à lire</string>
     <string name="action_edit_info">Modifier les informations</string>
     <!-- Manga Type -->
     <string name="entry_type_manhwa">Manhwa</string>
@@ -17,7 +12,6 @@
     <!-- Subsections -->
     <string name="pref_category_all_sources">Toutes les sources</string>
     <string name="pref_category_eh">E-Hentai</string>
-    <!--    <string name="pref_category_fork">Fork Settings</string>-->
     <string name="pref_category_mangadex">MangaDex</string>
     <!-- EH Settings -->
     <string name="ehentai_prefs_account_settings">Paramètres du compte du site Web E-Hentai</string>
@@ -136,13 +130,7 @@
     <string name="log_extra_desc">Tout consigner</string>
     <string name="log_extreme_desc">Mode d\'inspection du réseau</string>
     <!-- General Settings -->
-    <string name="toggle_expand_search_filters">Développez tous les filtres de recherche par défaut</string>
-    <string name="put_recommends_in_overflow">Afficher les Recommandations</string>
-    <string name="put_recommends_in_overflow_summary">Placer le bouton de recommandations dans le menu de débordement plutôt que sur la page des séries</string>
     <!-- Library settings -->
-    <string name="pref_sorting_settings">Paramètres de tri</string>
-    <string name="pref_skip_pre_migration_summary">Utilisez les dernières préférences et sources de pré-migration enregistrées pour migrer en masse</string>
-    <string name="library_group_updates">Mises à jour des catégories dynamiques de la bibliothèque</string>
     <string name="library_group_updates_global">Toujours lancer des mises à jour globales</string>
     <string name="library_group_updates_all_but_ungrouped">Lancer des mises à jour globales uniquement pour les entrées non regroupées, lancer des mises à jour par catégorie pour les autres</string>
     <string name="library_group_updates_all">Lancer des mises à jour de catégorie tout le temps</string>
@@ -159,13 +147,11 @@
     <string name="biometric_lock_start_time">Entrez l\'heure de début</string>
     <string name="biometric_lock_end_time">Entrez l\'heure de fin</string>
     <!-- Reader Settings -->
-<!--        <string name="download_threads">Download threads</string>-->
     <string name="download_threads_summary">Des valeurs plus élevées peuvent accélérer considérablement le téléchargement des images, mais peuvent également déclencher des Bannissement. La valeur recommandée est 2 ou 3. La valeur actuelle est : %s</string>
     <string name="aggressively_load_pages">Charger les pages de manière agressive</string>
     <string name="aggressively_load_pages_summary">Téléchargez lentement le chapitre entier pendant la lecture au lieu de simplement charger les pages que vous consultez.</string>
     <string name="skip_queue_on_retry">Ignorer la file d\'attente lors d\'une nouvelle tentative</string>
     <string name="skip_queue_on_retry_summary">Normalement, le fait d\'appuyer sur le bouton Réessayer en cas d\'échec du téléchargement attendra que le téléchargeur ait fini de télécharger la dernière page avant de recommencer à télécharger la page ayant échoué. L\'activation de cette option forcera le téléchargeur à recommencer le téléchargement de la page qui a échoué dès que vous appuyez sur le bouton Réessayer..</string>
-    <string name="reader_preload_amount">Montant de la précharge du lecteur</string>
     <string name="reader_preload_amount_4_pages">4 Pages</string>
     <string name="reader_preload_amount_6_pages">6 Pages</string>
     <string name="reader_preload_amount_8_pages">8 Pages</string>
@@ -175,14 +161,10 @@
     <string name="reader_preload_amount_16_pages">16 Pages</string>
     <string name="reader_preload_amount_20_pages">20 Pages</string>
     <string name="reader_preload_amount_summary">Le nombre de pages à précharger lors de la lecture. Des valeurs plus élevées se traduiront par une expérience de lecture plus fluide, au prix d\'une utilisation plus élevée du cache, il est recommandé d\'augmenter la quantité de cache que vous allouez lorsque vous utilisez des valeurs plus grandes</string>
-    <string name="reader_cache_size">Taille du cache du lecteur</string>
     <string name="reader_cache_size_summary">La quantité d\'images à enregistrer sur l\'appareil lors de la lecture. Des valeurs plus élevées se traduiront par une expérience de lecture plus fluide, au prix d\'une utilisation plus élevée de l\'espace disque</string>
     <string name="preserve_reading_position">Conserver la position de lecture sur la série lue</string>
     <string name="auto_webtoon_mode">Mode Webtoon automatique</string>
     <string name="auto_webtoon_mode_summary">Utilisez le mode Webtoon automatique pour les séries détectés comme susceptibles d\'utiliser le format de bande longue</string>
-    <string name="enable_zoom_out">Activer le zoom arrière</string>
-    <string name="tap_scroll_page">Appuyez sur faire défiler par page</string>
-    <!--    <string name="tap_scroll_page_summary">Tapping will scroll by page instead of screen size when this option is enabled</string>-->
 
     <!-- Reader -->
     <!-- Reader Actions -->
@@ -199,54 +181,26 @@
     <string name="eh_auto_webtoon_snack">Lire en style Webtoon</string>
     <!-- Manga Page -->
     <!-- Manga Info -->
-    <string name="az_recommends">Voir les recommandations</string>
-    <string name="merge">Fusionner</string>
-    <string name="merge_with_another_source">Fusionner avec une autre</string>
     <!-- Manga Info Edit -->
     <string name="reset_tags">Réinitialiser les Tags</string>
-    <string name="add_tag">Ajouter un Tag</string>
     <!-- Browse -->
     <!-- Saved Searches -->
     <string name="saved_searches">Recherches sauvegardées</string>
     <string name="save_search">Enregistrer la requête de recherche actuelle ?</string>
     <string name="save_search_hint">Mon nom de recherche</string>
-    <string name="save_search_failed_to_load">Échec du chargement des recherches enregistrées !</string>
-    <string name="save_search_failed_to_load_message">Une erreur s\'est produite lors du chargement de vos recherches enregistrées.</string>
     <string name="save_search_delete">Supprimer la requête de recherche enregistrée ?</string>
     <string name="save_search_delete_message">Voulez-vous vraiment supprimer votre requête de recherche enregistrée : \'%1$s\' ?</string>
     <!-- Source Categories -->
     <string name="no_source_categories">Aucune catégorie de source disponible</string>
     <string name="invalid_category_name">Nom de catégorie non valide</string>
     <!-- Sort by tags -->
-    <string name="pref_tag_sorting">Tag de tri des Tags</string>
-    <string name="tag_sorting">Tri des tags</string>
-    <string name="action_add_tags_message">Lisez ceci ! Les tags doivent être exacts, il n\'y a pas de correspondance partielle, vous ne pouvez pas faire netorare pour filtrer female:netorare ou similaire !\nLe style des tags d\'espace de noms est le suivant\n\"female : sole female\"\nsans guillemets !\nL\'ajout de plusieurs variantes du même tag est supporté, donc n\'hésitez pas à faire \"tag : netorare\" pour NHentai et \"female : netorare\" pour E-Hentai !</string>
     <string name="action_edit_tags">Éditer tags</string>
     <string name="information_empty_tags">Vous n\'avez aucun tag. Appuyez sur le bouton plus pour en créer un pour trier votre bibliothèque par Tags</string>
     <string name="error_tag_exists">Ce Tag existe !</string>
     <!-- Extension section -->
-    <string name="ext_redundant">Redondante</string>
     <string name="redundant_extension_message">Cette extension est redondante et ne sera pas utilisée dans cette version de Komikku.</string>
     <!-- Migration -->
     <string name="select_sources">Sélectionnez les sources</string>
-    <string name="select_none">Ne rien sélectionner</string>
-    <string name="migration">Migration</string>
-    <string name="skip_pre_migration">Ignorer la pré-migration</string>
-    <string name="pre_migration_skip_toast">Pour afficher à nouveau cet écran, allez dans Paramètres -&gt; Bibliothèque.</string>
-    <string name="use_intelligent_search">Titre de la recherche + mots-clés du titre</string>
-    <string name="data_to_include_in_migration">Données à inclure dans la migration</string>
-    <string name="include_extra_search_parameter">Inclure un paramètre de recherche supplémentaire lors de la recherche</string>
-    <string name="use_most_chapters">Utiliser la source avec le plus de chapitres (plus lent)</string>
-    <string name="use_first_source">Utiliser la première source avec une alternative</string>
-    <string name="skip_this_step_next_time">Passer cette étape la prochaine fois</string>
-    <string name="search_parameter">Paramètres de recherche (par ex. langue : anglais)</string>
-    <string name="latest_">Dernière : %1$s</string>
-    <string name="migrating_to">Migrer vers</string>
-    <string name="match_pinned_sources">Faire correspondre les sources épinglées</string>
-    <string name="match_enabled_sources">Faire correspondre les sources activées</string>
-    <string name="no_chapters_found_for_migration">Aucun chapitre trouvé, cette série ne peut pas être utilisée pour la migration</string>
-    <string name="no_alternatives_found">Aucune alternative trouvée</string>
-    <string name="stop_migrating">Arrêter la migration ?</string>
     <!-- Library -->
     <!-- Library Sheet -->
     <string name="lewd">Obscène</string>
@@ -262,7 +216,6 @@
     <string name="favorites_syncing">Synchronisation des favoris</string>
     <string name="favorites_sync_error_string">Une erreur s\'est produite lors du processus de synchronisation : %1$s</string>
     <string name="favorites_sync_done_errors">Synchronisation des favoris terminée avec des erreurs</string>
-    <string name="favorites_sync_done_errors_message">Des erreurs se sont produites pendant le processus de synchronisation qui ont été ignorées:\n%1$s</string>
     <string name="favorites_sync_verifying_library">Vérification de la bibliothèque locale</string>
     <string name="favorites_sync_gallery_multiple_categories_error">Galerie %1$d est dans plusieurs catégories !</string>
     <string name="favorites_sync_downloading">Téléchargement des favoris depuis un serveur</string>
@@ -286,7 +239,6 @@
     <string name="favorites_sync_failed_to_add_to_local">Échec de l\'ajout de la galerie à la base de données locale :</string>
     <string name="favorites_sync_failed_to_add_to_local_error">\'%1$s\' %2$s</string>
     <string name="favorites_sync_failed_to_add_to_local_unknown_type">\'%1$s\' (%2$s) n\'est pas une galerie valide !</string>
-    <string name="favorites_sync_waiting_for_start">En attente du démarrage de la synchronisation</string>
     <string name="favorites_sync_gallery_in_multiple_categories">La galerie : %1$s appartient à plus d\'une catégorie (%2$s) !</string>
     <string name="favorites_sync_initializing">Initialisation de la synchronisation</string>
     <string name="favorites_sync_processing_throttle">%1$s\n\nLa synchronisation est actuellement en train de ralentir (pour éviter d\'être bannie d\'ExHentai) et peut prendre du temps à se terminer.</string>
@@ -316,13 +268,8 @@
     <string name="gallery_adder_source_uri_must_match">Erreur de vérification de correspondance d\'URI source !</string>
     <string name="gallery_adder_uri_map_to_gallery_error">Erreur de mappage de l\'URI source vers la galerie !</string>
     <string name="gallery_adder_uri_clean_error">Erreur de nettoyage de l\'URI source !</string>
-    <string name="gallery_adder_chapter_fetch_error">Échec de la mise à jour des chapitres pour la galerie : %1$s !</string>
     <string name="gallery_adder_could_not_add_gallery">Impossible d\'ajouter une galerie (url : %1$s) !</string>
     <!-- Intercept Activity -->
-    <string name="launching_app">Lancement de l\'application…</string>
-    <string name="error_with_reason">Erreur : %1$s</string>
-    <string name="could_not_open_entry">Impossible d\'ouvrir cette série :\n\n%1$s</string>
-    <string name="loading_entry">Chargement de la série…</string>
     <!-- Rating 0-10 (0, 0.5, 1, 1.5 and so fourth) -->
     <string name="rating10">Chef-d\'oeuvre</string>
     <string name="rating9">Incroyable</string>
@@ -349,7 +296,6 @@
     <string name="artbook">Artbook</string>
     <string name="video">Video</string>
     <!-- More Info Menu -->
-    <string name="more_info">Plus d\'informations</string>
     <string name="alt_title">Titre alternatif</string>
     <string name="id">Id</string>
     <string name="token">Token</string>
@@ -367,22 +313,9 @@
     <string name="average_rating">Note moyenne</string>
     <string name="aged">Agé</string>
     <string name="last_update_check">Vérification de la dernière mise à jour</string>
-    <string name="path">Chemin d\'accès</string>
     <string name="artist">Artiste</string>
-    <string name="characters">Personnages</string>
-    <string name="group">Groupe</string>
-    <string name="media_id">ID média</string>
-    <string name="japanese_title">Titre japonais</string>
-    <string name="english_title">Titre anglais</string>
-    <string name="short_title">Titre court</string>
-    <string name="cover_image_file_type">Type de fichier d\'image de couverture</string>
-    <string name="thumbnail_image_file_type">Type de fichier d\'image miniature</string>
     <string name="url">Url</string>
-    <string name="uploader_capital">Uploader en majuscule</string>
     <string name="uploader">Uploader</string>
-    <string name="rating_string">Chaîne de notation</string>
-    <string name="collection">Collections</string>
-    <string name="parodies">Parodies</string>
     <string name="author">Auteur</string>
     <string name="last_chapter_number">Numéro du dernier chapitre</string>
     <string name="follow_status">Suivre l\'état</string>
@@ -392,8 +325,6 @@
     <string name="manga_updates_id">ID de mise à jour de la série</string>
     <string name="anime_planet_id">Anime planet ID</string>
     <!-- Merged manga -->
-    <string name="merge_settings">Paramètres de fusion</string>
-    <string name="fetch_chapter_updates">Récupérer les mises à jour des chapitres</string>
     <string name="delete_merged_entry">Êtes-vous sûr ?</string>
     <string name="delete_merged_entry_desc">Cette opération supprimera la série à l\'origine de la fusion, mais elle entraînera également la perte de toutes les modifications non sauvegardées appliquées à la série fusionnée</string>
     <string name="chapter_updates_merged_entry">Activer les mises à jour des chapitres</string>
@@ -401,8 +332,6 @@
     <string name="download_merged_entry">Activer le téléchargement de nouveaux chapitres</string>
     <string name="download_merged_entry_desc">Activer ou désactiver cette option désactivera ou activera les téléchargements des chapitres pour cette série</string>
     <string name="merged_references_invalid">Références de fusion non valides</string>
-    <string name="merged_chapter_updates_error">Erreur de basculement des mises à jour de chapitre</string>
-    <string name="merged_toggle_download_chapters_error">Erreur de basculement des chapitres de téléchargement</string>
     <string name="allow_deduplication">Autoriser la déduplication :</string>
     <string name="deduplication_mode">Mode de déduplication :</string>
     <string name="deduplication_entry_info">Info de la série :</string>
@@ -412,11 +341,8 @@
     <string name="mangadex_sync_follows_to_library_summary">Importe les séries de MangaDex dans votre bibliothèque si elles n\'ont pas déjà été ajoutées.</string>
     <string name="mangadex_preffered_source">Source MangaDex préférée</string>
     <string name="mangadex_preffered_source_summary">Définissez votre source MangaDex choisie, cela sera utilisé pour les suivis et un tas d\'autres fonctionnalités autour de l\'application</string>
-    <string name="mangadex_add_to_follows">Ajouter au suivie MangaDex</string>
     <string name="mangadex_follows">Suivie MangaDex</string>
-    <string name="random">Aléatoire</string>
     <!-- Scanlator filters -->
-    <!--<string name="select_scanlators">Scanlator groups to show</string>-->
     <!--<string name="no_scanlators">No scanlators available</string>-->
 
     <!-- Similar -->
@@ -425,45 +351,32 @@
     <string name="humanize_fallback">un moment auparavant</string>
     <string name="pref_ehentai_summary">Connexion E/ExHentai, synchronisation de la galerie</string>
     <string name="entry_type_manga">Manga</string>
-    <string name="pref_category_fork">Paramètres de la duplication</string>
-    <string name="pref_mangadex_summary">Connexion MangaDex, synchronisation des abonnements</string>
-    <string name="changelog_version">Version %1$s</string>
     <string name="recheck_login_status">Revérifier le statut de la connexion</string>
     <string name="alternative_login_page">Page de connexion alternative</string>
     <string name="skip_page_restyling">Ignorer la refonte de la page</string>
-    <string name="pref_library_mark_duplicate_chapters_summary">Marquer automatiquement les nouveaux chapitres comme lus s’ils ont déjà été lus</string>
-    <string name="pref_library_mark_duplicate_chapters">Marquer les nouveaux chapitres en double comme lus</string>
-    <string name="pref_mark_read_dupe_chapters_summary">Marquer les chapitres en double comme lus après la lecture</string>
     <string name="pref_sync_host_summ">Saisissez l’adresse de l’hôte pour synchroniser votre bibliothèque</string>
     <string name="google_drive_not_signed_in">Pas connecté à Google Drive</string>
     <string name="syncyomi">SyncYomi</string>
     <string name="pref_sync_api_key_summ">Entrez la clé API pour synchroniser votre bibliothèque</string>
     <string name="pref_google_drive_purge_sync_data">Effacer les données de synchronisation de Google Drive</string>
     <string name="google_drive_sync_data_not_found">Aucune donnée de synchronisation trouvée dans Google Drive</string>
-    <string name="pref_sync_api_key">Clé API</string>
     <string name="pref_sync_interval">Fréquence de synchronisation</string>
     <string name="update_3hour">Toutes les 3 heures</string>
-    <string name="sync_in_progress">Synchronisation déjà en cours</string>
     <string name="update_30min">Toutes les 30 minutes</string>
     <string name="update_1hour">Toutes les heures</string>
     <string name="custom_entry_info">Informations des séries personnalisées</string>
-    <string name="label_sync">Synchroniser</string>
     <string name="sync_error">Synchronisation des bibliothèques échoué</string>
     <string name="sync_complete">Synchronisation des bibliothèques complétée</string>
-    <string name="pref_sync_host">Hôte</string>
     <string name="pref_sync_now">Synchroniser maintenant</string>
     <string name="pref_sync_now_subtitle">Initie la synchronisation immédiate de vos données</string>
     <string name="pref_sync_service">Service</string>
     <string name="pref_sync_service_category">Synchronisation</string>
-    <string name="pref_sync_automatic_category">Synchronisation automatique</string>
     <string name="pref_choose_what_to_sync">Choisir quoi synchroniser</string>
     <string name="last_synchronization">Dernière synchronisation : %1$s</string>
     <string name="google_drive">Google Drive</string>
     <string name="pref_google_drive_sign_in">Connexion</string>
     <string name="google_drive_login_success">Connecté à Google Drive</string>
     <string name="google_drive_login_failed">Impossible de se connecter à Google Drive : %s</string>
-    <string name="error_uploading_sync_data">Erreur lors du téléversement des données de synchronisation sur Google Drive</string>
-    <string name="pref_mark_read_dupe_chapters">Marquer les chapitres en double comme lus</string>
     <string name="pref_archive_reader_mode_summary">La manière dont les images contenues dans les archives, telles que CBZ ou CBR, sont chargées</string>
     <string name="reset_info">Réinitialiser les informations</string>
     <string name="reader_bottom_buttons_summary">Personnaliser les boutons apparaissant au bas du lecteur</string>
@@ -489,11 +402,8 @@
     <string name="encrypt_database">Chiffrer la base de données</string>
     <string name="encrypt_database_subtitle">Le redémarrage de l\'application est nécessaire pour prendre effet</string>
     <string name="password_protect_downloads">Téléchargements protégés par mot de passe</string>
-    <string name="wrong_cbz_archive_password">Mauvais mot de passe pour l\'archive CBZ</string>
     <string name="aes_256">AES 256</string>
     <string name="aes_128">AES 128</string>
-    <string name="download_threads">Téléchargement des threads</string>
-    <string name="reader_bottom_buttons">Boutons du bas du lecteur</string>
     <string name="eh_boost_page_downloading">Cette page est déjà en cours de téléchargement !</string>
     <string name="eh_autoscroll_freq_invalid">Fréquence non valide</string>
     <string name="pref_crop_borders_continuous_vertical">Rogner les bordures Vertical Continu</string>
@@ -507,7 +417,6 @@
     <string name="double_pages">Double pages</string>
     <string name="single_page">Une seule page</string>
     <string name="automatic_orientation">Automatique (en fonction de l\'orientation)</string>
-    <string name="center_margin">Marge centrale</string>
     <string name="center_margin_none">Aucune</string>
     <string name="center_margin_double_page">Ajouter à la double page</string>
     <string name="center_margin_wide_page">Ajouter à la page large</string>
@@ -518,33 +427,23 @@
     <string name="feed_delete">Supprimer un élément du flux ?</string>
     <string name="feed_tab_empty">Vous n\'avez pas de sources dans votre flux, naviguez en haut à droite pour en ajouter une</string>
     <string name="feed_add">Ajouter %1$s au flux ?</string>
-    <string name="action_copy_second_page">Copier la deuxième page</string>
-    <string name="action_copy_combined_page">Copier la page combinée</string>
     <string name="multi_tags_comma_separated">Saisissez le(s) tag(s), séparés par des virgules.</string>
     <string name="encryption_type">Type de chiffrement</string>
     <string name="standard_zip_encryption">Chiffrage zip standard (rapide mais peu sûr)</string>
-    <string name="page_downloading">Téléchargement de pages</string>
     <string name="pref_smooth_scroll">Défilement automatique fluide</string>
     <string name="eh_boost_page_invalid">Cette page ne peut pas être boostée (page invalide) !</string>
-    <string name="shift_double_pages">Décaler d\'une page</string>
     <string name="title_hint">Titre : %1$s</string>
     <string name="could_not_find_entry">Impossible de trouver la série dans la source !</string>
     <string name="save_search_invalid">Recherche sauvegardée invalide, les filtres ont changé</string>
     <string name="biometric_lock_days_summary">Jours de verrouillage de l\'application</string>
     <string name="pref_purge_confirmation_message">La suppression des données de synchronisation effacera toutes vos données de synchronisation de Google Drive. Êtes-vous sûr de vouloir continuer ?</string>
-    <string name="tap_scroll_page_summary">Lorsque cette option est activée, le défilement se fait par page et non par taille d\'écran</string>
-    <string name="merge_unknown_entry">ID de la série inconnu : %1$d</string>
-    <string name="pref_category_navbar">Barre de navigation</string>
     <string name="custom_igneous_cookie_message">Certains utilisateurs ne peuvent pas accéder à ExHentai par la voie normale et doivent passer une valeur de cookie igné spécifique, cette option est destinée à ces utilisateurs.</string>
     <string name="failed_merge">Échec de la fusion de la série : %1$s</string>
     <string name="biometric_lock_days">Jours de verrouillage biométrique</string>
     <string name="bandwidth_data_saver_server">Serveur Proxy Bandwidth Hero</string>
-    <string name="error_deleting_google_drive_lock_file">Erreur lors de la suppression du fichier verrouillé de Google Drive</string>
-    <string name="all_read_entries">Toutes les séries lues</string>
     <string name="invert_double_pages">Inverser les doubles pages</string>
     <string name="set_cbz_zip_password">Définir le mot de passe de l\'archive CBZ</string>
     <string name="eh_boost_invalid_loader">Cette page ne peut pas être boostée (chargeur de page invalide) !</string>
-    <string name="pref_sync_now_group_title">Actions de synchronisation</string>
     <string name="automatic_can_still_switch">Si vous utilisez la mise en page automatique, vous pouvez toujours passer d\'une mise en page à l\'autre en cours de lecture sans modifier ce paramètre</string>
     <string name="google_drive_sync_data_purged">Données de synchronisation supprimées de Google Drive</string>
     <string name="delete_time_range">Supprimer un intervalle de temps</string>
@@ -552,27 +451,18 @@
     <string name="clear_db_exclude_read">Conserver les séries avec des chapitres lus</string>
     <string name="sunday">Dimanche</string>
     <string name="eh_boost_boosted">Page actuelle boostée !</string>
-    <string name="pref_show_bottom_bar_labels">Toujours afficher les étiquettes de navigation</string>
     <string name="thursday">Jeudi</string>
     <string name="cbz_archive_password">Mot de passe de l\'archive CBZ</string>
     <string name="saturday">Samedi</string>
-    <string name="pref_previews_row_count">Aperçu du nombre de lignes</string>
     <string name="label_triggers">Déclencheurs</string>
     <string name="action_share_second_page">Partager la deuxième page</string>
     <string name="monday">Lundi</string>
     <string name="tuesday">Mardi</string>
     <string name="friday">Vendredi</string>
-    <string name="put_merge_in_overflow">Fusionner les débordements</string>
-    <string name="put_merge_in_overflow_summary">Placer le bouton de fusion dans le menu de débordement plutôt que sur la page des séries</string>
     <string name="pref_hide_history_button">Afficher l\'historique dans la navigation</string>
     <string name="pref_hide_updates_button">Afficher les mises à jour dans la navigation</string>
-    <string name="pref_feed_position">Position de l\'onglet Flux</string>
-    <string name="pref_hide_feed">Masquer l\'onglet Flux</string>
-    <string name="pref_feed_position_summery">Souhaitez-vous que l\'onglet Flux soit le premier onglet de la navigation ? Cela en fera l\'onglet par défaut à l\'ouverture de la navigation, ce qui n\'est pas recommandé si vous utilisez des données mobiles ou un réseau avec data limitée</string>
     <string name="pref_source_source_filtering">Filtrer les sources par catégories</string>
-    <string name="pref_source_source_filtering_summery">Filtrer les sources qui sont dans des catégories, de sorte que les sources ne soient pas placées sous la langue si elles sont dans une catégorie</string>
     <string name="google_drive_sync_data_purge_error">Erreur de purge des données de synchronisation de Google Drive, Essayez de vous connecter à nouveau.</string>
-    <string name="error_before_sync_gdrive">Erreur avant la synchronisation : %s</string>
     <string name="pref_purge_confirmation_title">Confirmation de la purge</string>
     <string name="sync_on_chapter_open">Synchronisation à l\'ouverture du chapitre</string>
     <string name="pref_sync_options">Créer des déclencheurs de synchronisation</string>
@@ -583,25 +473,17 @@
     <string name="archive_mode_load_into_memory">Charger dans la mémoire</string>
     <string name="pref_center_margin_summary">Insérer une entretoise pour tenir compte de l\'espace mort sur les appareils pliables.</string>
     <string name="archive_mode_cache_to_disk">Copier sur le disque</string>
-    <string name="pref_archive_reader_mode">Mode lecteur d\'archives</string>
     <string name="entry_merged">Série fusionnée !</string>
     <string name="description_hint">Description : %1$s</string>
-    <string name="merged_already">Cette série est déjà fusionnée avec la série actuelle !</string>
     <string name="author_hint">Auteur : %1$s</string>
     <string name="artist_hint">Artiste : %1$s</string>
-    <string name="merge_duplicate">Cette série fusionnée est un doublon !</string>
     <string name="thumbnail_url_hint">Url de la vignette : %1$s</string>
-    <string name="action_copy_first_page">Copier la première page</string>
     <string name="automatic_search_error">Erreur lors de la recherche automatique !</string>
     <string name="save_search_invalid_name">Nom de la recherche sauvegardée invalide</string>
     <string name="eh_boost_page_errored">La page n\'a pas pu être chargée, appuyez plutôt sur le bouton Réessayer !</string>
     <string name="data_saver_exclude">Exclure de l\'économiseur de données</string>
     <string name="password_protect_downloads_summary">Chiffre les téléchargements d\'archives CBZ avec le mot de passe donné.\nAVERTISSEMENT : LES DONNÉES CONTENUES DANS LES ARCHIVES SERONT PERDUES À JAMAIS SI VOUS OUBLIEZ LE MOT DE PASSE</string>
-    <string name="hide_not_found_entries">Masquer les séries non trouvées</string>
-    <string name="only_show_updated_entries">Afficher uniquement les séries avec de nouveaux chapitres</string>
     <string name="favorites_sync_conformation_message">Êtes-vous sûr de vouloir synchroniser vos favoris avec E-Hentai ?</string>
-    <string name="is_visible">Visible : %1$s</string>
-    <string name="language_translated">%1$s TR</string>
     <string name="relation_based_on">Basé sur</string>
     <string name="relation_alternate_version">Version alternative</string>
     <string name="gallery_adder_uri_map_to_chapter_error">Erreur de correspondance entre l\'URI source et le chapitre !</string>
@@ -617,16 +499,10 @@
     <string name="relation_adapted_from">Adapté de</string>
     <string name="relation_shared_universe">Univers partagé</string>
     <string name="relation_monochrome">Monochrome</string>
-    <string name="no_dedupe">Pas de déduplication</string>
     <string name="relation_spin_off">Spin-off</string>
     <string name="no_valid_entry">Aucune série valide n\'a été sélectionnée</string>
     <string name="action_stop">Stop</string>
-    <string name="skipping_">(saut de %1$d)</string>
     <string name="gallery_adder_could_not_identify_chapter">Impossible d\'identifier le chapitre (url : %1$s) !</string>
-    <string name="page_previews">Aperçu des pages</string>
-    <string name="more_previews">Plus d\'aperçus</string>
-    <string name="pref_clear_page_preview_cache">Effacer le cache de l\'aperçu de la page</string>
-    <string name="page_preview_page_go_to">Aller à</string>
     <string name="translated">Traduit</string>
     <string name="dedupe_priority">Déduplication par priorité</string>
     <string name="dedupe_highest_chapter">Afficher la source dont le numéro de chapitre est le plus élevé</string>
@@ -653,7 +529,6 @@
     <string name="rec_group_source">Recommandations de sources</string>
     <string name="rec_group_tracker">Recommandations du service de suivi</string>
     <string name="rec_common_recommendations">Recommandations communes</string>
-    <string name="rec_search_short">Trouver des recommandations</string>
     <string name="rec_no_results">Aucune recommandation trouvée</string>
     <string name="rec_error_title">La recherche a échoué</string>
     <string name="rec_error_string">Une erreur s\'est produite pendant la recherche : %1$s</string>
@@ -662,11 +537,7 @@
     <string name="rec_initializing">Initialisation</string>
     <string name="mangadex_push_favorites_to_mangadex_summary">Synchronise toutes les séries non suivies par MdList vers MangaDex en tant que lecture en cours.</string>
     <string name="similar_titles">Titres similaires</string>
-    <string name="select_scanlators">Groupes de scantrad à afficher</string>
     <string name="pref_include_chapter_url_hash">Inclure le hash de l\'URL du chapitre</string>
     <string name="pref_include_chapter_url_hash_desc">Ajoutez les six premiers caractères du hachage MD5 de l\'URL du chapitre au nom du fichier ou du dossier du chapitre.</string>
-    <string name="filename">Nom du fichier</string>
-    <string name="file_extension">Extension du fichier</string>
-    <string name="base_url">URL de base</string>
     <string name="final_chapter">Chapitre final</string>
 </resources>

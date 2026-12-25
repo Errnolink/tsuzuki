@@ -3,7 +3,6 @@ package dev.errnolink.tsuzuki.ui.details
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import dev.errnolink.tsuzuki.ui.motion.HeroTapSeed
-import eu.kanade.presentation.util.formatChapterNumber
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -19,8 +18,9 @@ data class ContinueWords(
 @Composable
 fun continueWords(): ContinueWords = ContinueWords(
     continueWord = stringResource(MR.strings.tsuzuki_continue),
-    chapterPattern = stringResource(MR.strings.tsuzuki_ch_short),
-    pagePattern = stringResource(MR.strings.tsuzuki_page_n),
+    // A small line of its own has room for whole words.
+    chapterPattern = stringResource(MR.strings.tsuzuki_chapter_n),
+    pagePattern = stringResource(MR.strings.tsuzuki_page_n_inside),
 )
 
 internal fun continueChapterLabel(chapter: Chapter, words: ContinueWords): String =
@@ -48,7 +48,12 @@ internal fun continueSeedLabel(seed: HeroTapSeed, words: ContinueWords): String?
 
 /** `Continue · Ch. 66.6 · Page 12` — one suffix builder for the loaded chapter and the tile seed. */
 internal fun chapterTitleSuffix(number: Double?, name: String, lastPageRead: Long, words: ContinueWords): String = buildString {
-    val title = if (number != null) words.chapterPattern.format(formatChapterNumber(number)) else name.trim()
+    val title = ChapterLabel.formatShortName(
+        chapterNumber = number ?: -1.0,
+        isRecognized = number != null,
+        name = name,
+        chapterShortPattern = words.chapterPattern,
+    ).orEmpty()
     if (title.isNotEmpty()) append(" · ").append(title)
     if (lastPageRead > 0) append(" · ").append(words.pagePattern.format(lastPageRead + 1))
 }

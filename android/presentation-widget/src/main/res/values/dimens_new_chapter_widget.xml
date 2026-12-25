@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- A shadow is set in pixels, so every density has its own: 1.5, 3 and 6 dp. -->
+    <item name="new_chapter_widget_shadow_narrow" format="float" type="dimen">1.5</item>
+    <item name="new_chapter_widget_shadow_middle" format="float" type="dimen">3</item>
+    <item name="new_chapter_widget_shadow_wide" format="float" type="dimen">6</item>
+</resources>

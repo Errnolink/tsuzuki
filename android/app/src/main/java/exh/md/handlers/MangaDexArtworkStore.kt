@@ -41,6 +41,9 @@ object MangaDexArtworkStore {
         return MdUtil.jsonParser.decodeFromString(file.readFully().decodeToString())
     }
 
+    @Synchronized
+    fun coversSavedAt(id: String): Long? = file("covers", id).baseFile.takeIf { it.exists() }?.lastModified()
+
     private fun save(file: AtomicFile, value: String) {
         val stream = file.startWrite()
         try {

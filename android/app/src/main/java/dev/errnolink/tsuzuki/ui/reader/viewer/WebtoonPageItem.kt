@@ -34,23 +34,15 @@ import coil3.BitmapImage
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import coil3.request.transformations
 import coil3.size.Precision
-import coil3.transform.Transformation
-import dev.errnolink.tsuzuki.reader.engine.decode.ColorEInk16Bit
-import dev.errnolink.tsuzuki.reader.engine.decode.CropBordersTransformation
-import dev.errnolink.tsuzuki.reader.engine.decode.RotateWidePageTransformation
-import dev.errnolink.tsuzuki.reader.engine.decode.SplitDoublePageVerticalTransformation
-import dev.errnolink.tsuzuki.reader.engine.decode.chooseSmartBackgroundColor
 import dev.errnolink.tsuzuki.reader.engine.decode.readerPageSizeLimits
 import dev.errnolink.tsuzuki.reader.engine.GlLimits
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderPage
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderPageSplit
+import dev.errnolink.tsuzuki.reader.engine.model.ReaderPicture
 import eu.kanade.tachiyomi.source.model.Page
 import kotlin.math.hypot
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import logcat.LogPriority
 import logcat.logcat
@@ -187,8 +179,11 @@ private fun WebtoonPageContent(
     var loadErrorMessage by remember(target, retryGeneration) { mutableStateOf<String?>(null) }
     val isError = pageStatus is Page.State.Error || loadError
     var intrinsicRatio by remember(target, cropBorders, dualPageSplit, dualPageRotate) { mutableFloatStateOf(initialRatio) }
-    var smartBackgroundColor by remember(target, automaticBackground, backgroundColor) { mutableStateOf(backgroundColor) }
-
+    LaunchedEffect(initialRatio) {
+        if (initialRatio > 0f && intrinsicRatio <= 0f) {
+            intrinsicRatio = initialRatio
+        }
+    }
     // Every slice of the page collects its retry generation, so all of them load again.
     val onRetry: () -> Unit = {
         page.retry()
@@ -216,31 +211,26 @@ private fun WebtoonPageContent(
                 .readerPageSizeLimits(GlLimits.maxTextureSize)
                 .precision(Precision.EXACT)
                 .crossfade(true)
-                .apply {
-                    val transforms = mutableListOf<Transformation>()
-                    if (cropBorders) {
-                        transforms.add(CropBordersTransformation(cropTopBottom = false))
-                    }
-                    if (target is WebtoonImageTarget.Page) {
-                        if (dualPageRotate) {
-                            transforms.add(
-                                RotateWidePageTransformation(
-                                    rotateWide = true,
-                                    reverse = dualPageRotateReverse,
-                                )
-                            )
-                        } else if (dualPageSplit) {
-                            transforms.add(SplitDoublePageVerticalTransformation(invert = dualPageInvert))
-                        }
-                    }
-                    if (eInkMode) {
-                        transforms.add(ColorEInk16Bit())
-                    }
-                    if (transforms.isNotEmpty()) {
-                        transformations(transforms)
-                    }
-                }
+                .pageTransformations(
+                    webtoonTransformations(
+                        isSlice = target is WebtoonImageTarget.Slice,
+                        cropBorders = cropBorders,
+                        eInkMode = eInkMode,
+                        dualPageSplit = dualPageSplit,
+                        dualPageInvert = dualPageInvert,
+                        dualPageRotate = dualPageRotate,
+                        dualPageRotateReverse = dualPageRotateReverse,
+                    )
+                )
                 .build()
+        }
+
+    val picture: ReaderPicture = (target as? WebtoonImageTarget.Slice)?.split ?: page
+    val variant = remember(model) { model.pictureVariant() }
+    var smartBackgroundColor by
+        remember(target, variant, automaticBackground, backgroundColor) {
+            val known = if (automaticBackground) picture.knownBackground(variant) else null
+            mutableStateOf(known?.shade?.color(backgroundColor) ?: backgroundColor)
         }
 
     val sizeModifier =
@@ -322,9 +312,8 @@ private fun WebtoonPageContent(
                     if (automaticBackground && img is BitmapImage) {
                         coroutineScope.launch {
                             smartBackgroundColor =
-                                withContext(Dispatchers.Default) {
-                                    chooseSmartBackgroundColor(img.bitmap, backgroundColor)
-                                }
+                                picture.findBackground(variant, img.bitmap)?.shade?.color(backgroundColor)
+                                    ?: backgroundColor
                         }
                     }
                 },

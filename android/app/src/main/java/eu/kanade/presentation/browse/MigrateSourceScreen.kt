@@ -49,11 +49,15 @@ import eu.kanade.domain.source.model.installedExtension
 import eu.kanade.presentation.browse.components.SourceIcon
 import eu.kanade.tachiyomi.ui.browse.migration.sources.MigrateSourceScreenModel
 import eu.kanade.tachiyomi.util.system.copyToClipboard
+import exh.source.ExhPreferences
+import exh.source.eHentaiSourceIds
 import kotlinx.collections.immutable.ImmutableList
 import tachiyomi.domain.source.model.Source
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.i18n.stringResource
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import dev.errnolink.tsuzuki.ui.shell.ShellBadge
 import dev.errnolink.tsuzuki.ui.shell.ShellEmpty
 import dev.errnolink.tsuzuki.ui.shell.ShellLoading
@@ -138,10 +142,16 @@ fun MigrateSourceScreen(
                 "Sources with library entries appear here. Install an extension or change your search.",
             )
             else -> {
-                val visible = remember(state.items, obsoleteOnly, state.searchQuery) {
+                // SY -->
+                val isHentaiEnabled = remember { Injekt.get<ExhPreferences>().isHentaiEnabled().get() }
+                // SY <--
+                val visible = remember(state.items, obsoleteOnly, state.searchQuery, isHentaiEnabled) {
                     val query = state.searchQuery
                     state.items.filter { (source, _) ->
                         (!obsoleteOnly || source.installedExtension?.isObsolete == true) &&
+                            // SY -->
+                            (!isHentaiEnabled || source.id !in eHentaiSourceIds || source.installedExtension != null) &&
+                            // SY <--
                             (query.isNullOrBlank() || source.name.contains(query, ignoreCase = true))
                     }
                 }

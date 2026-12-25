@@ -27,6 +27,7 @@ class CategoryScreen : Screen() {
         val screenModel = rememberScreenModel { CategoryScreenModel() }
 
         val state by screenModel.state.collectAsState()
+        val titles by screenModel.titles.collectAsState()
 
         if (state is CategoryScreenState.Loading) {
             LoadingScreen()
@@ -44,6 +45,8 @@ class CategoryScreen : Screen() {
             // KMK -->
             onClickHide = screenModel::hideCategory,
             // KMK <--
+            titles = titles,
+            onIcon = screenModel::setIcon,
             navigateUp = navigator::pop,
         )
 

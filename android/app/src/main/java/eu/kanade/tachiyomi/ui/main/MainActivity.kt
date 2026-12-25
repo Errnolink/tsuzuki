@@ -3,14 +3,12 @@ package eu.kanade.tachiyomi.ui.main
 import android.animation.ValueAnimator
 import android.app.SearchManager
 import android.app.assist.AssistContent
-import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.Toast
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -25,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -32,7 +31,6 @@ import androidx.core.animation.doOnEnd
 import androidx.core.net.toUri
 import androidx.core.splashscreen.SplashScreen
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import androidx.core.util.Consumer
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import androidx.interpolator.view.animation.LinearOutSlowInInterpolator
 import androidx.lifecycle.lifecycleScope
@@ -42,6 +40,15 @@ import cafe.adriel.voyager.navigator.NavigatorDisposeBehavior
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.source.interactor.GetIncognitoState
+import dev.errnolink.tsuzuki.ui.shell.LocalPullPanel
+import dev.errnolink.tsuzuki.ui.shell.PullPanelHost
+import dev.errnolink.tsuzuki.ui.linkcard.TitleArrival
+import dev.errnolink.tsuzuki.ui.shell.PullPanelState
+import dev.errnolink.tsuzuki.ui.shell.StatusFacts
+import dev.errnolink.tsuzuki.ui.shell.StatusKind
+import dev.errnolink.tsuzuki.ui.shell.StatusLayerHost
+import dev.errnolink.tsuzuki.ui.shell.TaskPlace
+import dev.errnolink.tsuzuki.ui.shell.WaitingIntents
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.presentation.more.settings.screen.browse.ExtensionStoresScreen
 import eu.kanade.presentation.more.settings.screen.data.RestoreBackupScreen
@@ -50,10 +57,10 @@ import dev.errnolink.tsuzuki.ui.motion.TsuzukiScreenTransition
 import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.data.BackupRestoreStatus
 import eu.kanade.tachiyomi.data.LibraryUpdateStatus
-import eu.kanade.tachiyomi.data.SyncStatus
 import eu.kanade.tachiyomi.data.backup.create.BackupCreateJob
 import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
+import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.extension.api.ExtensionApi
@@ -62,17 +69,20 @@ import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreen
 import eu.kanade.tachiyomi.ui.browse.source.feed.SourceFeedScreen
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalSearchScreen
 import eu.kanade.tachiyomi.ui.deeplink.DeepLinkScreen
+import eu.kanade.tachiyomi.ui.download.DownloadQueueScreen
 import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.more.OnboardingScreen
+import dev.errnolink.tsuzuki.ui.settings.ExhConfigureDialog
 import eu.kanade.tachiyomi.util.system.dpToPx
 import eu.kanade.tachiyomi.util.system.isDebugBuildType
 import eu.kanade.tachiyomi.util.view.setComposeContent
+import exh.eh.EHentaiUpdateWorker
+import exh.source.ExhPreferences
 import exh.debug.DebugToggles
 import exh.log.DebugModeOverlay
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
@@ -104,17 +114,24 @@ class MainActivity : BaseActivity() {
     private val backupPreferences: BackupPreferences by injectLazy()
     private val syncPreferences: SyncPreferences by injectLazy()
     private val backupRestoreStatus: BackupRestoreStatus by injectLazy()
-    private val syncStatus: SyncStatus by injectLazy()
     private val libraryUpdateStatus: LibraryUpdateStatus by injectLazy()
     // KMK <--
 
     private val downloadCache: DownloadCache by injectLazy()
+    private val downloadManager: DownloadManager by injectLazy()
     private val chapterCache: ChapterCache by injectLazy()
 
     private val getIncognitoState: GetIncognitoState by injectLazy()
 
+    // SY -->
+    private val exhPreferences: ExhPreferences by injectLazy()
+
+    private var runExhConfigureDialog by mutableStateOf(false)
+    // SY <--
+
     private var navigator: Navigator? = null
 
+    private val waitingIntents = WaitingIntents(this)
 
 
     init {
@@ -130,7 +147,7 @@ class MainActivity : BaseActivity() {
         val splashScreen = if (isLaunch) installSplashScreen() else null
 
         super.onCreate(savedInstanceState)
-        applyPerformanceMode()
+        dev.errnolink.tsuzuki.perf.WindowRefreshRate(this).start()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
@@ -147,10 +164,20 @@ class MainActivity : BaseActivity() {
         }
 
         // Do not let the launcher create a new activity http://stackoverflow.com/questions/16283079
-        if (!isTaskRoot) {
-            finish()
-            return
+        when (TaskPlace.of(isTaskRoot, intent)) {
+            TaskPlace.Stay -> Unit
+            TaskPlace.End -> {
+                finish()
+                return
+            }
+            TaskPlace.Move -> {
+                // First the end: an activity that still stands would be given the intent back.
+                finish()
+                startActivity(TaskPlace.moved(intent))
+                return
+            }
         }
+        waitingIntents.open(savedInstanceState)
         dev.errnolink.tsuzuki.perf.PerfTimelineTracer.attachToWindow(this)
 
 
@@ -169,19 +196,15 @@ class MainActivity : BaseActivity() {
             var incognito by remember { mutableStateOf(getIncognitoState.await(null)) }
             val downloadOnly by preferences.downloadedOnly().collectAsState()
             val indexing by downloadCache.isInitializing.collectAsState()
+            val downloadQueue by downloadManager.queueState.collectAsState()
+            val downloadsRunning by downloadManager.isDownloaderRunning.collectAsState(initial = false)
             // KMK -->
             val restoringState by backupRestoreStatus.isActive.collectAsState()
-            val syncingState by syncStatus.isActive.collectAsState()
-            val updatingState by libraryUpdateStatus.isActive.collectAsState()
             val restoringProgressBanner by backupPreferences.showRestoringProgressBanner().collectAsState()
             val syncingProgressBanner by syncPreferences.showSyncingProgressBanner().collectAsState()
             val updatingProgressBanner by libraryPreferences.showUpdatingProgressBanner().collectAsState()
             val restoring = restoringState && restoringProgressBanner
-            val syncing = syncingState && syncingProgressBanner
-            val updating = updatingState && updatingProgressBanner
             val restoringProgress by backupRestoreStatus.progress.collectAsState()
-            val syncingProgress by syncStatus.progress.collectAsState()
-            val updatingProgress by libraryUpdateStatus.progress.collectAsState()
             // KMK <--
 
             val shellDark = dev.errnolink.tsuzuki.designsystem.TsuzukiTheme.colors.isDark
@@ -202,12 +225,20 @@ class MainActivity : BaseActivity() {
                     this@MainActivity.navigator = navigator
 
                     if (isLaunch) {
-                        // Set start screen
-                        handleIntentAction(intent, navigator)
-
                         // Reset Incognito Mode on relaunch
                         preferences.incognitoMode().set(false)
 
+                        // SY -->
+                        // Upload settings warning + gallery update scheduler. Upstream
+                        // defers these until after first paint (initWhenIdle); first
+                        // composition is the equivalent idle point in the shell.
+                        if (exhPreferences.enableExhentai().get() &&
+                            exhPreferences.exhShowSettingsUploadWarning().get()
+                        ) {
+                            runExhConfigureDialog = true
+                        }
+                        EHentaiUpdateWorker.scheduleBackground(this@MainActivity)
+                        // SY <--
                     }
                 }
                 LaunchedEffect(navigator.lastItem) {
@@ -222,24 +253,31 @@ class MainActivity : BaseActivity() {
                 }
 
                 val statusLayer = remember { dev.errnolink.tsuzuki.ui.shell.StatusLayerState() }
+                val pullPanel = androidx.compose.runtime.saveable.rememberSaveable(saver = PullPanelState.Saver) { PullPanelState() }
+                // Whoever comes back from a title finds the page as it always is.
+                LaunchedEffect(navigator.lastItem) { if (navigator.lastItem is MangaScreen) pullPanel.leave() }
                 androidx.compose.runtime.CompositionLocalProvider(
                     dev.errnolink.tsuzuki.ui.shell.LocalStatusLayer provides statusLayer,
+                    LocalPullPanel provides pullPanel,
                 ) {
                 Box(
                     Modifier.fillMaxSize().background(dev.errnolink.tsuzuki.designsystem.TsuzukiTheme.colors.background),
                 ) {
                     TsuzukiScreenTransition(navigator = navigator, modifier = Modifier.fillMaxSize())
-                    dev.errnolink.tsuzuki.ui.shell.StatusLayerHost(
+                    PullPanelHost(pullPanel, libraryUpdateStatus, showUpdates = updatingProgressBanner, showSync = syncingProgressBanner)
+                    StatusLayerHost(
                         state = statusLayer,
-                        downloadedOnlyMode = downloadOnly,
-                        incognitoMode = incognito,
-                        indexing = indexing,
-                        restoring = restoring,
-                        syncing = syncing,
-                        updating = updating,
-                        progress = updatingProgress.takeIf { updating }
-                            ?: syncingProgress.takeIf { syncing }
-                            ?: restoringProgress.takeIf { restoring },
+                        facts = StatusFacts(
+                            restoring = restoring,
+                            restored = restoringProgress,
+                            downloads = downloadQueue.size,
+                            downloading = downloadsRunning,
+                            indexing = indexing,
+                            incognito = incognito,
+                            downloadedOnly = downloadOnly,
+                        ),
+                        openDownloadQueue = { if (navigator.lastItem != DownloadQueueScreen) navigator.push(DownloadQueueScreen) },
+                        turnOff = { kind -> (if (kind == StatusKind.Incognito) preferences.incognitoMode() else preferences.downloadedOnly()).set(false) },
                     )
                 }
                 }
@@ -261,7 +299,13 @@ class MainActivity : BaseActivity() {
 
                 }
 
-                HandleOnNewIntent(context = context, navigator = navigator)
+                // The start screen, and whatever comes later.
+                LaunchedEffect(navigator) {
+                    waitingIntents.handleEach {
+                        handleIntentAction(it, navigator)
+                        TitleArrival.shown(navigator)
+                    }
+                }
 
                 // KMK -->
                 RearmJobs()
@@ -283,7 +327,12 @@ class MainActivity : BaseActivity() {
 
             // KMK -->
             dev.errnolink.tsuzuki.sync.PairPromptHost()
+            dev.errnolink.tsuzuki.ui.settings.MergeUpdateHost()
             // KMK <--
+
+            // SY -->
+            ExhConfigureDialog(run = runExhConfigureDialog, onRunning = { runExhConfigureDialog = false })
+            // SY <--
 
             }
         }
@@ -310,19 +359,6 @@ class MainActivity : BaseActivity() {
             is AssistContentScreen -> {
                 screen.onProvideAssistUrl()?.let { outContent.webUri = it.toUri() }
             }
-        }
-    }
-
-    @Composable
-    private fun HandleOnNewIntent(context: Context, navigator: Navigator) {
-        LaunchedEffect(Unit) {
-            callbackFlow {
-                val componentActivity = context as ComponentActivity
-                val consumer = Consumer<Intent> { trySend(it) }
-                componentActivity.addOnNewIntentListener(consumer)
-                awaitClose { componentActivity.removeOnNewIntentListener(consumer) }
-            }
-                .collectLatest { handleIntentAction(it, navigator) }
         }
     }
 
@@ -438,7 +474,7 @@ class MainActivity : BaseActivity() {
         return super.dispatchTouchEvent(ev)
     }
 
-    private fun handleIntentAction(intent: Intent, navigator: Navigator): Boolean {
+    private suspend fun handleIntentAction(intent: Intent, navigator: Navigator): Boolean {
         val notificationId = intent.getIntExtra("notificationId", -1)
         if (notificationId > -1) {
             NotificationReceiver.dismissNotification(
@@ -459,6 +495,7 @@ class MainActivity : BaseActivity() {
         val tabToOpen = when (intent.action) {
             Constants.SHORTCUT_LIBRARY -> HomeScreen.Tab.Library()
             Constants.SHORTCUT_MANGA -> {
+                // The title page finds a title that moved. Asking here would hold every link back behind the start's work.
                 val idToOpen = intent.extras?.getLong(Constants.MANGA_EXTRA) ?: return false
                 navigator.popUntilRoot()
                 HomeScreen.Tab.Library(idToOpen)
@@ -517,33 +554,24 @@ class MainActivity : BaseActivity() {
         }
 
         if (tabToOpen != null) {
-            lifecycleScope.launch { HomeScreen.openTab(tabToOpen) }
+            openTab(tabToOpen, navigator)
         }
 
         return true
     }
 
+    /** A tab is on the home page, so whatever stands on it goes, also what comes while the tab waits. The first run is not left early. */
+    private suspend fun openTab(tab: HomeScreen.Tab, navigator: Navigator) = coroutineScope {
+        fun uncover() { if (navigator.lastItem != HomeScreen && navigator.lastItem !is OnboardingScreen) navigator.popUntilRoot() }
+        uncover()
+        val covered = launch { snapshotFlow { navigator.lastItem }.collect { uncover() } }
+        HomeScreen.openTab(tab)
+        covered.cancel()
+    }
+
     private fun Intent.isAddExtensionStoreIntent(): Boolean {
         return (scheme == "tachiyomi" && data?.host == "add-repo") ||
             (scheme == "mihon" && data?.host == "extension-store")
-    }
-    private fun applyPerformanceMode() {
-        val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            display
-        } else {
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay
-        } ?: return
-        val modes = display.supportedModes ?: return
-        val maxRefreshRate = modes.maxOfOrNull { it.refreshRate } ?: display.refreshRate
-        if (maxRefreshRate > 60f) {
-            window.attributes = window.attributes.apply {
-                preferredRefreshRate = maxRefreshRate
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-                window.setFrameRatePowerSavingsBalanced(false)
-            }
-        }
     }
 
     companion object {

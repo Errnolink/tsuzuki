@@ -56,15 +56,15 @@ class MangaDexChapterScreen(private val mangaId: Long, private val chapterId: Lo
                         GroupedRow("Language", value = chapter.attributes.translatedLanguage.uppercase())
                         MangaDexFeatureMapper.chapterAccess(chapter)?.let { GroupedRow("Reading availability", subtitle = it) }
                         GroupedRow("Comments", chevron = true, onClick = { model.comments(false) }, enabled = !state.working)
-                        GroupedRow("Open WebView", chevron = true, divider = false, onClick = { model.openWeb() })
+                        GroupedRow("Open WebView", chevron = true, onClick = { model.openWeb() })
                     }
                 }
                 if (state.noThread) item {
                     InsetGroupedList(footer = "MangaDex creates forum discussions only for signed-in accounts.") {
                         if (state.source?.source?.isLogged() == true) {
-                            GroupedRow("Start chapter discussion", subtitle = "Create a MangaDex forum thread", onClick = { model.comments(true) }, enabled = !state.working, divider = false)
+                            GroupedRow("Start chapter discussion", subtitle = "Create a MangaDex forum thread", onClick = { model.comments(true) }, enabled = !state.working)
                         } else {
-                            GroupedRow("Sign in to discuss", onClick = { openMangaDexSignIn(context) }, divider = false)
+                            GroupedRow("Sign in to discuss", onClick = { openMangaDexSignIn(context) })
                         }
                     }
                 }

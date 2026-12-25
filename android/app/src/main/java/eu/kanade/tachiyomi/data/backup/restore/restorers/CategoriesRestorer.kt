@@ -30,6 +30,7 @@ class CategoriesRestorer(
                     uid = incoming.uid,
                     version = incoming.version,
                     lastModifiedAt = incoming.lastModifiedAt,
+                    icon = incoming.storedIcon,
                 )
             }
         }
@@ -48,7 +49,7 @@ class CategoriesRestorer(
                 if (existing == null) {
                     categoriesQueries.insertSync(
                         remote.name, remote.order, remote.flags, if (remote.hidden) 1L else 0L,
-                        remote.uid, remote.version, remote.lastModifiedAt,
+                        remote.uid, remote.version, remote.lastModifiedAt, remote.storedIcon,
                     )
                 } else {
                     retained += existing.id
@@ -61,6 +62,8 @@ class CategoriesRestorer(
                         uid = remote.uid.takeIf { it != 0L } ?: existing.uid,
                         version = remote.version,
                         lastModifiedAt = remote.lastModifiedAt,
+                        // A device without icons says nothing about this one, so it does not take it away.
+                        icon = if (remote.icon == null) existing.icon else remote.storedIcon,
                         id = existing.id,
                     )
                 }
@@ -81,7 +84,7 @@ class CategoriesRestorer(
             ?: return true
         return local.version != before.version || local.lastModifiedAt != before.lastModifiedAt ||
             local.name != before.name || local.order != before.order || local.flags != before.flags ||
-            local.hidden != before.hidden
+            local.hidden != before.hidden || local.icon != before.storedIcon
     }
 
     private fun forgetCategoryPreferences(id: Long) {

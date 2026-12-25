@@ -2,6 +2,7 @@ package dev.errnolink.tsuzuki.ui.details
 
 import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -13,6 +14,9 @@ import androidx.palette.graphics.Palette
 import dev.errnolink.tsuzuki.designsystem.M3Motion
 import dev.errnolink.tsuzuki.designsystem.LocalTsuzukiColors
 import dev.errnolink.tsuzuki.designsystem.LocalTsuzukiContentColor
+import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
+import dev.errnolink.tsuzuki.designsystem.coversLendAccent
+import dev.errnolink.tsuzuki.designsystem.withAccentOf
 import dev.errnolink.tsuzuki.designsystem.expressiveCoverColors
 import dev.errnolink.tsuzuki.designsystem.lerpColors
 import dev.errnolink.tsuzuki.ui.motion.LocalNavigationProgress
@@ -53,15 +57,18 @@ fun CoverTheme(seed: Color?, content: @Composable () -> Unit) {
         return
     }
     val dark = appColors.isDark
-    val target = remember(seed, dark) { expressiveCoverColors(seed, dark) }
+    val lendAccent = coversLendAccent()
+    val target = remember(seed, dark, lendAccent, appColors) { expressiveCoverColors(seed, dark).let { if (lendAccent) it else it.withAccentOf(appColors) } }
     // DET-04: a page that already knows its seed opens at the cover scheme — the lerp only runs
     // when the seed arrives later (palette computed on the fly).
     val fraction = remember(seed) { Animatable(if (seed != null) 1f else 0f) }
     val navigationProgress = LocalNavigationProgress.current
-    LaunchedEffect(seed, navigationProgress) {
-        fraction.animateTo(1f, tween(M3Motion.Medium4, easing = M3Motion.Standard))
+    val reduced = TsuzukiTheme.motion.reduced
+    LaunchedEffect(seed, navigationProgress, reduced) {
+        val spec = if (reduced) snap() else tween<Float>(M3Motion.Medium4, easing = M3Motion.Standard)
+        fraction.animateTo(1f, spec)
         snapshotFlow { navigationProgress() < 1f }.collect { leaving ->
-            fraction.animateTo(if (leaving) 0f else 1f, tween(M3Motion.Medium4, easing = M3Motion.Standard))
+            fraction.animateTo(if (leaving) 0f else 1f, spec)
         }
     }
     val colors = lerpColors(appColors, target, fraction.value)

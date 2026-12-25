@@ -18,6 +18,8 @@ import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.domain.chapter.service.ChapterReadSync
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
+import tachiyomi.domain.manga.repository.MergeOriginRepository
+import tachiyomi.domain.merge.MergeUseSwitch
 
 class SetReadStatus(
     private val downloadPreferences: DownloadPreferences,
@@ -28,6 +30,7 @@ class SetReadStatus(
     private val getMergedChaptersByMangaId: GetMergedChaptersByMangaId,
     // SY <--
     private val readSync: ChapterReadSync,
+    private val mergeOriginRepository: MergeOriginRepository? = null,
 ) {
 
     private val mapper = { chapter: Chapter, read: Boolean ->
@@ -121,7 +124,10 @@ class SetReadStatus(
         )
     }
 
-    suspend fun await(manga: Manga, read: Boolean) = if (manga.source == MERGED_SOURCE_ID) {
+    suspend fun await(manga: Manga, read: Boolean) = if (
+        manga.source == MERGED_SOURCE_ID ||
+        (MergeUseSwitch.enabled && mergeOriginRepository?.isConverted(manga.id) == true)
+    ) {
         awaitMerged(manga.id, read)
     } else {
         await(manga.id, read)

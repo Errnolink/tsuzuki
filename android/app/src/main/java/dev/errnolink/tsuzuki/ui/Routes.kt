@@ -25,11 +25,6 @@ object Routes {
             hook = "app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderActivity.kt setComposeOverlay",
         ),
         Route(
-            upstream = "eu.kanade.presentation.reader.ChapterListDialog",
-            ours = "dev.errnolink.tsuzuki.ui.reader.ChapterListDialog",
-            hook = "app/src/main/java/eu/kanade/tachiyomi/ui/reader/ReaderActivity.kt setComposeOverlay",
-        ),
-        Route(
             upstream = "mihon.feature.upcoming.UpcomingScreen",
             ours = "dev.errnolink.tsuzuki.ui.updates.UpcomingScreenContent",
             hook = "app/src/main/java/mihon/feature/upcoming/UpcomingScreen.kt Content",
@@ -46,7 +41,7 @@ object Routes {
         ),
         Route(
             upstream = "eu.kanade.tachiyomi.ui.history.HistoryTab",
-            ours = "dev.errnolink.tsuzuki.ui.history.HistoryScreen",
+            ours = "dev.errnolink.tsuzuki.ui.history.DayHistory",
             hook = "app/src/main/java/eu/kanade/tachiyomi/ui/history/HistoryTab.kt Content",
         ),
         Route(
@@ -129,36 +124,16 @@ object Routes {
             ours = "dev.errnolink.tsuzuki.ui.more.statsSections",
             hook = "app/src/main/java/eu/kanade/tachiyomi/ui/stats/StatsScreen.kt Content",
         ),
-        Route(
-            upstream = "eu.kanade.presentation.more.settings.screen.SettingsMainScreen",
-            ours = "dev.errnolink.tsuzuki.ui.settings.TsuzukiSettingsMainScreen",
-            hook = "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsMainScreen.kt Content",
-        ),
-        Route(
-            upstream = "eu.kanade.presentation.more.settings.screen.SettingsAppearanceScreen",
-            ours = "dev.errnolink.tsuzuki.ui.settings.TsuzukiSettingsAppearanceScreen",
-            hook = "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsAppearanceScreen.kt Content",
-        ),
-        Route(
-            upstream = "eu.kanade.presentation.more.settings.screen.SettingsDataScreen",
-            ours = "dev.errnolink.tsuzuki.ui.settings.TsuzukiSettingsDataScreen",
-            hook = "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsDataScreen.kt Content",
-        ),
 
+        Route(
+            upstream = "exh.ui.batchadd.BatchAddScreen",
+            ours = "dev.errnolink.tsuzuki.ui.more.TsuzukiBatchAddScreen",
+            hook = "app/src/main/java/dev/errnolink/tsuzuki/ui/more/BatchAddScreen.kt Content (new Tsuzuki screen; upstream batchadd UI skipped, BatchAddScreenModel reused)",
+        ),
         Route(
             upstream = "eu.kanade.presentation.more.settings.screen.SettingsMangadexScreen",
             ours = "dev.errnolink.tsuzuki.ui.settings.TsuzukiSettingsMangadexScreen",
             hook = "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsMangadexScreen.kt Content",
-        ),
-        Route(
-            upstream = "eu.kanade.presentation.more.settings.screen.SettingsSearchScreen",
-            ours = "dev.errnolink.tsuzuki.ui.settings.TsuzukiSettingsSearchScreen",
-            hook = "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsSearchScreen.kt Content",
-        ),
-        Route(
-            upstream = "eu.kanade.presentation.more.settings.screen.SettingsSecurityScreen",
-            ours = "dev.errnolink.tsuzuki.ui.settings.TsuzukiSettingsSecurityScreen",
-            hook = "app/src/main/java/eu/kanade/presentation/more/settings/screen/SettingsSecurityScreen.kt Content",
         ),
         Route(
             upstream = "eu.kanade.presentation.more.settings.screen.SettingsTrackingScreen",
@@ -181,34 +156,14 @@ object Routes {
             hook = "app/src/main/java/eu/kanade/presentation/more/settings/screen/advanced/ClearDatabaseScreen.kt Content",
         ),
         Route(
-            upstream = "eu.kanade.presentation.more.settings.screen.appearance.AppLanguageScreen",
-            ours = "dev.errnolink.tsuzuki.ui.settings.TsuzukiAppLanguageScreen",
-            hook = "app/src/main/java/eu/kanade/presentation/more/settings/screen/appearance/AppLanguageScreen.kt Content",
-        ),
-        Route(
             upstream = "eu.kanade.presentation.more.settings.screen.browse.ExtensionStoresScreen",
             ours = "dev.errnolink.tsuzuki.ui.settings.ExtensionStoresScreen",
             hook = "app/src/main/java/eu/kanade/presentation/more/settings/screen/browse/ExtensionStoresScreen.kt Content",
         ),
         Route(
-            upstream = "eu.kanade.presentation.more.settings.screen.data.CreateBackupScreen",
-            ours = "dev.errnolink.tsuzuki.ui.settings.TsuzukiCreateBackupScreen",
-            hook = "app/src/main/java/eu/kanade/presentation/more/settings/screen/data/CreateBackupScreen.kt Content",
-        ),
-        Route(
             upstream = "eu.kanade.presentation.more.settings.screen.data.RestoreBackupScreen",
             ours = "dev.errnolink.tsuzuki.ui.settings.TsuzukiRestoreBackupScreen",
             hook = "app/src/main/java/eu/kanade/presentation/more/settings/screen/data/RestoreBackupScreen.kt Content",
-        ),
-        Route(
-            upstream = "eu.kanade.presentation.more.settings.screen.data.SyncSettingsSelector",
-            ours = "dev.errnolink.tsuzuki.ui.settings.TsuzukiSyncSettingsSelector",
-            hook = "app/src/main/java/eu/kanade/presentation/more/settings/screen/data/SyncSettingsSelector.kt Content",
-        ),
-        Route(
-            upstream = "eu.kanade.presentation.more.settings.screen.data.SyncTriggerOptionsScreen",
-            ours = "dev.errnolink.tsuzuki.ui.settings.TsuzukiSyncTriggerOptionsScreen",
-            hook = "app/src/main/java/eu/kanade/presentation/more/settings/screen/data/SyncTriggerOptionsScreen.kt Content",
         ),
         Route(
             upstream = "eu.kanade.presentation.more.settings.screen.about.OpenSourceLicensesScreen",

@@ -52,6 +52,7 @@ import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.designsystem.rememberCoverArrivalState
 import dev.errnolink.tsuzuki.designsystem.selectionFill
+import dev.errnolink.tsuzuki.ui.details.descriptionStory
 import dev.errnolink.tsuzuki.ui.shell.ShellEmpty
 import dev.errnolink.tsuzuki.ui.shell.ShellLoading
 import eu.kanade.presentation.track.components.TrackLogoIcon
@@ -235,7 +236,7 @@ private fun SearchResultRow(
     val colors = TsuzukiTheme.colors
     val type = trackSearch.publishing_type.lowercase().replaceFirstChar { it.uppercase() }
     val status = trackSearch.publishing_status.lowercase().replaceFirstChar { it.uppercase() }
-    val description = trackSearch.summary.trim()
+    val description = remember(trackSearch.summary) { descriptionStory(trackSearch.summary) }
     val credits = (trackSearch.authors + trackSearch.artists).distinct().joinToString()
     ContextMenu(
         label = trackSearch.title,

@@ -3,16 +3,30 @@
 package exh.source
 
 import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.online.all.EhBasedSource
+import tachiyomi.domain.manga.model.Manga
 
 var mangaDexSourceIds: List<Long> = emptyList()
 
-val LIBRARY_UPDATE_EXCLUDED_SOURCES = listOf(PURURIN_SOURCE_ID, NHENTAI_SOURCE_ID)
+val LIBRARY_UPDATE_EXCLUDED_SOURCES = listOf(EH_SOURCE_ID, EXH_SOURCE_ID, PURURIN_SOURCE_ID, NHENTAI_SOURCE_ID)
 
 // This method MUST be fast!
 fun isMetadataSource(source: Long) = source in MANGADEX_IDS ||
-    mangaDexSourceIds.binarySearch(source) >= 0
+    mangaDexSourceIds.binarySearch(source) >= 0 ||
+    // KMK -->
+    source == EH_SOURCE_ID ||
+    source == EXH_SOURCE_ID
+// KMK <--
 
 fun Source.isMdBasedSource() = id in mangaDexSourceIds
+
+// KMK -->
+fun Source.isEhBasedSource() = this is EhBasedSource && id in eHentaiSourceIds
+// KMK <--
+
+// KMK -->
+fun Manga.isEhBasedManga() = source in eHentaiSourceIds
+// KMK <--
 
 fun Source.getMainSource(): Source = if (this is EnhancedHttpSource) {
     this.source()

@@ -72,4 +72,21 @@ public class ReaderProfilesTests
 
         Assert.Equal(PageFit.Original, ReaderProfiles.Load(path).Get(1)?.Fit);
     }
+
+    [Fact]
+    public void StripZoomIsKeptPerSeriesAndOldFilesOpenAtActualSize()
+    {
+        var path = NewPath();
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, """{"7":{"Layout":"Strip","RightToLeft":false,"Fit":"Width","SpreadOffset":false}}""");
+        var profiles = ReaderProfiles.Load(path);
+        Assert.Equal(1, profiles.Get(7)!.StripZoom);
+
+        profiles.Set(8, profiles.Get(7)! with { StripZoom = 1.6 });
+        profiles.Save();
+
+        var reloaded = ReaderProfiles.Load(path);
+        Assert.Equal(1.6, reloaded.Get(8)!.StripZoom);
+        Assert.Equal(1, reloaded.Get(7)!.StripZoom);
+    }
 }

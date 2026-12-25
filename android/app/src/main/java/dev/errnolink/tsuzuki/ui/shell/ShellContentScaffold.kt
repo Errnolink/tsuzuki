@@ -53,11 +53,14 @@ fun ShellContentScaffold(
     listState: LazyListState? = null,
     capContent: Boolean = true,
     header: @Composable ColumnScope.() -> Unit = {},
+    /** What is being chosen on the page; null while nothing is. */
+    selection: SelectionView? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val colors = TsuzukiTheme.colors
     val motion = TsuzukiTheme.motion
-    val liveClearance = shellBottomPadding()
+    var barHeight by remember { mutableStateOf(0.dp) }
+    val liveClearance = selectionClearance(selection, barHeight)
     val clearance = remember { mutableStateOf(liveClearance) }
     SideEffect {
         if (liveClearance > clearance.value) clearance.value = liveClearance
@@ -92,6 +95,7 @@ fun ShellContentScaffold(
         actions = actions,
         search = search,
         scrolledUnderFraction = scrolledUnderProvider?.let { provider -> { provider.value } },
+        selection = selection,
     )
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.background).floatingNavigationScroll(glass)) {
         val capInset = if (!capContent || capWidth == null) {
@@ -116,15 +120,18 @@ fun ShellContentScaffold(
                     ),
                 )
             }
-            ShellToasts(toasts, Modifier.align(Alignment.BottomCenter).statusToastPadding())
         }
-        Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+        Column(
+            Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .then(if (headerHeight > 0.dp) Modifier.background(colors.background) else Modifier),
+        ) {
             // The row's body height excludes its 4 dp top and bottom padding; the header starts below all of it.
             Spacer(Modifier.height(statusTop + topBodyDp.floatValue.dp + 8.dp))
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .background(colors.background)
                     .onSizeChanged { headerHeight = with(density) { it.height.toDp() } },
             ) {
                 with(this@Column) { header() }
@@ -137,6 +144,10 @@ fun ShellContentScaffold(
                 .fillMaxWidth()
                 .height(topEdgeHeight(statusTop, topBodyDp.floatValue.dp)),
         )
+        SelectionBar(selection, glass, Modifier.align(Alignment.BottomCenter), onHeight = { barHeight = it })
+        androidx.compose.runtime.CompositionLocalProvider(LocalShellBottomPadding provides if (selection != null) liveClearance else LocalShellBottomPadding.current) {
+            ShellToasts(toasts, Modifier.align(Alignment.BottomCenter).statusToastPadding())
+        }
     }
 }
 

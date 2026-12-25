@@ -24,10 +24,6 @@
         <item quantity="one">Tegnap</item>
         <item quantity="other">%1$d napja</item>
     </plurals>
-    <plurals name="num_trackers">
-        <item quantity="one">%d nyilvántartó</item>
-        <item quantity="other">%d nyilvántartó</item>
-    </plurals>
     <plurals name="notification_new_chapters_summary">
         <item quantity="one">%d elemnek</item>
         <item quantity="other">%d elemnek</item>

@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.track.bangumi
 
+import dev.errnolink.tsuzuki.data.track.TrackerPerson
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.database.models.Track
@@ -118,18 +119,15 @@ class Bangumi(id: Long) : BaseTracker(id, "Bangumi") {
     override suspend fun login(username: String, password: String) = login(password)
 
     suspend fun login(code: String) {
-        try {
-            val oauth = api.accessToken(code)
-            interceptor.newAuth(oauth)
-            // Users can set a 'username' (not nickname) once which effectively
-            // replaces the stringified ID in certain queries.
-            // If no username is set, the API returns the user ID as a strings
-            val username = api.getUsername()
-            saveCredentials(username, oauth.accessToken)
-        } catch (e: Throwable) {
-            logout()
-            throw e
-        }
+        // Tsuzuki: a sign-in that fails leaves the old login, if there is one, as it was
+        // Users can set a 'username' (not nickname) once which effectively
+        // replaces the stringified ID in certain queries.
+        // If no username is set, the API returns the user ID as a strings
+        interceptor.signIn(
+            token = { api.accessToken(code) },
+            profile = api::getCurrentUser,
+            person = { TrackerPerson(it.nickname?.ifBlank { null } ?: it.username, setOfNotNull(it.id?.let(TrackerPerson::id), TrackerPerson.name(it.username))) },
+        ) { oauth, user -> saveCredentials(user.username, oauth.accessToken) }
     }
 
     fun saveToken(oauth: BGMOAuth?) {
@@ -145,9 +143,10 @@ class Bangumi(id: Long) : BaseTracker(id, "Bangumi") {
     }
 
     override fun logout() {
-        super.logout()
-        trackPreferences.trackToken(this).delete()
-        interceptor.newAuth(null)
+        interceptor.signOut {
+            super.logout()
+            trackPreferences.trackToken(this).delete()
+        }
     }
 
     companion object {

@@ -1,0 +1,4 @@
+ALTER TABLE extension_store ADD COLUMN approved INTEGER NOT NULL DEFAULT 1;
+
+-- A store without a key was never pinned to anything, so the key it gets later needs a decision.
+UPDATE extension_store SET approved = 0 WHERE trim(signing_key) = '' OR upper(signing_key) = 'NO_SIGNING_KEY';

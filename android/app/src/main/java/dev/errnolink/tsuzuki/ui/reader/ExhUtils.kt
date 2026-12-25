@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +26,9 @@ import dev.errnolink.tsuzuki.designsystem.ContextMenuAction
 import dev.errnolink.tsuzuki.designsystem.DetentSheet
 import dev.errnolink.tsuzuki.designsystem.GlassMenu
 import dev.errnolink.tsuzuki.designsystem.GroupedRow
+import dev.errnolink.tsuzuki.designsystem.Minus
+import dev.errnolink.tsuzuki.designsystem.Plus
+import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import tachiyomi.i18n.sy.SYMR
@@ -32,36 +36,23 @@ import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.i18n.MR
 
 @Composable
-fun ExhUtils(
-    isVisible: Boolean,
-    onSetExhUtilsVisibility: (Boolean) -> Unit,
-    isAutoScroll: Boolean,
-    isAutoScrollEnabled: Boolean,
-    onToggleAutoscroll: (Boolean) -> Unit,
-    autoScrollFrequency: String,
-    onSetAutoScrollFrequency: (String) -> Unit,
-    onClickAutoScrollHelp: () -> Unit,
-    onClickRetryAll: () -> Unit,
-    onClickRetryAllHelp: () -> Unit,
-    onClickBoostPage: () -> Unit,
-    onClickBoostPageHelp: () -> Unit,
-) {
-    DetentSheet(isVisible, stringResource(MR.strings.tsuzuki_reader_tools), { onSetExhUtilsVisibility(false) }) {
-        GroupedRow(stringResource(SYMR.strings.eh_autoscroll), checked = isAutoScroll, onCheckedChange = onToggleAutoscroll, enabled = isAutoScrollEnabled)
+fun ExhUtils(state: ReaderToolsState, actions: ReaderToolsActions) {
+    DetentSheet(state.visible, stringResource(MR.strings.tsuzuki_reader_tools), { actions.setVisible(false) }) {
+        GroupedRow(stringResource(SYMR.strings.eh_autoscroll), checked = state.autoScroll, onCheckedChange = actions.setAutoScroll, enabled = state.autoScrollEnabled)
         var helpExpanded by remember { mutableStateOf(false) }
-        IntervalStepperRow(autoScrollFrequency, onSetAutoScrollFrequency)
-        if (!isAutoScrollEnabled) TsuzukiText(stringResource(SYMR.strings.eh_autoscroll_freq_invalid), color = TsuzukiTheme.colors.destructive)
-        GroupedRow(stringResource(SYMR.strings.eh_retry_all), onClick = onClickRetryAll)
-        GroupedRow(stringResource(SYMR.strings.eh_boost_page), onClick = onClickBoostPage)
+        IntervalStepperRow(state.interval, actions.setInterval)
+        if (!state.autoScrollEnabled) TsuzukiText(stringResource(SYMR.strings.eh_autoscroll_freq_invalid), color = TsuzukiTheme.colors.destructive)
+        GroupedRow(stringResource(SYMR.strings.eh_retry_all), onClick = actions.retryAll)
+        GroupedRow(stringResource(SYMR.strings.eh_boost_page), onClick = actions.boostPage)
         Box {
             GroupedRow(stringResource(MR.strings.label_help), chevron = true, onClick = { helpExpanded = true })
             GlassMenu(
                 expanded = helpExpanded,
                 label = stringResource(MR.strings.label_help),
                 listOf(
-                    ContextMenuAction(stringResource(SYMR.strings.eh_autoscroll_help)) { helpExpanded = false; onClickAutoScrollHelp() },
-                    ContextMenuAction(stringResource(SYMR.strings.eh_retry_all_help)) { helpExpanded = false; onClickRetryAllHelp() },
-                    ContextMenuAction(stringResource(SYMR.strings.eh_boost_page_help)) { helpExpanded = false; onClickBoostPageHelp() },
+                    ContextMenuAction(stringResource(SYMR.strings.eh_autoscroll_help)) { helpExpanded = false; actions.explainAutoScroll() },
+                    ContextMenuAction(stringResource(SYMR.strings.eh_retry_all_help)) { helpExpanded = false; actions.explainRetryAll() },
+                    ContextMenuAction(stringResource(SYMR.strings.eh_boost_page_help)) { helpExpanded = false; actions.explainBoostPage() },
                 ),
                 onDismissRequest = { helpExpanded = false },
             )
@@ -111,7 +102,12 @@ private fun StepperButton(label: String, decrease: Boolean, onClick: () -> Unit)
                 .background(TsuzukiTheme.colors.elevated),
             contentAlignment = Alignment.Center,
         ) {
-            TsuzukiText(if (decrease) "−" else "+", style = TsuzukiTheme.typography.headline, color = TsuzukiTheme.colors.text)
+            Icon(
+                imageVector = if (decrease) TsuzukiIcons.Minus else TsuzukiIcons.Plus,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = TsuzukiTheme.colors.text,
+            )
         }
     }
 }

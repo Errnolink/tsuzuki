@@ -1,6 +1,16 @@
 package eu.kanade.tachiyomi.data.sync.service
 
 import android.content.Context
+import dev.errnolink.tsuzuki.data.merge.graph.OriginKey
+import dev.errnolink.tsuzuki.data.merge.store.MergeStoreSwitch
+import dev.errnolink.tsuzuki.data.track.withoutTrackerLogins
+import dev.errnolink.tsuzuki.mangadex.backup.NekoBackupMapper
+import dev.errnolink.tsuzuki.sync.FileMergeRules
+import dev.errnolink.tsuzuki.sync.MergeFences
+import dev.errnolink.tsuzuki.sync.NekoMergeExchange
+import dev.errnolink.tsuzuki.sync.SyncedCopies
+import eu.kanade.tachiyomi.data.sync.merge.Arrived
+import eu.kanade.tachiyomi.data.sync.merge.MergeWire
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.tachiyomi.data.backup.models.Backup
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
@@ -22,6 +32,8 @@ data class SyncData(
     val snapshotStartedAt: Long = 0,
     val identity: String = "",
     val fullUpload: Boolean = false,
+    // Tsuzuki: with the exchange of EXCHANGE.md on, every record of the merged titles when [backup] holds only what changed.
+    val merged: Backup? = null,
 )
 
 data class SyncResult(
@@ -52,6 +64,62 @@ abstract class SyncService(
 ) {
     abstract suspend fun doSync(syncData: SyncData): SyncResult
 
+    /** The titles in the file as this phone last left it, which tell what either side changed since. */
+    protected open val lastSynced by lazy { SyncedCopies.titlesOf(context) }
+
+    // Tsuzuki: the exchange of docs/neko-merge/EXCHANGE.md. Nothing of it runs while the switch is off.
+    private val mergeFences by lazy { MergeFences.of(context) }
+
+    /** The switch, as the service reads it. Without the storage of the new shape nothing could hold what arrives. Only tests turn it on. */
+    internal var exchangeOn: Boolean = NekoMergeExchange.ENABLED && MergeStoreSwitch.ENABLED
+
+    /** The titles the last staged body brought; kept in the fence file once the body is applied. */
+    private var mergeArrived: List<Arrived> = emptyList()
+
+    /** This device's merged titles whole. A small upload holds only what changed, which says nothing of the rest of a title. */
+    private fun mergedOf(syncData: SyncData): Backup = syncData.merged ?: requireNotNull(syncData.backup)
+
+    private fun held(syncData: SyncData) = MergeWire.held(mergedOf(syncData), mergeFences.load(), NekoMergeExchange.convertedGeneration)
+
+    /** The owners of the merged titles this device remembers from a sync or an edit. */
+    internal fun fencedTitles(): Set<OriginKey> = mergeFences.load().keys
+
+    /** What goes to a partner that knows the contract: the merged titles of [riding] in the native form, the rest as it is. */
+    protected fun toNative(syncData: SyncData, riding: Backup): Backup =
+        if (exchangeOn) MergeWire.outgoing(mergedOf(syncData), riding, mergeFences.load(), NekoMergeExchange.convertedGeneration) else riding
+
+    /**
+     * What goes to the store from an arrived answer: every merged title fenced by generation, in the native form.
+     * [since] is the last time this device's changes went out, in seconds.
+     */
+    protected fun stage(arrived: Backup, syncData: SyncData, since: Long): Backup {
+        if (!exchangeOn) return arrived
+        return MergeWire.stage(arrived, held(syncData), since).also { mergeArrived = it.remembered }.backup
+    }
+
+    /** What goes to a file on WebDAV or Google Drive when there is nothing to merge: the old form, so the present app reads it. */
+    protected fun toFile(syncData: SyncData): SyncData =
+        if (exchangeOn) syncData.copy(backup = MergeWire.legacy(requireNotNull(syncData.backup), held(syncData))) else syncData
+
+    /** The ordinary merge of a file. A title in the new shape is agreed on before it, because this merge goes record by record. */
+    protected fun mergeFile(syncData: SyncData, remote: SyncData): SyncData {
+        if (!exchangeOn) return mergeSyncData(syncData, remote)
+        val (local, file) = MergeWire.align(requireNotNull(syncData.backup), requireNotNull(remote.backup), held(syncData))
+        return mergeSyncData(syncData.copy(backup = local), remote.copy(backup = file))
+    }
+
+    /** What a merged file leaves for the store. */
+    protected fun fromFile(merged: Backup): Backup {
+        if (!exchangeOn) return merged
+        return MergeWire.native(merged).also { mergeArrived = it.remembered }.backup
+    }
+
+    /** Called once the staged body is applied, so the generations it was fenced by are the next sync's. */
+    fun rememberFences() {
+        if (mergeArrived.isNotEmpty()) mergeFences.remember(mergeArrived)
+        mergeArrived = emptyList()
+    }
+
     /**
      * Merges the local and remote sync data into a single JSON string.
      *
@@ -74,7 +142,7 @@ abstract class SyncService(
         val mergedSourcesList =
             mergeSourcesLists(localSyncData.backup?.backupSources, remoteSyncData.backup?.backupSources)
         val mergedPreferencesList =
-            mergePreferencesLists(localSyncData.backup?.backupPreferences, remoteSyncData.backup?.backupPreferences)
+            mergePreferencesLists(localSyncData.backup?.backupPreferences, remoteSyncData.backup?.backupPreferences?.withoutTrackerLogins())
         val mergedSourcePreferencesList = mergeSourcePreferencesLists(
             localSyncData.backup?.backupSourcePreferences,
             remoteSyncData.backup?.backupSourcePreferences,
@@ -108,13 +176,11 @@ abstract class SyncService(
     }
 
     /**
-     * Merges two lists of BackupManga objects, selecting the most recent manga based on the lastModifiedAt value.
-     * If lastModifiedAt is null for a manga, it treats that manga as the oldest possible for comparison purposes.
-     * This function is designed to reconcile local and remote manga lists, ensuring the most up-to-date manga is retained.
+     * Merges two lists of BackupManga objects. [FileMergeRules] says what stays of a title that both hold.
      *
      * @param localMangaList The list of local BackupManga objects or null.
      * @param remoteMangaList The list of remote BackupManga objects or null.
-     * @return A list of BackupManga objects, each representing the most recent version of the manga from either local or remote sources.
+     * @return A list of BackupManga objects, one for each title that either side holds.
      */
     private fun mergeMangaLists(
         localMangaList: List<BackupManga>?,
@@ -124,9 +190,10 @@ abstract class SyncService(
         mergedCategories: List<BackupCategory>,
     ): List<BackupManga> {
         val logTag = "MergeMangaLists"
+        val rules = FileMergeRules(lastSynced.titles())
 
         val localMangaListSafe = localMangaList.orEmpty()
-        val remoteMangaListSafe = remoteMangaList.orEmpty()
+        val remoteMangaListSafe = NekoBackupMapper.withPlainUrls(remoteMangaList.orEmpty(), localMangaListSafe)
 
         logcat(LogPriority.DEBUG, logTag) {
             "Starting merge. Local list size: ${localMangaListSafe.size}, Remote list size: ${remoteMangaListSafe.size}"
@@ -138,7 +205,11 @@ abstract class SyncService(
 
         // Create maps using composite keys
         val localMangaMap = localMangaListSafe.associateBy { mangaCompositeKey(it) }
-        val remoteMangaMap = remoteMangaListSafe.associateBy { mangaCompositeKey(it) }
+        // Tsuzuki: the file can hold a MangaDex title under both of its addresses, which are one now
+        val remoteMangaMap = remoteMangaListSafe.groupingBy { mangaCompositeKey(it) }.reduce { _, first, second ->
+            val (newer, older) = if (first.version > second.version) first to second else second to first
+            newer.apply { chapters = mergeChapters(chapters, older.chapters, FileMergeRules::combined) }
+        }
 
         val localCategoriesMapByOrder = localCategories.associateBy { it.order }
         val remoteCategoriesMapByOrder = remoteCategories.associateBy { it.order }
@@ -171,22 +242,10 @@ abstract class SyncService(
                     remote
                 }
                 local != null && remote != null -> {
-                    // Compare versions to decide which manga to keep
-                    if (local.version >= remote.version) {
-                        logcat(LogPriority.DEBUG, logTag) {
-                            "Keeping local version of ${local.title} with merged chapters."
-                        }
-                        local.chapters = mergeChapters(local.chapters, remote.chapters)
-                        updateCategories(local, localCategoriesMapByOrder)
-                        local
-                    } else {
-                        logcat(LogPriority.DEBUG, logTag) {
-                            "Keeping remote version of ${remote.title} with merged chapters."
-                        }
-                        remote.chapters = mergeChapters(local.chapters, remote.chapters)
-                        updateCategories(remote, remoteCategoriesMapByOrder)
-                        remote
-                    }
+                    val chapters = mergeChapters(local.chapters, remote.chapters) { here, there -> rules.chapter(local, here, there) }
+                    updateCategories(local, localCategoriesMapByOrder)
+                    updateCategories(remote, remoteCategoriesMapByOrder)
+                    rules.title(local, remote).copy(chapters = chapters)
                 }
                 else -> null // No manga found for key
             }
@@ -203,93 +262,34 @@ abstract class SyncService(
         return mergedList
     }
 
-/**
-     * Merges two lists of BackupChapter objects, selecting the most recent chapter based on the lastModifiedAt value.
-     * If lastModifiedAt is null for a chapter, it treats that chapter as the oldest possible for comparison purposes.
-     * This function is designed to reconcile local and remote chapter lists, ensuring the most up-to-date chapter is retained.
-     *
-     * @param localChapters The list of local BackupChapter objects.
-     * @param remoteChapters The list of remote BackupChapter objects.
-     * @return A list of BackupChapter objects, each representing the most recent version of the chapter from either local or remote sources.
-     *
-     * - This function is used in scenarios where local and remote chapter lists need to be synchronized.
-     * - It iterates over the union of the URLs from both local and remote chapters.
-     * - For each URL, it compares the corresponding local and remote chapters based on the lastModifiedAt value.
-     * - If only one source (local or remote) has the chapter for a URL, that chapter is used.
-     * - If both sources have the chapter, the one with the more recent lastModifiedAt value is chosen.
-     * - If lastModifiedAt is null or missing, the chapter is considered the oldest for safety, ensuring that any chapter with a valid timestamp is preferred.
-     * - The resulting list contains the most recent chapters from the combined set of local and remote chapters.
+    /**
+     * Merges two lists of chapters of one title. The address alone says which chapters are the same: the name and
+     * the number change when a source renames a chapter. [choose] makes one of a chapter that both lists hold.
      */
     private fun mergeChapters(
         localChapters: List<BackupChapter>,
         remoteChapters: List<BackupChapter>,
+        choose: (BackupChapter, BackupChapter) -> BackupChapter,
     ): List<BackupChapter> {
-        val logTag = "MergeChapters"
+        // A file written by an older version can hold a renamed chapter twice.
+        fun byAddress(chapters: List<BackupChapter>) =
+            chapters.groupingBy { it.url }.reduce { _, first, second -> FileMergeRules.combined(first, second) }
 
-        fun chapterCompositeKey(chapter: BackupChapter): String {
-            return "${chapter.url}|${chapter.name}|${chapter.chapterNumber}"
+        val local = byAddress(localChapters)
+        val remote = byAddress(remoteChapters)
+        return (local.keys + remote.keys).map { url ->
+            val here = local[url]
+            val there = remote[url]
+            if (here == null || there == null) return@map checkNotNull(here ?: there)
+            val chosen = choose(here, there)
+            // The longer list knows the order better.
+            if (localChapters.size < remoteChapters.size) chosen.copy(sourceOrder = there.sourceOrder) else chosen
         }
-
-        val localChapterMap = localChapters.associateBy { chapterCompositeKey(it) }
-        val remoteChapterMap = remoteChapters.associateBy { chapterCompositeKey(it) }
-
-        logcat(LogPriority.DEBUG, logTag) {
-            "Starting chapter merge. Local chapters: ${localChapters.size}, Remote chapters: ${remoteChapters.size}"
-        }
-
-        // Merge both chapter maps based on version numbers
-        val mergedChapters = (localChapterMap.keys + remoteChapterMap.keys).distinct().mapNotNull { compositeKey ->
-            val localChapter = localChapterMap[compositeKey]
-            val remoteChapter = remoteChapterMap[compositeKey]
-
-            logcat(LogPriority.DEBUG, logTag) {
-                "Processing chapter key: $compositeKey. Local chapter: ${localChapter != null}, " +
-                    "Remote chapter: ${remoteChapter != null}"
-            }
-
-            when {
-                localChapter != null && remoteChapter == null -> {
-                    logcat(LogPriority.DEBUG, logTag) { "Keeping local chapter: ${localChapter.name}." }
-                    localChapter
-                }
-                localChapter == null && remoteChapter != null -> {
-                    logcat(LogPriority.DEBUG, logTag) { "Taking remote chapter: ${remoteChapter.name}." }
-                    remoteChapter
-                }
-                localChapter != null && remoteChapter != null -> {
-                    // Use version number to decide which chapter to keep
-                    val chosenChapter = if (localChapter.version >= remoteChapter.version) {
-                        // If there mare more chapter on remote, local sourceOrder will need to be updated to maintain correct source order.
-                        if (localChapters.size < remoteChapters.size) {
-                            localChapter.sourceOrder = remoteChapter.sourceOrder
-                        }
-                        localChapter
-                    } else {
-                        remoteChapter
-                    }
-                    logcat(LogPriority.DEBUG, logTag) {
-                        "Merging chapter: ${chosenChapter.name}. Chosen version from: ${
-                            if (localChapter.version >= remoteChapter.version) "Local" else "Remote"
-                        }, Local version: ${localChapter.version}, Remote version: ${remoteChapter.version}."
-                    }
-                    chosenChapter
-                }
-                else -> {
-                    logcat(LogPriority.DEBUG, logTag) {
-                        "No chapter found for composite key: $compositeKey. Skipping."
-                    }
-                    null
-                }
-            }
-        }
-
-        logcat(LogPriority.DEBUG, logTag) { "Chapter merge completed. Total merged chapters: ${mergedChapters.size}" }
-
-        return mergedChapters
     }
 
     /**
-     * Merges two lists of SyncCategory objects, prioritizing the category with the most recent order value.
+     * Merges two lists of SyncCategory objects, prioritizing the one that was changed more often, and between
+     * equals the one with the most recent order value.
      *
      * @param localCategoriesList The list of local SyncCategory objects.
      * @param remoteCategoriesList The list of remote SyncCategory objects.
@@ -310,12 +310,17 @@ abstract class SyncService(
             val remoteCategory = remoteCategoriesMap[name]
             if (remoteCategory != null) {
                 // Compare and merge local and remote categories
-                val mergedCategory = if (localCategory.order > remoteCategory.order) {
-                    localCategory
+                // Two categories that only share their name count their changes apart, so those say nothing.
+                val sameCategory = localCategory.uid != 0L && localCategory.uid == remoteCategory.uid
+                val localWins = if (sameCategory && localCategory.version != remoteCategory.version) {
+                    localCategory.version > remoteCategory.version
                 } else {
-                    remoteCategory
+                    localCategory.order > remoteCategory.order
                 }
-                mergedCategoriesMap[name] = mergedCategory
+                val (winner, other) = if (localWins) localCategory to remoteCategory else remoteCategory to localCategory
+                // A device without icons says nothing about this one.
+                if (winner.icon == null) winner.icon = other.icon
+                mergedCategoriesMap[name] = winner
             } else {
                 // If the category is only in the local list, add it to the merged list
                 mergedCategoriesMap[name] = localCategory

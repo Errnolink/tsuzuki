@@ -1,5 +1,13 @@
 package dev.errnolink.tsuzuki.ui.reader
 
+import dev.errnolink.tsuzuki.reader.engine.domain.CheckTallPageUseCase
+import dev.errnolink.tsuzuki.ui.reader.overview.StripMeasure
+import dev.errnolink.tsuzuki.ui.reader.overview.StripReader
+import dev.errnolink.tsuzuki.ui.reader.overview.StripShape
+import dev.errnolink.tsuzuki.ui.reader.stage.StripLook
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.SideEffect
 import android.content.res.Configuration
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -7,16 +15,32 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
 import androidx.core.graphics.Insets
+import coil3.transform.Transformation
+import dev.errnolink.tsuzuki.ui.reader.viewer.pagerItemTransformations
+import dev.errnolink.tsuzuki.ui.reader.viewer.webtoonItemTransformations
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import dev.errnolink.tsuzuki.reader.ReaderTurnSignals
 import dev.errnolink.tsuzuki.reader.TurnEdge
 import dev.errnolink.tsuzuki.reader.engine.bridge.ViewerChaptersBridge
+import dev.errnolink.tsuzuki.reader.engine.decode.ReaderPageSplitFetcher
 import dev.errnolink.tsuzuki.reader.engine.loader.ChapterReloadPolicy
 import dev.errnolink.tsuzuki.reader.engine.loader.KomikkuPageLoaderAdapter
 import dev.errnolink.tsuzuki.reader.engine.loader.ReaderPreloadControllerImpl
@@ -26,7 +50,6 @@ import dev.errnolink.tsuzuki.reader.engine.model.ReaderChapter as EngineReaderCh
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderNavCommand
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderPage as EngineReaderPage
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderUiItem
-import dev.errnolink.tsuzuki.reader.engine.model.ViewerChapters as EngineViewerChapters
 import dev.errnolink.tsuzuki.reader.engine.settings.PageLayout
 import dev.errnolink.tsuzuki.reader.engine.viewer.ReaderColorFilter
 import dev.errnolink.tsuzuki.reader.engine.viewer.ReaderKeyNavigation
@@ -39,12 +62,18 @@ import dev.errnolink.tsuzuki.reader.engine.viewer.navigation.RightAndLeftNavigat
 import dev.errnolink.tsuzuki.reader.engine.viewer.pager.ReaderPagerController
 import dev.errnolink.tsuzuki.reader.engine.viewer.webtoon.ReaderWebtoonController
 import dev.errnolink.tsuzuki.reader.readerCanvasColor
-import dev.errnolink.tsuzuki.reader.readerCanvasDark
+import dev.errnolink.tsuzuki.ui.reader.stage.LocalReaderStage
+import dev.errnolink.tsuzuki.ui.reader.stage.ReaderStageFrame
+import dev.errnolink.tsuzuki.ui.reader.stage.ReaderStageState
+import dev.errnolink.tsuzuki.ui.reader.stage.StageColor
 import dev.errnolink.tsuzuki.ui.reader.viewer.ComposePagerViewer
 import dev.errnolink.tsuzuki.ui.reader.viewer.ComposeWebtoonViewer
+import dev.errnolink.tsuzuki.ui.reader.viewer.LocalPageFold
+import dev.errnolink.tsuzuki.ui.reader.viewer.LocalTapNavigationClaim
 import dev.errnolink.tsuzuki.ui.reader.viewer.PagerViewerConfigUiModel
+import dev.errnolink.tsuzuki.ui.reader.viewer.TapNavigationClaim
 import dev.errnolink.tsuzuki.ui.reader.viewer.WebtoonViewerConfigUiModel
-import eu.kanade.tachiyomi.util.view.setComposeContent
+import dev.errnolink.tsuzuki.ui.reader.viewer.rememberPageFold
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.loader.HttpPageLoader
@@ -53,12 +82,13 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderPage as KomikkuReaderPage
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters as KomikkuViewerChapters
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
+import eu.kanade.tachiyomi.util.view.setComposeContent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -75,6 +105,7 @@ import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import kotlin.math.abs
 
 /**
  * Mounts the Compose engine readers (C4 viewers) as the sole reader over the running Komikku
@@ -87,6 +118,9 @@ class ComposeReaderHost(
     private val activity: ReaderActivity,
     private val preferences: ReaderPreferences = Injekt.get(),
     private val downloadManager: DownloadManager = Injekt.get(),
+    private val showTapZonesOnStart: Boolean = false,
+    /** The stage of the viewer this one replaces. A new one would step back again under controls that are open. */
+    keptStage: ReaderStageState? = null,
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -115,6 +149,8 @@ class ComposeReaderHost(
         activity.viewModel.state.value.lastShiftDoubleState ?: false
     private var doublePagesOverride: Boolean? = null
     private var destroyed = false
+    private val tapZonesPending = mutableStateOf(showTapZonesOnStart)
+    private val tapClaim = TapNavigationClaim()
 
     private var lastKomikkuChapters: KomikkuViewerChapters? = null
 
@@ -134,11 +170,98 @@ class ComposeReaderHost(
         },
     )
 
+    private var rebuildScheduled = false
+
     private val preloadController = ReaderPreloadControllerImpl(
         context = activity.applicationContext,
         scope = scope,
+        onPageSplit = { _, _ -> scheduleRebuild() },
+        isSplitTallPagesEnabled = { preferences.splitTallPages().get() },
         onRequestPreloadChapter = { onEngineChapterPreloadRequested(it) },
+        transformationsFor = ::transformationsFor,
     )
+
+    private fun transformationsFor(item: ReaderUiItem): List<Transformation> {
+        if (isWebtoon) {
+            return webtoonConfigFlow.value
+                ?.let { webtoonItemTransformations(isSlice = item is ReaderUiItem.SplitPage, it) }
+                .orEmpty()
+        }
+        return pagerConfigFlow.value
+            ?.let {
+                val width = view.width - view.paddingLeft - view.paddingRight
+                val height = view.height - view.paddingTop - view.paddingBottom
+                pagerItemTransformations(item, it, width.toFloat(), height.toFloat())
+            }
+            .orEmpty()
+    }
+
+    private var stripMeasure: StripMeasure? by mutableStateOf(null)
+
+    /** What the overview of the chapter needs of the open strip. */
+    val stripReader: StripReader = object : StripReader {
+        override val measure get() = stripMeasure
+        override val progress get() = webtoonProgressFlow
+        override val crops get() = webtoonConfigFlow.value?.cropBorders == true
+        override val turns get() = webtoonConfigFlow.value
+            ?.let { webtoonItemTransformations(isSlice = false, it.copy(cropBorders = false, eInkMode = false)) }.orEmpty()
+
+        private fun pageAt(index: Int) = bridge.current.currChapter.pages?.getOrNull(index)
+
+        override fun parts(page: Int): FloatArray {
+            val wanted = pageAt(page) ?: return floatArrayOf()
+            val ratios = itemsFlow.value.mapNotNull { item ->
+                when (item) {
+                    is ReaderUiItem.Page -> item.page.takeIf { it.isFromSamePage(wanted) }?.aspectRatio
+                    is ReaderUiItem.SplitPage -> item.split.takeIf { it.page.isFromSamePage(wanted) }?.aspectRatio
+                    is ReaderUiItem.Transition -> null
+                }
+            }
+            return if (ratios.all { it > 0f }) FloatArray(ratios.size) { 1f / ratios[it] } else floatArrayOf()
+        }
+
+        override fun slices(width: Int, height: Int): Boolean = cut(EngineReaderPage(0), width, height).isNotEmpty()
+
+        private fun cut(page: EngineReaderPage, width: Int, height: Int) =
+            if (preferences.splitTallPages().get()) CheckTallPageUseCase().computeSplits(page, width, height, preloadController.getScreenHeight()).orEmpty() else emptyList()
+
+        override fun learn(page: Int, width: Int, height: Int, shape: StripShape) {
+            // The pages on the screen are measured by the viewer itself.
+            if (destroyed || page == webtoonProgressFlow.value.pageIndex) return
+            val target = pageAt(page) ?: return
+            val known = target.aspectRatio
+            val ratio = 1f / shape.height
+            // A trimmed page the viewer has drawn is known better than its small picture can tell.
+            if (known <= 0f || abs(known - ratio) > ratio * 0.03f) target.aspectRatio = ratio
+            if (target.precomputedSplits != null || !preferences.splitTallPages().get()) return
+            val slices = cut(target, width, height)
+            target.precomputedSplits = slices
+            if (slices.isNotEmpty()) scheduleRebuild()
+        }
+    }
+
+    val stage: ReaderStageState = mountedOn(keptStage ?: ReaderStageState())
+    private var activeIndex = 0
+
+    private fun mountedOn(stage: ReaderStageState) = stage.apply {
+        slot = null
+        held = false
+        onOpen = activity::showMenu
+        onClose = activity::hideMenu
+        onNeighbour = { step -> sendNavCommand(ReaderNavCommand.ScrollToItem(activeIndex + step)) }
+        onJump = ::landOn
+    }
+
+    /** Lands on a page of the open chapter at once, so no page between is shown, counted or saved. */
+    private fun landOn(pageIndex: Int, inPage: Float) {
+        if (isWebtoon) {
+            jumpToWebtoonPosition(pageIndex, inPage)
+            return
+        }
+        val page = activity.viewModel.state.value.currentChapter?.pages?.getOrNull(pageIndex) ?: return
+        val enginePage = bridge.enginePageOf(page) ?: return
+        sendNavCommand(ReaderNavCommand.SnapToPage(pageIndex = enginePage.index, chapterId = enginePage.chapter.chapter.id))
+    }
 
     val view: ComposeView = ComposeView(activity).apply {
         layoutParams = FrameLayout.LayoutParams(
@@ -149,7 +272,11 @@ class ComposeReaderHost(
             applyInsets(v, windowInsets, preferences.fullscreen().get(), preferences.drawUnderCutout().get())
             windowInsets
         }
-        setComposeContent { this@ComposeReaderHost.ReaderContent() }
+        setComposeContent {
+            CompositionLocalProvider(LocalTapNavigationClaim provides tapClaim, LocalReaderStage provides stage) {
+                this@ComposeReaderHost.ReaderContent()
+            }
+        }
     }
 
     init {
@@ -248,6 +375,15 @@ class ComposeReaderHost(
         }
     }
 
+    private fun scheduleRebuild() {
+        if (destroyed || rebuildScheduled) return
+        rebuildScheduled = true
+        scope.launch {
+            rebuildScheduled = false
+            rebuild()
+        }
+    }
+
     private fun rebuild() {
         if (destroyed) return
         try {
@@ -263,8 +399,6 @@ class ComposeReaderHost(
                 mode = mode,
                 alwaysShowChapterTransition = preferences.alwaysShowChapterTransition().get(),
             )
-            val screenHeight =
-                if (preferences.splitTallPages().get()) activity.resources.displayMetrics.heightPixels else 0
             val items = when (resolvedKind) {
                 is ComposeReaderKind.Pager -> {
                     pagerController.buildItems(
@@ -280,8 +414,9 @@ class ComposeReaderHost(
                     webtoonController.buildItems(
                         chapters = engine,
                         forceTransition = forceTransition,
-                        screenHeight = screenHeight,
+                        screenHeight = 0,
                         existingItems = itemsFlow.value,
+                        allowSplits = preferences.splitTallPages().get(),
                     )
                 }
             }
@@ -335,9 +470,12 @@ class ComposeReaderHost(
         destroyed = true
         ComposeReaderState.activeKind = null
         preloadController.release()
+        ReaderPageSplitFetcher.clearCache()
         bridge.release()
         scope.cancel()
         (view.parent as? ViewGroup)?.removeView(view)
+        // Left alone it would live until the activity ends, and follow the stage it shares with the next viewer.
+        view.disposeComposition()
     }
 
     // region Programmatic navigation
@@ -363,6 +501,23 @@ class ComposeReaderHost(
             ReaderNavCommand.SnapToPage(
                 pageIndex = enginePage.index,
                 chapterId = enginePage.chapter.chapter.id,
+            ),
+        )
+    }
+
+    /** Jumps Webtoon scroll position immediately to an exact sub-page offset. */
+    fun jumpToWebtoonPosition(pageIndex: Int, inPageFraction: Float) {
+        if (!isWebtoon) {
+            jumpToPageIndex(pageIndex)
+            return
+        }
+        val page = activity.viewModel.state.value.currentChapter?.pages?.getOrNull(pageIndex) ?: return
+        val enginePage = bridge.enginePageOf(page) ?: return
+        sendNavCommand(
+            ReaderNavCommand.SnapToPage(
+                pageIndex = enginePage.index,
+                chapterId = enginePage.chapter.chapter.id,
+                inPageFraction = inPageFraction.coerceIn(0f, 0.999f),
             ),
         )
     }
@@ -417,53 +572,68 @@ class ComposeReaderHost(
     // region Key events
 
     fun handleKeyEvent(event: KeyEvent): Boolean {
-        val isUp = event.action == KeyEvent.ACTION_UP
+        val triggerRepeat = ReaderKeyNavigation.shouldTriggerAction(
+            action = event.action,
+            repeatCount = event.repeatCount,
+            allowRepeat = true,
+        )
+        val triggerOnce = ReaderKeyNavigation.shouldTriggerAction(
+            action = event.action,
+            repeatCount = event.repeatCount,
+            allowRepeat = false,
+        )
         val ctrlPressed = event.metaState and KeyEvent.META_CTRL_ON > 0
         val menuVisible = activity.viewModel.state.value.menuVisible
         when (event.keyCode) {
             KeyEvent.KEYCODE_VOLUME_DOWN -> {
                 if (!preferences.readWithVolumeKeys().get() || menuVisible) return false
-                if (isUp) {
+                if (triggerRepeat) {
                     flashKeyGlow(event.keyCode, ctrlPressed)
                     step(forward = !preferences.readWithVolumeKeysInverted().get())
                 }
             }
             KeyEvent.KEYCODE_VOLUME_UP -> {
                 if (!preferences.readWithVolumeKeys().get() || menuVisible) return false
-                if (isUp) {
+                if (triggerRepeat) {
                     flashKeyGlow(event.keyCode, ctrlPressed)
                     step(forward = preferences.readWithVolumeKeysInverted().get())
                 }
             }
-            KeyEvent.KEYCODE_DPAD_RIGHT -> if (isUp) {
-                flashKeyGlow(event.keyCode, ctrlPressed)
-                if (ctrlPressed) loadAdjacentChapter(forward = true) else moveSide(right = true)
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                val trigger = if (ctrlPressed) triggerOnce else triggerRepeat
+                if (trigger) {
+                    flashKeyGlow(event.keyCode, ctrlPressed)
+                    if (ctrlPressed) loadAdjacentChapter(forward = true) else moveSide(right = true)
+                }
             }
-            KeyEvent.KEYCODE_DPAD_LEFT -> if (isUp) {
-                flashKeyGlow(event.keyCode, ctrlPressed)
-                if (ctrlPressed) loadAdjacentChapter(forward = false) else moveSide(right = false)
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                val trigger = if (ctrlPressed) triggerOnce else triggerRepeat
+                if (trigger) {
+                    flashKeyGlow(event.keyCode, ctrlPressed)
+                    if (ctrlPressed) loadAdjacentChapter(forward = false) else moveSide(right = false)
+                }
             }
-            KeyEvent.KEYCODE_DPAD_DOWN -> if (isUp) {
-                flashKeyGlow(event.keyCode, ctrlPressed)
-                step(forward = true)
-            }
-            KeyEvent.KEYCODE_DPAD_UP -> if (isUp) {
-                flashKeyGlow(event.keyCode, ctrlPressed)
-                step(forward = false)
-            }
-            KeyEvent.KEYCODE_PAGE_DOWN -> if (isUp) {
+            KeyEvent.KEYCODE_DPAD_DOWN -> if (triggerRepeat) {
                 flashKeyGlow(event.keyCode, ctrlPressed)
                 step(forward = true)
             }
-            KeyEvent.KEYCODE_PAGE_UP -> if (isUp) {
+            KeyEvent.KEYCODE_DPAD_UP -> if (triggerRepeat) {
                 flashKeyGlow(event.keyCode, ctrlPressed)
                 step(forward = false)
             }
-            KeyEvent.KEYCODE_MENU -> if (isUp) activity.toggleMenu()
+            KeyEvent.KEYCODE_PAGE_DOWN -> if (triggerRepeat) {
+                flashKeyGlow(event.keyCode, ctrlPressed)
+                step(forward = true)
+            }
+            KeyEvent.KEYCODE_PAGE_UP -> if (triggerRepeat) {
+                flashKeyGlow(event.keyCode, ctrlPressed)
+                step(forward = false)
+            }
+            KeyEvent.KEYCODE_MENU -> if (triggerOnce) activity.toggleMenu()
             else -> {
                 val forward = ReaderKeyNavigation.resolveAdjacentDirection(event.keyCode, isRtl())
                     ?: return false
-                if (isUp) {
+                if (triggerOnce) {
                     loadAdjacentChapter(forward)
                     flashChapterKeyGlow(forward)
                 }
@@ -478,11 +648,15 @@ class ComposeReaderHost(
         val vscroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
         if (vscroll == 0f) return false
         if (isWebtoon) {
-            val distance = activity.resources.displayMetrics.heightPixels * 3 / 4
-            sendNavCommand(ReaderNavCommand.ScrollByDelta(vscroll * distance))
+            val delta = ReaderKeyNavigation.webtoonScrollDelta(
+                vscroll = vscroll,
+                viewportHeightPx = activity.resources.displayMetrics.heightPixels,
+            )
+            sendNavCommand(ReaderNavCommand.ScrollByDelta(delta))
         } else {
-            flashKeyGlow(if (vscroll > 0) KeyEvent.KEYCODE_PAGE_DOWN else KeyEvent.KEYCODE_PAGE_UP, ctrlPressed = false)
-            step(forward = vscroll > 0)
+            val forward = ReaderKeyNavigation.isMouseWheelForward(vscroll)
+            flashKeyGlow(if (forward) KeyEvent.KEYCODE_PAGE_DOWN else KeyEvent.KEYCODE_PAGE_UP, ctrlPressed = false)
+            step(forward = forward)
         }
         return true
     }
@@ -541,6 +715,7 @@ class ComposeReaderHost(
     // region Viewer callbacks
 
     private fun onActiveItemChanged(index: Int) {
+        activeIndex = index
         preloadController.onPositionChanged(
             currentIndex = index,
             items = itemsFlow.value,
@@ -574,8 +749,8 @@ class ComposeReaderHost(
     private fun onNavigateToChapter(chapterId: Long, navTarget: ChapterNavTarget) {
         val engine = bridge.current
         when (chapterId) {
-            engine.nextChapter?.chapter?.id -> activity.loadNextChapter()
-            engine.prevChapter?.chapter?.id -> activity.loadPreviousChapter()
+            engine.nextChapter?.chapter?.id -> activity.loadNextChapter(navTarget)
+            engine.prevChapter?.chapter?.id -> activity.loadPreviousChapter(navTarget)
         }
     }
 
@@ -713,34 +888,97 @@ class ComposeReaderHost(
         val webtoonConfig by webtoonConfigFlow.collectAsState()
         if (items.isEmpty()) return
 
-        when (resolvedKind) {
-            is ComposeReaderKind.Pager -> {
-                val config = pagerConfig ?: return
-                ComposePagerViewer(
-                    items = items,
-                    config = config,
-                    onActiveItemChanged = ::onActiveItemChanged,
-                    onPageSelected = ::onPageSelected,
-                    onTransitionSelected = ::onTransitionSelected,
-                    navCommands = navCommands,
-                )
+        val stage = stage
+        if (stage == null) {
+            Viewer(items, resolvedKind, pagerConfig, webtoonConfig)
+            return
+        }
+        val config = webtoonConfig?.takeIf { resolvedKind == ComposeReaderKind.Webtoon }
+        val menuVisible = if (config != null) config.menuVisible else pagerConfig?.menuVisible == true
+        val canvasColor = (if (config != null) config.backgroundColor else pagerConfig?.backgroundColor) ?: return
+        LaunchedEffect(menuVisible) { stage.open = menuVisible }
+        if (config != null) {
+            val gap = with(LocalDensity.current) { if (config.hasGaps) 16.dp.toPx() else 0f }
+            SideEffect { stage.stripLook = StripLook(config.sidePaddingPercent, gap, canvasColor) }
+        }
+        LaunchedEffect(menuVisible, canvasColor) {
+            // The stage is dark under a light page too.
+            WindowCompat.getInsetsController(activity.window, view).run {
+                val light = !menuVisible && canvasColor.luminance() > 0.5f
+                isAppearanceLightStatusBars = light
+                isAppearanceLightNavigationBars = light
             }
-            ComposeReaderKind.Webtoon -> {
-                val config = webtoonConfig ?: return
-                ComposeWebtoonViewer(
-                    items = items,
-                    config = config,
-                    navCommands = navCommands,
-                    onActiveItemChanged = ::onActiveItemChanged,
-                    onPageSelected = { onPageSelected(it, false) },
-                    onTransitionSelected = ::onTransitionSelected,
-                    onPageLongTap = { onPageLongTap(it, null) },
-                    onNavigateAdjacent = ::loadAdjacentChapter,
-                    onWebtoonProgressChanged = { progress, viewportFraction ->
-                        _webtoonProgressFlow.value = WebtoonProgressState(progress, viewportFraction)
-                    },
-                )
+            // The room a cutout keeps free belongs to the stage as well.
+            snapshotFlow { stage.progress.value }.collect {
+                view.setBackgroundColor(lerp(canvasColor, StageColor, it.coerceIn(0f, 1f)).toArgb())
             }
+        }
+        ReaderStageFrame(stage, strip = config != null, canvasColor = canvasColor, tapClaim = tapClaim) {
+            Viewer(items, resolvedKind, pagerConfig, webtoonConfig)
+        }
+    }
+
+    @Composable
+    private fun Viewer(
+        items: List<ReaderUiItem>,
+        resolvedKind: ComposeReaderKind,
+        pagerConfig: dev.errnolink.tsuzuki.ui.reader.viewer.PagerViewerConfigUiModel?,
+        webtoonConfig: dev.errnolink.tsuzuki.ui.reader.viewer.WebtoonViewerConfigUiModel?,
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            var navigation: EngineViewerNavigation? = null
+            var isLtr = true
+            var menuVisible = false
+            when (resolvedKind) {
+                is ComposeReaderKind.Pager -> {
+                    val config = pagerConfig ?: return
+                    navigation = config.navigator
+                    isLtr = !config.isRtl
+                    menuVisible = config.menuVisible
+                    val fold = rememberPageFold(activity, view, wanted = config.doublePages)
+                    CompositionLocalProvider(LocalPageFold provides fold) {
+                        ComposePagerViewer(
+                            items = items,
+                            config = config,
+                            onActiveItemChanged = ::onActiveItemChanged,
+                            onPageSelected = ::onPageSelected,
+                            onTransitionSelected = ::onTransitionSelected,
+                            navCommands = navCommands,
+                        )
+                    }
+                }
+                ComposeReaderKind.Webtoon -> {
+                    val config = webtoonConfig ?: return
+                    navigation = config.navigator
+                    menuVisible = config.menuVisible
+                    ComposeWebtoonViewer(
+                        items = items,
+                        config = config,
+                        navCommands = navCommands,
+                        onActiveItemChanged = ::onActiveItemChanged,
+                        onPageSelected = { onPageSelected(it, false) },
+                        onTransitionSelected = ::onTransitionSelected,
+                        onPageLongTap = { onPageLongTap(it, null) },
+                        onNavigateAdjacent = ::step,
+                        onWebtoonProgressChanged = { progress, viewportFraction, pageIndex, inPageFraction ->
+                            _webtoonProgressFlow.value = WebtoonProgressState(
+                                progress = progress,
+                                viewportFraction = viewportFraction,
+                                pageIndex = pageIndex,
+                                inPageFraction = inPageFraction,
+                            )
+                        },
+                        onMeasured = { stripMeasure = it },
+                    )
+                }
+            }
+            GestureNavigationOverlay(
+                navigation = navigation,
+                isLtr = isLtr,
+                visible = tapZonesPending.value && !menuVisible,
+                tapClaim = tapClaim,
+                onDismiss = { tapZonesPending.value = false },
+            )
         }
     }
 
@@ -799,12 +1037,17 @@ class ComposeReaderHost(
             ),
             preloadPageAmount = preferences.preloadSize().get(),
             onToggleMenu = activity::toggleMenu,
-            onNavigateAdjacent = ::loadAdjacentChapter,
+            onNavigateAdjacent = ::step,
             onTapTurn = { _, xFraction, yFraction -> flashTapTurnGlow(xFraction, yFraction) },
             onRetryTransition = ::onEngineChapterPreloadRequested,
             onNavigateToChapter = { chapter, navTarget -> onNavigateToChapter(chapter.id, navTarget) },
             onRequestPreloadChapter = ::onEngineChapterPreloadRequested,
             onPageLongTap = ::onPageLongTap,
+            onWidePageDetected = { _ ->
+                if (effectiveDoublePages() || preferences.dualPageSplitPaged().get()) {
+                    scheduleRebuild()
+                }
+            },
         )
     }
 

@@ -2,31 +2,22 @@ package dev.errnolink.tsuzuki.ui.browse
 
 import android.content.Context
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.errnolink.tsuzuki.designsystem.IconButton
 import dev.errnolink.tsuzuki.designsystem.PillButton
 import dev.errnolink.tsuzuki.designsystem.ProgressMark
 import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
-import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
+import dev.errnolink.tsuzuki.designsystem.groupRowShape
 import eu.kanade.presentation.browse.components.ExtensionIcon
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
@@ -64,7 +55,6 @@ internal fun CurrentExtensionRow(
         onLongClick = onLongClick,
         subtitle = extensionSubtitle(extension, context),
         subtitleStyle = TsuzukiTheme.typography.caption1,
-        subtitleMaxLines = 2,
         subtitleSpacing = 3.dp,
         leading = {
             if (busy) ProgressMark(0f, extension.name)
@@ -75,11 +65,7 @@ internal fun CurrentExtensionRow(
         modifier = Modifier
             .fillMaxWidth().padding(horizontal = 20.dp)
             .clip(
-                RoundedCornerShape(
-                    topStart = if (index == 0) 14.dp else 0.dp, topEnd = if (index == 0) 14.dp else 0.dp,
-                    bottomStart = if (index == lastIndex) 14.dp else 0.dp,
-                    bottomEnd = if (index == lastIndex) 14.dp else 0.dp,
-                ),
+                groupRowShape(first = index == 0, last = index == lastIndex),
             ).background(colors.grouped),
         trailing = {
             if (extension is Extension.Available && extension.sources.isNotEmpty() && !busy) {

@@ -13,6 +13,7 @@ fun EditMergedSettingsDialog(
     onPositiveClick: (List<MergedMangaReference>) -> Unit,
     // KMK -->
     onOpenEntryClick: (MergedMangaReference) -> Unit,
+    onMakeMainClick: ((MergedMangaReference) -> Unit)? = null,
     // KMK <--
 ) {
     EditMergedSettingsSheet(
@@ -21,5 +22,6 @@ fun EditMergedSettingsDialog(
         onDeleteClick = onDeleteClick,
         onPositiveClick = onPositiveClick,
         onOpenEntryClick = onOpenEntryClick,
+        onMakeMainClick = onMakeMainClick,
     )
 }

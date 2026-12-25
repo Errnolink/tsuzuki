@@ -1,7 +1,10 @@
 package eu.kanade.tachiyomi.data.download
 
+import android.app.Notification
 import android.content.Context
 import com.hippo.unifile.UniFile
+import dev.errnolink.tsuzuki.data.download.DownloadProgress
+import dev.errnolink.tsuzuki.ehentai.EhStoppedException
 import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.domain.manga.model.getComicInfo
 import eu.kanade.domain.source.service.SourcePreferences
@@ -16,6 +19,7 @@ import eu.kanade.tachiyomi.util.storage.DiskUtil
 import eu.kanade.tachiyomi.util.storage.DiskUtil.NOMEDIA_FILE
 import eu.kanade.tachiyomi.util.storage.saveTo
 import exh.source.MERGED_SOURCE_ID
+import exh.source.isEhBasedSource
 
 import exh.util.DataSaver
 import exh.util.DataSaver.Companion.getImage
@@ -27,9 +31,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -43,10 +48,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import mihon.core.archive.CbzCrypto
 import mihon.core.archive.ZipWriter
@@ -55,7 +62,6 @@ import okhttp3.Response
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.storage.extension
 import tachiyomi.core.common.util.lang.launchIO
-import tachiyomi.core.common.util.lang.launchNow
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.core.metadata.comicinfo.COMIC_INFO_FILE
@@ -73,6 +79,7 @@ import uy.kohesive.injekt.injectLazy
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.Locale
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * This class is the one in charge of downloading chapters.
@@ -131,12 +138,64 @@ class Downloader(
     @Volatile
     var isPaused: Boolean = false
 
+    // Tsuzuki -->
+    /** Sources that wait while the others download. Kept in preferences, so it survives a restart. */
+    private val pausedSources = downloadPreferences.pausedSources()
+
+    /** The reader paused everything, as opposed to a queue that stopped by itself. Ends with the last download. */
+    private val pausedByReader = downloadPreferences.pausedByReader()
+
+    /** The chapters that are done since the queue began to run. Only for the notification. */
+    @Volatile
+    private var finished = 0
+
+    /** Not [queueLock]: the notifier asks for the progress, and whoever holds that one may be waiting for the notifier. */
+    private val progressLock = Any()
+
+    /** Counts up when a failed download may run again, since a status alone doesn't wake the running job. */
+    private val retries = MutableStateFlow(0)
+
+    private val Download.isSourcePaused: Boolean
+        get() = source.id.toString() in pausedSources.get()
+    // Tsuzuki <--
+
+    // Tsuzuki -->
+    private val restored = MutableStateFlow(false)
+
     init {
-        launchNow {
-            val chapters = async { store.restore() }
-            addAllToQueue(chapters.await())
+        scope.launch {
+            // The sources load after the app started, and one can be installed at any time
+            sourceManager.sources.collect {
+                if (!restoreQueue()) restored.value = true
+            }
         }
     }
+
+    /** Suspends until the queue holds a download, or its sources had [SOURCES_WAIT] to load. */
+    suspend fun awaitRestored() {
+        withTimeoutOrNull(SOURCES_WAIT) {
+            combine(queueState, restored) { queue, restored -> restored || queue.isNotEmpty() }.first { it }
+        } ?: run { restored.value = true } // The next job doesn't wait for them again
+    }
+
+    /** Puts the stored downloads whose source is there into the queue. True while others wait for theirs. */
+    private suspend fun restoreQueue(): Boolean {
+        val stored = store.restore(queueState.value.mapTo(HashSet()) { it.chapter.id })
+        if (stored.downloads.isNotEmpty()) {
+            synchronized(queueLock) {
+                val orders = store.orders()
+                _queueState.update { queue ->
+                    val queued = queue.mapTo(HashSet()) { it.chapter.id }
+                    // One may have been queued or canceled in the meantime
+                    val back = stored.downloads.filter { it.chapter.id !in queued && it.chapter.id in orders }
+                    back.forEach { it.status = Download.State.QUEUE }
+                    (queue + back).sortedBy { orders[it.chapter.id] ?: Int.MAX_VALUE }
+                }
+            }
+        }
+        return stored.missingSource
+    }
+    // Tsuzuki <--
 
     /**
      * Starts the downloader. It doesn't do anything if it's already running or there isn't anything
@@ -149,16 +208,20 @@ class Downloader(
             return false
         }
 
+        val pending = queueState.value.filter { it.status != Download.State.DOWNLOADED }
+        // Tsuzuki: nothing to do while every source that has downloads is paused
+        if (pending.isNotEmpty() && pending.all { it.isSourcePaused }) return false
+
         // KMK -->
         notifier.dismissPaused()
         // KMK <--
 
-        val pending = queueState.value.filter { it.status != Download.State.DOWNLOADED }
         pending.forEach { if (it.status != Download.State.QUEUE) it.status = Download.State.QUEUE }
 
         isPaused = false
 
-        launchDownloaderJob()
+        // Tsuzuki: under the lock, so the new job finds itself in [downloaderJob] when it asks whether to stop
+        synchronized(queueLock) { launchDownloaderJob() }
 
         return pending.isNotEmpty()
     }
@@ -170,9 +233,14 @@ class Downloader(
         cancelDownloaderJob()
         queueState.value
             .filter { it.status == Download.State.DOWNLOADING }
-            .forEach { it.status = Download.State.ERROR }
+            // Tsuzuki: a source paused a moment ago didn't fail
+            .forEach { it.status = if (it.isSourcePaused) Download.State.QUEUE else Download.State.ERROR }
+
+        // Tsuzuki: nothing left to do, so the next chapters are counted anew
+        if (areAllDownloadsFinished()) finished = 0
 
         if (reason != null) {
+            notifier.dismissProgress()
             notifier.onWarning(reason)
             return
         }
@@ -199,6 +267,81 @@ class Downloader(
         isPaused = true
     }
 
+    // Tsuzuki -->
+    /**
+     * Ends the running downloads because the system ended the job they run in. Unlike [stop] this leaves the job alone:
+     * WorkManager has queued it again and starts it when the system allows, which [stop] would call off.
+     */
+    fun interrupt() {
+        pause()
+        notifier.dismissProgress()
+    }
+
+    /** The same while there is no network. The chapters keep their place and nothing counts as failed. */
+    fun waitForNetwork(reason: String): Notification {
+        interrupt()
+        return notifier.onWaiting(reason)
+    }
+
+    /** Starts the job that runs the queue. A long one a reader asked for is a transfer, if the system has that. */
+    fun startJob(byReader: Boolean) = DownloadJob.start(context, transfer = byReader && isLong())
+
+    /** A reader asked for more while an ordinary job runs. */
+    fun protectJob() {
+        if (isLong()) DownloadJob.protect(context)
+    }
+
+    private fun isLong() = queueState.value.count { it.status != Download.State.DOWNLOADED && !it.isSourcePaused } >= LONG_QUEUE
+
+    /**
+     * Pauses the downloads of one source and lets the others run. The downloader stops when no other has any left.
+     */
+    fun pauseSource(sourceId: Long) {
+        synchronized(queueLock) {
+            pausedSources.set(pausedSources.get() + sourceId.toString())
+            if (isRunning && areAllDownloadsFinished()) {
+                pause()
+                stop()
+            }
+        }
+    }
+
+    /**
+     * Lets one source download again, its failed chapters included. While the downloader stands still every source
+     * does, so the others then stay paused instead of starting along.
+     */
+    fun resumeSource(sourceId: Long) {
+        synchronized(queueLock) {
+            val others = if (isRunning) emptyList() else queueState.value.map { it.source.id }.filter { it != sourceId }
+            pausedSources.set(pausedSources.get() + others.map(Long::toString) - sourceId.toString())
+            queueState.value
+                .filter { it.source.id == sourceId && it.status == Download.State.ERROR }
+                .forEach { it.status = Download.State.QUEUE }
+            retries.value++
+        }
+    }
+
+    /**
+     * Queues a failed download again without disturbing the ones that run.
+     */
+    fun retry(download: Download) {
+        synchronized(queueLock) {
+            if (!isRunning || download.isSourcePaused) return resumeSource(download.source.id)
+            if (download.status == Download.State.ERROR) download.status = Download.State.QUEUE
+            retries.value++
+        }
+    }
+
+    /**
+     * Ends the pause of the sources when nothing else is left to start.
+     */
+    fun resumeSourcesIfAllPaused() {
+        synchronized(queueLock) {
+            if (queueState.value.all { it.isSourcePaused }) pausedSources.set(emptySet())
+        }
+    }
+    // Tsuzuki <--
+
     /**
      * Removes everything from the queue.
      */
@@ -220,11 +363,18 @@ class Downloader(
             // Page writes block, so a canceled job can still be writing the pages this one would start on. Not
             // cancelable, so a job canceled while waiting still finishes after the one before it.
             withContext(NonCancellable) { previousJob?.join() }
+            val downloader = currentCoroutineContext().job
+            // Tsuzuki: the job before this one may have finished the last chapter, and it can't stop this one
+            downloader.stopIfCurrent { areAllDownloadsFinished() }
+            downloader.ensureActive()
 
             val activeDownloadsFlow = combine(
                 queueState,
                 downloadPreferences.parallelSourceLimit().changes(),
-            ) { a, b -> a to b }.transformLatest { (queue, parallelCount) ->
+                // Tsuzuki -->
+                pausedSources.changes(),
+                retries,
+            ) { a, b, paused, _ -> a.filter { it.source.id.toString() !in paused } to b }.transformLatest { (queue, parallelCount) ->
                 while (true) {
                     val activeDownloads = queue.asSequence()
                         // Ignore completed downloads, leave them in the queue
@@ -249,6 +399,8 @@ class Downloader(
             // Use supervisorScope to cancel child jobs when the downloader job is cancelled
             supervisorScope {
                 val sourceJobs = mutableMapOf<HttpSource, Job>()
+                // Tsuzuki: jobs that were canceled but may still be writing a page
+                val endingJobs = mutableMapOf<HttpSource, Job>()
                 val downloadJobs = ConcurrentHashMap<Download, Job>()
 
                 // A source runs several of its chapters at once, so a removed one is stopped by itself
@@ -262,13 +414,20 @@ class Downloader(
                     val activeSources = activeDownloads.map { it.source }
                     val sourceJobsToStop = sourceJobs.filter { it.key !in activeSources }
                     sourceJobsToStop.forEach { (source, job) ->
+                        // Tsuzuki: what the job had begun waits again
+                        job.invokeOnCompletion {
+                            queueState.value
+                                .filter { it.source == source && it.status == Download.State.DOWNLOADING }
+                                .forEach { it.status = Download.State.QUEUE }
+                        }
+                        endingJobs[source] = job
                         job.cancel()
                         sourceJobs.remove(source)
                     }
 
                     val sourcesToStart = activeSources.filter { it !in sourceJobs }
                     sourcesToStart.forEach { source ->
-                        sourceJobs[source] = launchSourceJob(source, downloadJobs)
+                        sourceJobs[source] = launchSourceJob(source, downloadJobs, endingJobs.remove(source), downloader)
                     }
                 }
             }
@@ -283,11 +442,16 @@ class Downloader(
     private fun CoroutineScope.launchSourceJob(
         source: HttpSource,
         downloadJobs: MutableMap<Download, Job>,
+        // Tsuzuki: the canceled job of the same source, which has to end first so the source never serves both
+        previousJob: Job?,
+        downloader: Job,
     ) = launchIO {
+        withContext(NonCancellable) { previousJob?.join() }
         val slots = Semaphore(downloadPreferences.parallelPageLimit().get())
         while (true) {
             // A canceled job can mark a chapter as downloading after it's been reset, so that counts as waiting too
-            val download = queueState
+            // Tsuzuki: a retry changes a status only, so it is waited for as well
+            val download = combine(queueState, retries) { queue, _ -> queue }
                 .map { queue ->
                     queue.firstOrNull {
                         it.source == source &&
@@ -298,7 +462,7 @@ class Downloader(
                 .filterNotNull()
                 .first()
             val pagesStarted = CompletableDeferred<Unit>()
-            val job = launchDownloadJob(download, slots, pagesStarted)
+            val job = launchDownloadJob(download, slots, pagesStarted, downloader)
             downloadJobs[download] = job
             job.invokeOnCompletion { downloadJobs.remove(download, job) }
             pagesStarted.await()
@@ -309,27 +473,51 @@ class Downloader(
         download: Download,
         slots: Semaphore,
         pagesStarted: CompletableDeferred<Unit>,
+        downloader: Job,
     ) = launchIO {
         try {
             downloadChapter(download, slots, pagesStarted)
 
             // Remove successful download from queue
             if (download.status == Download.State.DOWNLOADED) {
-                removeFromQueue(download)
+                // Tsuzuki: in one step, so the bar never misses it
+                synchronized(progressLock) {
+                    finished++
+                    removeFromQueue(download)
+                }
             }
-            if (areAllDownloadsFinished()) {
-                stop()
-            }
+            downloader.stopIfCurrent { areAllDownloadsFinished() }
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
             logcat(LogPriority.ERROR, e)
-            notifier.onError(e.message)
-            stop()
+            downloader.stopIfCurrent {
+                notifier.onError(e.message)
+                true
+            }
         } finally {
             // Also when the chapter fails before its pages, so the source moves on to the next one
             pagesStarted.complete(Unit)
         }
     }
+
+    // Tsuzuki -->
+    /**
+     * Stops the downloader when this is still its job. A chapter of a job that a reorder or a cancel replaced can end
+     * after the next one began, and must not stop that one or the foreground job. Whether the chapter's own job was
+     * canceled says nothing, since that also happens when the last chapter of a source fails.
+     */
+    private fun Job.stopIfCurrent(condition: () -> Boolean) {
+        synchronized(queueLock) {
+            if (downloaderJob === this && isActive && condition()) stop()
+        }
+    }
+
+    /** Marks a download as failed. Not from a canceled job, since its successor starts the download again. */
+    private suspend fun Download.fail() {
+        currentCoroutineContext().ensureActive()
+        status = Download.State.ERROR
+    }
+    // Tsuzuki <--
 
     /**
      * Destroys the downloader subscriptions.
@@ -344,20 +532,34 @@ class Downloader(
      * @param manga the manga of the chapters to download.
      * @param chapters the list of chapters to download.
      * @param autoStart whether to start the downloader after enqueing the chapters.
+     * @param retryFailed whether chapters that failed before wait for another try.
+     * @return Tsuzuki: what keeps the chapters from starting, null when nothing does.
      */
-    suspend fun queueChapters(manga: Manga, chapters: List<Chapter>, autoStart: Boolean) {
-        if (chapters.isEmpty()) return
+    suspend fun queueChapters(
+        manga: Manga,
+        chapters: List<Chapter>,
+        autoStart: Boolean,
+        retryFailed: Boolean = false,
+        sourceDirName: String? = null,
+        titleDirName: String? = null,
+    ): Pause? {
+        if (chapters.isEmpty()) return null
 
-        val source = sourceManager.get(manga.source) as? HttpSource ?: return
+        val source = sourceManager.get(manga.source) as? HttpSource ?: return null
 
         // KMK -->
-        if (source.id == MERGED_SOURCE_ID) return
+        if (source.id == MERGED_SOURCE_ID) return null
         // KMK <--
 
-        val downloadedChapterIds = provider.findDownloadedChapterIds(chapters, manga, source)
+        val downloadedChapterIds = provider.findDownloadedChapterIds(chapters, manga, source, sourceDirName, titleDirName)
 
         synchronized(queueLock) {
-            val wasEmpty = queueState.value.isEmpty()
+            // Tsuzuki: paused downloads don't keep new ones of another source waiting, and a pause ends with its last download
+            if (queueState.value.none { it.source.id == source.id }) {
+                val sourceId = source.id.toString()
+                if (sourceId in pausedSources.get()) pausedSources.set(pausedSources.get() - sourceId)
+            }
+            if (queueState.value.isEmpty()) pausedByReader.set(false)
             val queuedChapterIds = queueState.value.mapTo(HashSet()) { it.chapter.id }
             val chaptersToQueue = chapters.asSequence()
                 // Filter out those already downloaded.
@@ -367,14 +569,33 @@ class Downloader(
                 // Filter out those already enqueued.
                 .filter { it.id !in queuedChapterIds }
                 // Create a download for each one.
-                .map { Download(source, manga, it) }
+                .map { Download(source, manga, it, sourceDirName = sourceDirName, titleDirName = titleDirName) }
                 .toList()
 
-            if (chaptersToQueue.isNotEmpty()) {
+            // Tsuzuki -->
+            val failed = if (!retryFailed) {
+                emptyList()
+            } else {
+                val chapterIds = chapters.mapTo(HashSet()) { it.id }
+                queueState.value.filter { it.chapter.id in chapterIds && it.status == Download.State.ERROR }
+            }
+            if (failed.isNotEmpty()) {
+                failed.forEach { it.status = Download.State.QUEUE }
+                retries.value++
+            }
+            // Tsuzuki <--
+
+            if (chaptersToQueue.isNotEmpty() || failed.isNotEmpty()) {
                 addAllToQueue(chaptersToQueue)
 
+                // Tsuzuki -->
+                if (pausedByReader.get()) return Pause.All
+                if (source.id.toString() in pausedSources.get()) return Pause.Source(source.name)
+                // Tsuzuki <--
+
                 // Start downloader if needed
-                if (autoStart && wasEmpty) {
+                // Tsuzuki: also one that stopped by itself, because of the network, a failure or a restart
+                if (autoStart && !isRunning) {
                     val queuedDownloads = queueState.value.count { it.source !is UnmeteredSource }
                     val maxDownloadsFromSource = queueState.value
                         .groupBy { it.source }
@@ -394,11 +615,28 @@ class Downloader(
                             NotificationHandler.openUrl(context, LibraryUpdateNotifier.HELP_WARNING_URL),
                         )
                     }
-                    DownloadJob.start(context)
+                    startJob(byReader = retryFailed)
+                } else if (autoStart && retryFailed) {
+                    protectJob()
                 }
             }
         }
+        return null
     }
+
+    // Tsuzuki -->
+    /** What a reader paused. */
+    sealed interface Pause {
+        data object All : Pause
+        class Source(val name: String) : Pause
+    }
+
+    /** Remembers whether the reader wants nothing to download, also after a restart. */
+    fun setPausedByReader(paused: Boolean) = pausedByReader.set(paused)
+
+    val isPausedByReader: Boolean
+        get() = pausedByReader.get() && queueState.value.isNotEmpty()
+    // Tsuzuki <--
 
     /**
      * Downloads a chapter.
@@ -416,15 +654,20 @@ class Downloader(
         if (download.source.id == MERGED_SOURCE_ID) return
         // KMK <--
 
-        val mangaDir = provider.getMangaDir(/* SY --> */ download.manga.ogTitle /* SY <-- */, download.source).getOrElse { e ->
-            download.status = Download.State.ERROR
+        val mangaDir = provider.getMangaDir(
+            /* SY --> */ download.manga.ogTitle /* SY <-- */,
+            download.source,
+            download.sourceDirName,
+            download.titleDirName,
+        ).getOrElse { e ->
+            download.fail()
             notifier.onError(e.message, download.chapter.name, download.manga.title, download.manga.id)
             return
         }
 
         val availSpace = DiskUtil.getAvailableStorageSpace(mangaDir)
         if (availSpace != -1L && availSpace < MIN_DISK_SPACE) {
-            download.status = Download.State.ERROR
+            download.fail()
             notifier.onError(
                 context.stringResource(MR.strings.download_insufficient_space),
                 download.chapter.name,
@@ -443,7 +686,9 @@ class Downloader(
 
         try {
             // If the page list already exists, start from the file
-            val pageList = download.pages ?: run {
+            // Tsuzuki: a failed one gets a new list, since the addresses may be what failed
+            val knownPages = download.pages
+            val pageList = knownPages?.takeUnless { download.pagesExpired } ?: run {
                 // Otherwise, pull page list from network and add them to download object
                 val pages = download.source.getPageList(download.chapter.toSChapter())
 
@@ -452,6 +697,10 @@ class Downloader(
                 }
                 // Don't trust index from source
                 val reIndexedPages = pages.mapIndexed { index, page -> Page(index, page.url, page.imageUrl, page.uri) }
+                // Tsuzuki: pages on disk are found by number, which means nothing in a list of another length
+                if (knownPages != null && knownPages.size != reIndexedPages.size) {
+                    tmpDir.listFiles()?.forEach { it.delete() }
+                }
                 download.pages = reIndexedPages
                 reIndexedPages
             }
@@ -467,6 +716,7 @@ class Downloader(
                 ?.filter { it.extension == "tmp" }
                 ?.forEach { it.delete() }
 
+            currentCoroutineContext().ensureActive()
             download.status = Download.State.DOWNLOADING
 
             // Start downloading images, consider we can have downloaded images already
@@ -486,7 +736,9 @@ class Downloader(
                         }
 
                         getOrDownloadImage(page, download, tmpDir, dataSaver)
-                        notifier.onProgressChange(download)
+                        // Tsuzuki: not from a chapter that was stopped while its page was being written
+                        ensureActive()
+                        notifier.onProgressChange(now = download.downloadedImages == pageList.size) { runningProgress() }
                     }.invokeOnCompletion { slots.release() }
                 }
                 pagesStarted.complete(Unit)
@@ -495,7 +747,7 @@ class Downloader(
             // Do after download completes
 
             if (!isDownloadSuccessful(download, tmpDir)) {
-                download.status = Download.State.ERROR
+                download.fail()
                 return
             }
 
@@ -510,9 +762,10 @@ class Downloader(
             if (downloadPreferences.saveChaptersAsCBZ().get()) {
                 archiveChapter(mangaDir, chapterDirname, tmpDir)
             } else {
-                tmpDir.renameTo(chapterDirname)
+                // Tsuzuki: the pages stay in the temporary folder, so another try only renames them
+                if (!tmpDir.renameTo(chapterDirname)) throw Exception("Failed to rename the downloaded chapter")
             }
-            cache.addChapter(chapterDirname, mangaDir, download.manga)
+            cache.addChapter(chapterDirname, mangaDir, download.manga, download.sourceDirName, download.titleDirName)
 
             DiskUtil.createNoMediaFile(tmpDir, context)
 
@@ -520,8 +773,8 @@ class Downloader(
         } catch (error: Throwable) {
             if (error is CancellationException) throw error
             // If the page list threw, it will resume here
+            download.fail()
             logcat(LogPriority.ERROR, error)
-            download.status = Download.State.ERROR
             notifier.onError(error.message, download.chapter.name, download.manga.title, download.manga.id)
         }
     }
@@ -598,10 +851,15 @@ class Downloader(
             emit(saveImage(response, tmpDir, filename))
         }
             // Retry 3 times, waiting 2, 4 and 8 seconds between attempts.
-            .retryWhen { _, attempt ->
-                if (attempt < 3) {
+            // Tsuzuki: the E-Hentai source has tried again already when it says stop
+            .retryWhen { cause, attempt ->
+                if (attempt < 3 && cause !is EhStoppedException) {
                     delay((2L shl attempt.toInt()) * 1000)
-
+                    // SY -->
+                    if (source.isEhBasedSource()) {
+                        page.imageUrl = source.getImageUrl(page)
+                    }
+                    // SY <--
                     true
                 } else {
                     false
@@ -777,8 +1035,22 @@ class Downloader(
      * Returns true if all the queued downloads are in DOWNLOADED or ERROR state.
      */
     private fun areAllDownloadsFinished(): Boolean {
-        return queueState.value.none { it.status.value <= Download.State.DOWNLOADING.value }
+        // Tsuzuki: those of a paused source wait for it, not for the downloader
+        return queueState.value.none { it.status.value <= Download.State.DOWNLOADING.value && !it.isSourcePaused }
     }
+
+    // Tsuzuki -->
+    /** How far the queue is, without the sources that are paused. Null when nothing runs or waits. */
+    private fun progress(): DownloadProgress? = synchronized(progressLock) {
+        DownloadProgress.of(queueState.value.filter { !it.isSourcePaused }, finished)
+    }
+
+    /** The same, or null when nothing runs, as after a pause. */
+    private fun runningProgress(): DownloadProgress? = progress()?.takeIf { it.current.status == Download.State.DOWNLOADING }
+
+    /** What the job that runs the downloads shows when it begins. */
+    fun progressNotification(): Notification = notifier.progressNotification(progress())
+    // Tsuzuki <--
 
     private fun addAllToQueue(downloads: List<Download>) {
         _queueState.update {
@@ -790,6 +1062,21 @@ class Downloader(
             }
             store.addAll(toAdd)
             it + toAdd
+        }
+    }
+
+    // Tsuzuki: in one step, so nobody finds the queue empty in between and stops the download job
+    private fun replaceQueue(downloads: List<Download>) {
+        val new = downloads.distinctBy { it.chapter.id }
+        _queueState.update { queue ->
+            (queue - new.toSet()).forEach {
+                if (it.status == Download.State.DOWNLOADING || it.status == Download.State.QUEUE) {
+                    it.status = Download.State.NOT_DOWNLOADED
+                }
+            }
+            new.forEach { it.status = Download.State.QUEUE }
+            store.replace(queue, new)
+            new
         }
     }
 
@@ -818,6 +1105,7 @@ class Downloader(
 
     fun removeFromQueue(chapters: List<Chapter>) {
         val chapterIds = chapters.map { it.id }
+        store.forget { _, chapterId -> chapterId in chapterIds }
         removeFromQueueIf { it.chapter.id in chapterIds }
     }
 
@@ -828,6 +1116,7 @@ class Downloader(
     fun removeFromQueueAndRestart(chapters: List<Chapter>) {
         if (chapters.isEmpty()) return
         val chapterIds = chapters.mapTo(HashSet(chapters.size)) { it.id }
+        store.forget { _, chapterId -> chapterId in chapterIds }
         removeFromQueueAndRestartIf { it.chapter.id in chapterIds }
     }
 
@@ -836,6 +1125,7 @@ class Downloader(
      * again, or stopped when the queue is left empty.
      */
     fun removeFromQueueAndRestart(manga: Manga) {
+        store.forget { mangaId, _ -> mangaId == manga.id }
         removeFromQueueAndRestartIf { it.manga.id == manga.id }
     }
 
@@ -852,14 +1142,11 @@ class Downloader(
 
             if (queueState.value.isEmpty()) {
                 stop()
-            } else if (wasRunning) {
-                start()
+            } else if (wasRunning && !start()) {
+                // Tsuzuki: only paused sources are left
+                stop()
             }
         }
-    }
-
-    fun removeFromQueue(manga: Manga) {
-        removeFromQueueIf { it.manga.id == manga.id }
     }
 
     private fun internalClearQueue() {
@@ -872,6 +1159,7 @@ class Downloader(
             store.clear()
             emptyList()
         }
+        finished = 0
     }
 
     /**
@@ -886,26 +1174,33 @@ class Downloader(
             val wasRunning = isRunning
 
             if (downloads.isEmpty()) {
-                clearQueue()
+                // Tsuzuki: clearing the queue would also drop what waits for its source
+                cancelDownloaderJob()
+                removeFromQueueIf { true }
+                notifier.dismissProgress()
                 stop()
                 return
             }
 
             pause()
-            internalClearQueue()
-            addAllToQueue(downloads)
+            replaceQueue(downloads)
 
-            if (wasRunning) {
-                start()
-            }
+            // Tsuzuki: false when only paused sources are left
+            if (wasRunning && !start()) stop()
         }
     }
 
     companion object {
         const val TMP_DIR_SUFFIX = "_tmp"
+
+        // Tsuzuki: how long the download job waits for the sources of the stored queue
+        private val SOURCES_WAIT = 15.seconds
         const val WARNING_NOTIF_TIMEOUT_MS = 30_000L
         const val CHAPTERS_PER_SOURCE_QUEUE_WARNING_THRESHOLD = 15
         private const val DOWNLOADS_QUEUED_WARNING_THRESHOLD = 30
+
+        /** Tsuzuki: fewer chapters are done before the system would interrupt them. */
+        internal const val LONG_QUEUE = 5
     }
 }
 

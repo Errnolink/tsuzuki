@@ -38,11 +38,13 @@ public sealed partial class WeebCentralSource : ISource
         [SortFilter, OrderFilter, OfficialFilter, AnimeFilter, AdultFilter, AuthorFilter, StatusFilter, TypeFilter, TagFilter];
 
     private readonly SourceHttp http;
-    private readonly TokenBucket siteTokens = new(1, 0.5);
+    private readonly SitePace pace;
 
-    public WeebCentralSource(HttpClient http, Func<int, TimeSpan>? retryDelay = null)
+    public WeebCentralSource(HttpClient http, Func<int, TimeSpan>? retryDelay = null, TimeProvider? clock = null)
     {
-        this.http = new SourceHttp(http, SourceName, retryDelay);
+        this.http = new SourceHttp(http, SourceName, retryDelay, clock);
+        // A website without an API and without a published limit. Our own careful choice.
+        pace = new SitePace(SourceName, PaceRule.OneEach(TimeSpan.FromSeconds(2), burst: 1, keptForReader: 0), clock);
     }
 
     public long Id { get; } = SourceIds.Generate(SourceName, "en");
@@ -179,7 +181,7 @@ public sealed partial class WeebCentralSource : ISource
 
     private async Task<IDocument> GetDocumentAsync(string url, CancellationToken ct)
     {
-        var html = await http.GetStringAsync(() => Request(new Uri(url)), siteTokens, ct).ConfigureAwait(false);
+        var html = await http.GetStringAsync(() => Request(new Uri(url)), pace.NextTurn(), ct).ConfigureAwait(false);
         return new HtmlParser().ParseDocument(html);
     }
 

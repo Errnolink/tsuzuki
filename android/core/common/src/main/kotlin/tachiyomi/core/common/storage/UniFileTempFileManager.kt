@@ -1,10 +1,8 @@
 package tachiyomi.core.common.storage
 
 import android.content.Context
-import android.os.Build
 import android.os.FileUtils
 import com.hippo.unifile.UniFile
-import java.io.BufferedOutputStream
 import java.io.File
 
 class UniFileTempFileManager(
@@ -23,19 +21,7 @@ class UniFileTempFileManager(
             dir,
         )
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            FileUtils.copy(inputStream, tempFile.outputStream())
-        } else {
-            BufferedOutputStream(tempFile.outputStream()).use { tmpOut ->
-                inputStream.use { input ->
-                    val buffer = ByteArray(8192)
-                    var count: Int
-                    while (input.read(buffer).also { count = it } > 0) {
-                        tmpOut.write(buffer, 0, count)
-                    }
-                }
-            }
-        }
+        FileUtils.copy(inputStream, tempFile.outputStream())
 
         return tempFile
     }

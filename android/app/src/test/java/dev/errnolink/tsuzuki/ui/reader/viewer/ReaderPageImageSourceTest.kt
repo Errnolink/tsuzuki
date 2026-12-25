@@ -51,11 +51,11 @@ class ReaderPageImageSourceTest {
             imageLoader.execute(match { it.memoryCachePolicy == CachePolicy.ENABLED })
         }
         assertNotNull((resolved.delegate as PainterDelegate).painter)
-        assertEquals(200.milliseconds, resolved.crossfadeDuration)
+        assertEquals(Duration.ZERO, resolved.crossfadeDuration)
     }
 
     @Test
-    fun `a decoded page is loaded once`() = runTest {
+    fun `a decoded page is loaded once with crossfade`() = runTest {
         coEvery { imageLoader.execute(any()) } returns
             SuccessResult(
                 image = bitmap.asImage(),
@@ -67,6 +67,22 @@ class ReaderPageImageSourceTest {
 
         coVerify(exactly = 1) { imageLoader.execute(request) }
         assertNotNull((resolved.delegate as PainterDelegate).painter)
+        assertEquals(200.milliseconds, resolved.crossfadeDuration)
+    }
+
+    @Test
+    fun `peekMemoryCache resolves cached page synchronously on first frame with zero crossfade`() {
+        val cache = mockk<coil3.memory.MemoryCache>()
+        every { bitmap.isRecycled } returns false
+        every { imageLoader.memoryCache } returns cache
+        every { cache[coil3.memory.MemoryCache.Key("page_0")] } returns
+            coil3.memory.MemoryCache.Value(bitmap.asImage())
+
+        val hit = peekMemoryCache(imageLoader, request)
+
+        assertNotNull(hit)
+        assertNotNull((hit!!.result.delegate as PainterDelegate).painter)
+        assertEquals(Duration.ZERO, hit.result.crossfadeDuration)
     }
 
     @Test

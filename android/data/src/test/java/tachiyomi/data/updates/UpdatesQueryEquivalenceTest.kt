@@ -6,6 +6,16 @@ import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import tachiyomi.data.AndroidDatabaseHandler
+import tachiyomi.domain.manga.interactor.GetCustomMangaInfo
+import tachiyomi.domain.manga.model.CustomMangaInfo
+import tachiyomi.domain.manga.repository.CustomMangaRepository
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.addSingleton
+import uy.kohesive.injekt.api.get
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import tachiyomi.data.Chapters
@@ -168,6 +178,62 @@ class UpdatesQueryEquivalenceTest {
 
     private fun setMatchAll(matchAll: Boolean) {
         driver.execute(null, "UPDATE tsuzuki_chapter_filter SET match_all = ${if (matchAll) 1 else 0}", 0)
+    }
+
+    private fun unreadFeed(after: Long, hide: Boolean) =
+        db.updatesViewQueries.getRecentUpdatesWithFilters(
+            after = after, limit = -1L, read = null, started = null, bookmarked = null,
+            hideExcludedScanlators = hide.toLong(),
+        ).executeAsList().filterNot { it.read }
+
+    @Test
+    fun `mark all includes excluded groups only when Feed shows them including merged parents`() {
+        driver.execute(null, "UPDATE mangas SET favorite = 0 WHERE _id IN (6,7)", 0)
+        val all = unreadFeed(500, false)
+        for (hide in listOf(false, true)) {
+            val actual = db.updatesViewQueries.getFeedChapterIds(500, hide.toLong()).executeAsList()
+                .map { it.chapterId }.toSet()
+            val urls = all.filter { it.chapterId in actual }.map { it.chapterUrl }.toSet()
+            assertEquals(!hide, "ch-202" in urls)
+            assertEquals(!hide, "ch-601" in urls)
+            assertTrue("ch-602" in urls)
+            assertEquals(all.filter { !hide || it.excludedScanlator == null }.map { it.chapterId }.toSet(), actual)
+        }
+    }
+
+    @Test
+    fun `mark all equals unlimited unread Feed across dates exclusions literal searches and overlapping parents`() = runBlocking {
+        if (runCatching { Injekt.get<GetCustomMangaInfo>() }.isFailure) {
+            Injekt.addSingleton(GetCustomMangaInfo(object : CustomMangaRepository {
+                override fun get(mangaId: Long): CustomMangaInfo? = null
+                override fun set(mangaInfo: CustomMangaInfo) = Unit
+            }))
+        }
+        driver.execute(null, "UPDATE mangas SET title = 'Été 30%_Off' WHERE _id = 2", 0)
+        driver.execute(null, "UPDATE mangas SET title = 'Été 30xxOff' WHERE _id = 1", 0)
+        val repo = UpdatesRepositoryImpl(AndroidDatabaseHandler(db, driver, Dispatchers.IO))
+        for (matchAll in listOf(false, true)) {
+            setMatchAll(matchAll)
+            for (hide in listOf(false, true)) for (after in listOf(0L, 500L, 6100L, 6400L, 6501L)) {
+                val rows = unreadFeed(after, hide)
+                for (search in listOf("", "  ", "%", "_", " été ", "30%_off", "mAnGa 5", "6", "no such title")) {
+                    val expected = rows.filter { it.mangaTitle.contains(search.trim(), ignoreCase = true) }
+                        .map { it.chapterId }.toSet()
+                    val ids = repo.awaitFeedChapterIds(after, search, hide)
+                    assertEquals(expected, ids.toSet(), "$matchAll $hide $after '$search'")
+                    assertEquals(expected.size, ids.size)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a queued favorite removed or deleted before its turn is no longer eligible`() {
+        val flag = db.mangasQueries.favoriteById(2)
+        assertEquals(true, flag.executeAsOneOrNull())
+        driver.execute(null, "UPDATE mangas SET favorite = 0 WHERE _id = 2", 0)
+        assertEquals(false, flag.executeAsOneOrNull())
+        assertEquals(null, db.mangasQueries.favoriteById(99).executeAsOneOrNull())
     }
 
     private fun referenceRows(sql: String): List<List<Any?>> {
@@ -395,6 +461,12 @@ class UpdatesQueryEquivalenceTest {
     }
 
     @Test
+    fun `updates include chapters from every attached source under the parent`() {
+        val updates = db.updatesViewQueries.getRecentUpdates(after = 0, limit = 1000).executeAsList()
+        assertEquals(listOf("ch-702", "ch-701", "ch-602", "ch-601"), updates.filter { it.mangaId == 5L }.map { it.chapterUrl })
+    }
+
+    @Test
     fun newQueriesMatchReferenceViewForEveryParameterCombination() {
         for (matchAll in listOf(false, true)) {
             setMatchAll(matchAll)
@@ -453,7 +525,7 @@ class UpdatesQueryEquivalenceTest {
             LEFT JOIN (
                 SELECT merged.manga_id,merged.merge_id
                 FROM merged
-                GROUP BY merged.merge_id
+                GROUP BY merged.merge_id, merged.manga_id
             ) AS ME
             ON ME.merge_id = mangas._id
             JOIN chapters

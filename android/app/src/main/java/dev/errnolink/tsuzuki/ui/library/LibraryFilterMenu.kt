@@ -3,8 +3,6 @@ package dev.errnolink.tsuzuki.ui.library
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
-import dev.errnolink.tsuzuki.designsystem.Minus
-import dev.errnolink.tsuzuki.designsystem.Plus
 import android.content.res.Configuration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -30,17 +28,15 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
+import dev.errnolink.tsuzuki.designsystem.MaterialSymbols
+import dev.errnolink.tsuzuki.designsystem.MenuSymbols
 import kotlin.math.roundToInt
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,10 +47,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -73,22 +66,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.errnolink.tsuzuki.designsystem.ArrowDown
-import dev.errnolink.tsuzuki.designsystem.ArrowDownUp
-import dev.errnolink.tsuzuki.designsystem.ArrowUp
-import dev.errnolink.tsuzuki.designsystem.Check
-import dev.errnolink.tsuzuki.designsystem.Grid3x3
-import dev.errnolink.tsuzuki.designsystem.Images
-import dev.errnolink.tsuzuki.designsystem.Layers
-import dev.errnolink.tsuzuki.designsystem.LayoutGrid
-import dev.errnolink.tsuzuki.designsystem.List as ListIcon
-import dev.errnolink.tsuzuki.designsystem.BookOpen
-import dev.errnolink.tsuzuki.designsystem.Bookmark
-import dev.errnolink.tsuzuki.designsystem.Download
 import dev.errnolink.tsuzuki.designsystem.LocalHaptics
 import dev.errnolink.tsuzuki.designsystem.LocalSubmenuHolder
 import dev.errnolink.tsuzuki.designsystem.M3Motion
-import dev.errnolink.tsuzuki.designsystem.Play
 import dev.errnolink.tsuzuki.designsystem.PlainIconButton
 import dev.errnolink.tsuzuki.designsystem.PullDownMenu
 import dev.errnolink.tsuzuki.designsystem.PullDownMenuItem
@@ -102,12 +82,9 @@ import dev.errnolink.tsuzuki.designsystem.PullDownSectionDivider
 import dev.errnolink.tsuzuki.designsystem.PullDownSubmenuItem
 import dev.errnolink.tsuzuki.designsystem.PullDownSubmenuOption
 import dev.errnolink.tsuzuki.designsystem.PullDownToggleItem
-import dev.errnolink.tsuzuki.designsystem.PullDownTriState
 import dev.errnolink.tsuzuki.designsystem.PullDownTriStateItem
-import dev.errnolink.tsuzuki.designsystem.Rows2
 import dev.errnolink.tsuzuki.designsystem.SlidersHorizontal
 import dev.errnolink.tsuzuki.designsystem.SubmenuData
-import dev.errnolink.tsuzuki.designsystem.RotateCcw
 import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
@@ -190,10 +167,11 @@ fun LibraryFilterMenu(
     val downloadBadge by preferences.downloadBadge().collectAsState()
     val unreadBadge by preferences.unreadBadge().collectAsState()
     val localBadge by preferences.localBadge().collectAsState()
-    val languageBadge by preferences.languageBadge().collectAsState()
+    val languageBadge = remember(preferences) { preferences.languageBadge() }.orOff()
     val useLangIcon by preferences.useLangIcon().collectAsState()
-    val sourceBadge by preferences.sourceBadge().collectAsState()
+    val sourceBadge = remember(preferences) { preferences.sourceBadge() }.orOff()
     val continueReadingButton by preferences.showContinueReadingButton().collectAsState()
+    val separatePlayButton by preferences.separatePlayButton().collectAsState()
     val progressRing by tsuzukiPreferences.libraryProgressRing().collectAsState()
     val showHiddenCategories by preferences.showHiddenCategories().collectAsState()
 
@@ -225,6 +203,7 @@ fun LibraryFilterMenu(
         useLangIcon = useLangIcon,
         sourceBadge = sourceBadge,
         continueReadingButton = continueReadingButton,
+        separatePlayButton = separatePlayButton,
         progressRing = progressRing,
         showHiddenCategories = showHiddenCategories,
     )
@@ -299,10 +278,10 @@ fun LibraryFilterMenu(
             PullDownSubmenuItem(
                 title = sortTitle,
                 value = stringResource(sortTypeName(activeSort.type)),
-                icon = TsuzukiIcons.ArrowDownUp,
+                icon = MenuSymbols.Sort,
                 trailing = {
                     Image(
-                        imageVector = if (sortAscending) TsuzukiIcons.ArrowUp else TsuzukiIcons.ArrowDown,
+                        imageVector = if (sortAscending) MenuSymbols.ArrowUp else MaterialSymbols.ArrowDown,
                         contentDescription = stringResource(if (sortAscending) MR.strings.action_asc else MR.strings.action_desc),
                         colorFilter = ColorFilter.tint(TsuzukiTheme.colors.accent),
                         modifier = Modifier.size(15.dp),
@@ -323,7 +302,7 @@ fun LibraryFilterMenu(
                                     trailing = if (selected) {
                                         {
                                             Image(
-                                                imageVector = if (sortAscending) TsuzukiIcons.ArrowUp else TsuzukiIcons.ArrowDown,
+                                                imageVector = if (sortAscending) MenuSymbols.ArrowUp else MaterialSymbols.ArrowDown,
                                                 contentDescription = stringResource(
                                                     if (sortAscending) MR.strings.action_asc else MR.strings.action_desc,
                                                 ),
@@ -343,7 +322,7 @@ fun LibraryFilterMenu(
             PullDownSubmenuItem(
                 title = groupByTitle,
                 value = stringResource(groupTypeName(grouping)),
-                icon = TsuzukiIcons.Layers,
+                icon = MenuSymbols.Layers,
                 onClick = {
                     submenuHolder?.activeSubmenu = SubmenuData(groupByTitle) {
                         val groups = buildList {
@@ -371,7 +350,7 @@ fun LibraryFilterMenu(
             PullDownSubmenuItem(
                 title = viewTitle,
                 value = null,
-                icon = TsuzukiIcons.LayoutGrid,
+                icon = MaterialSymbols.GridView,
                 onClick = {
                     submenuHolder?.activeSubmenu = SubmenuData(viewTitle) {
                         if (displayMode != LibraryDisplayMode.List) {
@@ -424,6 +403,13 @@ fun LibraryFilterMenu(
                             checked = sourceBadge,
                             onChecked = { preferences.sourceBadge().set(it) },
                         )
+                        if (unreadBadge || continueReadingButton) {
+                            PullDownToggleItem(
+                                label = stringResource(MR.strings.tsuzuki_separate_play_button),
+                                checked = separatePlayButton,
+                                onChecked = { preferences.separatePlayButton().set(it) },
+                            )
+                        }
                         PullDownSectionDivider()
                         SubmenuHeading(stringResource(MR.strings.label_library))
                         PullDownToggleItem(
@@ -431,7 +417,8 @@ fun LibraryFilterMenu(
                             checked = continueReadingButton,
                             onChecked = { preferences.showContinueReadingButton().set(it) },
                         )
-                        if (continueReadingButton) {
+                        // The joined button has no ring.
+                        if (continueReadingButton && separatePlayButton) {
                             PullDownToggleItem(
                                 label = stringResource(MR.strings.tsuzuki_progress_ring),
                                 checked = progressRing,
@@ -469,7 +456,7 @@ fun LibraryFilterMenu(
 
             PullDownSubmenuItem(
                 title = moreFiltersTitle,
-                icon = TsuzukiIcons.SlidersHorizontal,
+                icon = MenuSymbols.Options,
                 value = moreFiltersSummary(
                     secondaryActive = SecondaryQuickFilters
                         .filter { quickFilterStates[it.ordinal] != TriState.DISABLED }
@@ -551,7 +538,7 @@ fun LibraryFilterMenu(
                 PullDownSectionDivider()
                 PullDownMenuItem(
                     text = stringResource(MR.strings.tsuzuki_reset_library_options),
-                    icon = TsuzukiIcons.RotateCcw,
+                    icon = MenuSymbols.Reset,
                     onClick = {
                         haptics?.toggleOff()
                         resetLibraryOptions(
@@ -589,11 +576,11 @@ internal val displayPaletteModes = listOf(
 )
 
 internal val displayPaletteOptions: List<Pair<ImageVector, StringResource>> = listOf(
-    TsuzukiIcons.Grid3x3 to MR.strings.tsuzuki_layout_compact,
-    TsuzukiIcons.LayoutGrid to MR.strings.tsuzuki_layout_grid,
-    TsuzukiIcons.Rows2 to MR.strings.tsuzuki_layout_wide,
-    TsuzukiIcons.ListIcon to MR.strings.tsuzuki_layout_list,
-    TsuzukiIcons.Images to MR.strings.tsuzuki_layout_cover,
+    MenuSymbols.GridSmall to MR.strings.tsuzuki_layout_compact,
+    MaterialSymbols.GridView to MR.strings.tsuzuki_layout_grid,
+    MenuSymbols.ViewWide to MR.strings.tsuzuki_layout_wide,
+    MenuSymbols.ViewList to MR.strings.tsuzuki_layout_list,
+    MenuSymbols.ViewCovers to MR.strings.tsuzuki_layout_cover,
 )
 
 internal fun sortTypeOptions(hasTrackers: Boolean, hasSortTags: Boolean): List<Pair<LibrarySort.Type, StringResource>> =
@@ -649,7 +636,7 @@ internal fun ColumnsStepperRow(
     ) {
         TsuzukiText(stringResource(MR.strings.tsuzuki_columns), Modifier.weight(1f), color = colors.text)
         PlainIconButton(stringResource(MR.strings.tsuzuki_fewer_columns), { onSet(columnsStepped(columns, -1)) }, enabled = columns > 0) {
-            Icon(TsuzukiIcons.Minus, null, Modifier.size(18.dp), tint = colors.text)
+            Icon(MenuSymbols.Remove, null, Modifier.size(18.dp), tint = colors.text)
         }
         TsuzukiText(
             if (columns == 0) stringResource(MR.strings.label_auto) else columns.toString(),
@@ -659,7 +646,7 @@ internal fun ColumnsStepperRow(
             maxLines = 1,
         )
         PlainIconButton(stringResource(MR.strings.tsuzuki_more_columns), { onSet(columnsStepped(columns, +1)) }, enabled = columns < 10) {
-            Icon(TsuzukiIcons.Plus, null, Modifier.size(18.dp), tint = colors.text)
+            Icon(MenuSymbols.Add, null, Modifier.size(18.dp), tint = colors.text)
         }
     }
 }
@@ -800,10 +787,10 @@ internal fun LibraryLayoutPalette(
 }
 
 internal fun QuickFilterItem.menuIcon(): ImageVector? = when (this) {
-    QuickFilterItem.Unread -> TsuzukiIcons.BookOpen
-    QuickFilterItem.Downloaded -> TsuzukiIcons.Download
-    QuickFilterItem.Started -> TsuzukiIcons.Play
-    QuickFilterItem.Bookmarked -> TsuzukiIcons.Bookmark
+    QuickFilterItem.Unread -> MaterialSymbols.MenuBook
+    QuickFilterItem.Downloaded -> MenuSymbols.Download
+    QuickFilterItem.Started -> MenuSymbols.Play
+    QuickFilterItem.Bookmarked -> MenuSymbols.Bookmark
     else -> null
 }
 
@@ -866,9 +853,9 @@ internal fun LibraryFilterBadge(count: Int, modifier: Modifier = Modifier) {
             TsuzukiText(
                 text = formatFilterCount(count),
                 style = TsuzukiTheme.typography.caption2.copy(
-                    fontSize = 10.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    lineHeight = 12.sp,
+                    lineHeight = 14.sp,
                 ),
                 color = TsuzukiTheme.colors.onAccent,
                 maxLines = 1,
@@ -911,10 +898,11 @@ internal fun resetLibraryOptions(
     preferences.downloadBadge().set(false)
     preferences.unreadBadge().set(true)
     preferences.localBadge().set(true)
-    preferences.languageBadge().set(true)
+    preferences.languageBadge().delete()
     preferences.useLangIcon().set(true)
-    preferences.sourceBadge().set(true)
+    preferences.sourceBadge().delete()
     preferences.showContinueReadingButton().set(false)
+    preferences.separatePlayButton().set(false)
     tsuzukiPreferences.libraryProgressRing().set(true)
     preferences.showHiddenCategories().set(false)
 }

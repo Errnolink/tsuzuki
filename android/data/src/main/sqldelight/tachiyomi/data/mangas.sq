@@ -77,6 +77,9 @@ SELECT *
 FROM mangas
 WHERE _id = :id;
 
+favoriteById:
+SELECT favorite FROM mangas WHERE _id = :id;
+
 -- TODO: this should ideally never really have more than 1 result
 getMangaByUrlAndSource:
 SELECT *
@@ -85,10 +88,22 @@ WHERE url = :url
 AND source = :source
 LIMIT 1;
 
+getMangasBySourceAndUrls:
+SELECT *
+FROM mangas
+WHERE source = :source
+AND url IN :urls;
+
 getFavorites:
 SELECT *
 FROM mangas
 WHERE favorite = 1;
+
+getFavoritesByIds:
+SELECT *
+FROM mangas
+WHERE favorite = 1
+AND _id IN :ids;
 
 clearFavoriteByUrlAndSource:
 UPDATE mangas
@@ -295,6 +310,12 @@ insertNetworkManga {
     LIMIT 1;
 }
 
+getEhMangaWithMetadata:
+SELECT mangas.* FROM mangas
+INNER JOIN search_metadata
+    ON mangas._id = search_metadata.manga_id
+WHERE mangas.favorite = 1 AND (mangas.source = :eh OR mangas.source = :exh);
+
 getIdsOfFavoriteMangaWithMetadata:
 SELECT mangas._id FROM mangas
 INNER JOIN search_metadata
@@ -336,3 +357,29 @@ UPDATE mangas SET is_syncing = 1 WHERE _id = :id;
 archiveMerged:
 UPDATE mangas SET favorite = 0, version = version + 1,
     favorite_modified_at = strftime('%s', 'now') WHERE _id = :id AND source = 6969;
+
+-- A MangaDex title stored as "/manga/<uuid>/" next to the same one without the slash: the plain copy goes when
+-- nobody added, read or bookmarked anything in it.
+deleteUnusedPlainTwins:
+DELETE FROM mangas
+WHERE source IN :sources
+AND url LIKE '/manga/%'
+AND favorite = 0
+AND EXISTS (SELECT 1 FROM mangas AS slashed WHERE slashed.source = mangas.source AND slashed.url = mangas.url || '/')
+AND NOT EXISTS (
+    SELECT 1 FROM chapters
+    LEFT JOIN history ON history.chapter_id = chapters._id
+    WHERE chapters.manga_id = mangas._id
+    AND (chapters.read = 1 OR chapters.last_page_read > 0 OR chapters.bookmark = 1 OR history._id IS NOT NULL)
+)
+AND NOT EXISTS (SELECT 1 FROM manga_sync WHERE manga_sync.manga_id = mangas._id)
+AND NOT EXISTS (SELECT 1 FROM merged WHERE merged.manga_id = mangas._id OR merged.merge_id = mangas._id);
+
+plainMangaUrls:
+UPDATE mangas
+SET url = rtrim(url, '/')
+WHERE source IN :sources
+AND url LIKE '/manga/%/'
+AND NOT EXISTS (
+    SELECT 1 FROM mangas AS plain WHERE plain.source = mangas.source AND plain.url = rtrim(mangas.url, '/')
+);

@@ -46,7 +46,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Icon
-import androidx.compose.material3.minimumInteractiveComponentSize
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -85,8 +84,8 @@ fun chipColors(selected: Boolean, tone: ChipTone, triState: ChipTriState?, dark:
 /** Rest capsule radius of a chip of [minHeight]. */
 internal fun chipRestRadius(minHeight: Dp): Dp = minHeight / 2
 
-/** Selected chips square off to this radius (Kasane `--r-sm`). */
-internal val ChipSelectedRadius = 8.dp
+/** Selected chips keep the same capsule radius as unselected chips. */
+internal fun chipSelectedRadius(minHeight: Dp): Dp = chipRestRadius(minHeight)
 
 /** Width of the check slot a filter chip grows when selected (Kasane `.k-chip__check`). */
 internal val ChipCheckSize = 18.dp
@@ -115,7 +114,7 @@ internal data class ChipSelectionGeometry(
 internal fun chipSelectionGeometry(fraction: Float, minHeight: Dp, basePadStart: Dp): ChipSelectionGeometry {
     val f = fraction.coerceIn(0f, 1f)
     return ChipSelectionGeometry(
-        corner = lerpDp(chipRestRadius(minHeight), ChipSelectedRadius, f),
+        corner = chipSelectedRadius(minHeight),
         checkSlot = ChipCheckSize * f,
         padStart = lerpDp(basePadStart, chipSelectedPadStart(selected = true, base = basePadStart), f),
         checkDraw = ((f - 0.25f) / 0.75f).coerceIn(0f, 1f),
@@ -132,7 +131,7 @@ fun Chip(
     leading: (@Composable RowScope.() -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
     tone: ChipTone = ChipTone.Neutral,
-    minHeight: Dp = 40.dp,
+    minHeight: Dp = TsuzukiSize.chip,
     horizontalPadding: Dp = 12.dp,
     textStyle: TextStyle? = null,
     gap: Dp = 6.dp,
@@ -166,7 +165,9 @@ fun Chip(
         if (reduced) snap() else KasaneSprings.fastSpatial(reduced),
         label = "ChipPress",
     )
-    val shape = RoundedCornerShape(corner.coerceAtLeast(0.dp))
+    val pill = TsuzukiCorners.pill
+    // Styles with their own button shape keep it when a chip is selected; the check says the rest.
+    val shape = if (pill == CircleShape) RoundedCornerShape(corner.coerceAtLeast(0.dp)) else pill
     val (fill, contentColor) = chipColors(selected, tone, triState, colors)
 
     // input-chip removal: fade and collapse the width, then emit (Kasane .is-leaving)
@@ -188,7 +189,6 @@ fun Chip(
 
     Box(
         modifier
-            .then(if (!leaving) Modifier.minimumInteractiveComponentSize() else Modifier)
             .heightIn(min = minHeight)
             .graphicsLayer {
                 scaleX = scale
@@ -204,7 +204,7 @@ fun Chip(
                         enabled = enabled && !leaving,
                         role = Role.Checkbox,
                         interactionSource = interaction,
-                        indication = null,
+                        indication = hoverIndication(),
                         onValueChange = {
                             haptics.select()
                             onClick()
@@ -212,7 +212,7 @@ fun Chip(
                     )
                     Role.Button -> Modifier.clickable(
                         interactionSource = interaction,
-                        indication = null,
+                        indication = hoverIndication(),
                         enabled = enabled && !leaving,
                         role = Role.Button,
                         onClick = {
@@ -225,7 +225,7 @@ fun Chip(
                         enabled = enabled && !leaving,
                         role = role,
                         interactionSource = interaction,
-                        indication = null,
+                        indication = hoverIndication(),
                         onClick = {
                             haptics.select()
                             onClick()
@@ -264,7 +264,7 @@ fun Chip(
                 Box(
                     Modifier
                         .size(28.dp)
-                        .clip(CircleShape)
+                        .clip(TsuzukiCorners.pill)
                         .clickable(enabled = enabled && !leaving, role = Role.Button, onClick = { leaving = true }),
                     contentAlignment = Alignment.Center,
                 ) {

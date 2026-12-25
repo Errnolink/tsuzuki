@@ -19,7 +19,15 @@ fun OkHttpClient.Builder.maybeInjectEHLogger(): OkHttpClient.Builder {
                 xlogNoBorder.d(message)
             }
         }
-        return addInterceptor(HttpLoggingInterceptor(logger).apply { level = HttpLoggingInterceptor.Level.BODY })
+        return addInterceptor(
+            HttpLoggingInterceptor(logger).redactCookies().apply { level = HttpLoggingInterceptor.Level.BODY },
+        )
     }
     return this
+}
+
+/** A login cookie is the account, so it never reaches a log, whatever the log level or the redaction setting. */
+fun HttpLoggingInterceptor.redactCookies() = apply {
+    redactHeader("Cookie")
+    redactHeader("Set-Cookie")
 }

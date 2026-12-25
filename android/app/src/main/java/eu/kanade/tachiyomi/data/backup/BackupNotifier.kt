@@ -167,6 +167,7 @@ class BackupNotifier(private val context: Context) {
         path: String?,
         file: String?,
         sync: Boolean,
+        note: String? = null,
     ) {
         val contentTitle = if (sync) {
             context.stringResource(MR.strings.library_sync_complete)
@@ -185,15 +186,15 @@ class BackupNotifier(private val context: Context) {
         )
 
         with(completeNotificationBuilder) {
-            setContentTitle(contentTitle)
-            setContentText(
-                context.pluralStringResource(
-                    MR.plurals.restore_completed_message,
-                    errorCount,
-                    timeString,
-                    errorCount,
-                ),
+            val message = context.pluralStringResource(
+                MR.plurals.restore_completed_message,
+                errorCount,
+                timeString,
+                errorCount,
             )
+            setContentTitle(contentTitle)
+            setContentText(message)
+            setStyle(note?.let { NotificationCompat.BigTextStyle().bigText("$message\n$it") })
 
             clearActions()
             if (errorCount > 0 && !path.isNullOrEmpty() && !file.isNullOrEmpty()) {

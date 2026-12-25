@@ -15,6 +15,7 @@ import io.mockk.mockkObject
 import io.mockk.runs
 import io.mockk.unmockkAll
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -63,12 +64,16 @@ class DownloaderUpdateQueueTest {
         Injekt.addSingleton<Json>(Json)
         val sm = mockk<SourceManager>()
         every { sm.get(any()) } returns httpSource
+        every { sm.sources } returns flowOf(listOf(httpSource))
         sourceManager = sm
         Injekt.addSingleton(sourceManager)
         Injekt.addSingleton(mockk<GetManga> { coEvery { await(any()) } returns null })
         Injekt.addSingleton(mockk<GetChapter> { coEvery { await(any()) } returns null })
         Injekt.addSingleton(mockk<ChapterCache>(relaxed = true))
-        Injekt.addSingleton(mockk<DownloadPreferences>(relaxed = true))
+        Injekt.addSingleton(mockk<DownloadPreferences>(relaxed = true) {
+                every { pausedSources() } returns TestPreference(emptySet())
+                every { pausedByReader() } returns TestPreference(false)
+            })
         Injekt.addSingleton(mockk<GetCategories>(relaxed = true))
         Injekt.addSingleton(mockk<GetTracks>(relaxed = true))
         Injekt.addSingleton(mockk<SourcePreferences>(relaxed = true))
@@ -89,7 +94,7 @@ class DownloaderUpdateQueueTest {
             }
 
         mockkObject(DownloadJob.Companion)
-        every { DownloadJob.start(any()) } just runs
+        every { DownloadJob.start(any(), any()) } just runs
         every { DownloadJob.stop(any()) } just runs
         mockkConstructor(DownloadNotifier::class)
         every { anyConstructed<DownloadNotifier>().onError(any(), any(), any(), any()) } just runs

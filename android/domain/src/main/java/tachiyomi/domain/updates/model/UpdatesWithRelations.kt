@@ -21,10 +21,12 @@ data class UpdatesWithRelations(
     val coverData: MangaCover,
 ) {
     // SY -->
-    val mangaTitle: String = getCustomMangaInfo.get(mangaId)?.title ?: ogMangaTitle
+    val mangaTitle: String = displayTitle(mangaId, ogMangaTitle)
 
     companion object {
         private val getCustomMangaInfo: GetCustomMangaInfo by injectLazy()
+
+        fun displayTitle(id: Long, original: String): String = getCustomMangaInfo.get(id)?.title ?: original
     }
     // SY <--
 }

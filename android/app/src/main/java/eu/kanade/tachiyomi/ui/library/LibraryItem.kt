@@ -16,6 +16,8 @@ data class LibraryItem(
     val sourceLanguage: String = "",
     val useLangIcon: Boolean = true,
     val source: Source? = null,
+    val isMerged: Boolean = false,
+    val originSourceIds: List<Long> = emptyList(),
 ) {
     val id: Long = libraryManga.id
 }

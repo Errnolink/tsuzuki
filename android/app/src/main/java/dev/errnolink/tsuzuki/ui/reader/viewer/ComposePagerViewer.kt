@@ -7,14 +7,17 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.VerticalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +37,14 @@ import dev.errnolink.tsuzuki.reader.engine.viewer.ViewerNavigation
 import dev.errnolink.tsuzuki.reader.engine.viewer.pager.PagerPanDelegate
 import dev.errnolink.tsuzuki.reader.engine.viewer.pager.PagerScrollAnchorResolver
 import dev.errnolink.tsuzuki.reader.engine.viewer.pager.tryStepPan
+import dev.errnolink.tsuzuki.ui.reader.stage.LocalReaderStage
+import dev.errnolink.tsuzuki.ui.reader.stage.LocalStagePageSlot
+import dev.errnolink.tsuzuki.ui.reader.stage.rememberStageAtRest
+import dev.errnolink.tsuzuki.ui.reader.stage.ReaderStageState
+import dev.errnolink.tsuzuki.ui.reader.stage.StagePageSlot
+import dev.errnolink.tsuzuki.ui.reader.stage.StageSideShare
+import dev.errnolink.tsuzuki.ui.reader.stage.stagePage
+import dev.errnolink.tsuzuki.ui.reader.stage.stageRoom
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -62,11 +73,10 @@ fun ComposePagerViewer(
     isNavigating: Boolean = false,
 ) {
     val initialPage = config.initialIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
-    val pagerState =
-        rememberPagerState(
-            initialPage = initialPage,
-            pageCount = { items.size },
-        )
+    // Not saved with the window: after a turn the same place can have another number, because pages
+    // become pairs or pairs pages. The host knows the page and says where it stands now.
+    val pageCount by rememberUpdatedState(items.size)
+    val pagerState = remember { PagerState(currentPage = initialPage) { pageCount } }
 
     val layoutAnchor = remember {
         PagerLayoutSyncAnchor(
@@ -298,6 +308,7 @@ fun ComposePagerViewer(
             }
     }
 
+    val stage = LocalReaderStage.current
     val density = LocalDensity.current
     val thresholdPx = with(density) { 48.dp.toPx() }
 
@@ -315,7 +326,7 @@ fun ComposePagerViewer(
         modifier =
             modifier
                 .fillMaxSize()
-                .background(config.backgroundColor)
+                .then(if (stage == null) Modifier.background(config.backgroundColor) else Modifier)
                 .pagerOverscrollNavigation(
                     pagerState = pagerState,
                     isRtl = config.isRtl,
@@ -337,28 +348,62 @@ fun ComposePagerViewer(
                 key = { index -> items.getOrNull(index)?.key("pager") ?: "pager_null_$index" },
             ) { index ->
                 val item = items.getOrNull(index) ?: return@VerticalPager
-                PagerItemContent(
-                    item = item,
-                    config = pageItemConfig,
-                    isActive = index == pagerState.currentPage,
-                )
+                val isActive by remember(pagerState, index) { derivedStateOf { index == pagerState.currentPage } }
+                StagedPage(stage, pagerState, index, item.key("pager"), config.isVertical) { staged ->
+                    PagerItemContent(
+                        item = item,
+                        config = pageItemConfig,
+                        isActive = isActive,
+                        modifier = staged,
+                    )
+                }
             }
         } else {
+            // With a stage the neighbours stand in the room beside the page, so they are loaded by being there.
+            val room = if (stage != null) (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp * StageSideShare).dp else 0.dp
             HorizontalPager(
                 state = pagerState,
-                modifier = Modifier.fillMaxSize(),
-                beyondViewportPageCount = 1,
+                modifier = Modifier.fillMaxSize().then(if (stage != null) Modifier.stageRoom(room) else Modifier),
+                contentPadding = PaddingValues(horizontal = room),
+                beyondViewportPageCount = if (stage != null) 0 else 1,
                 flingBehavior = flingBehavior,
                 key = { index -> items.getOrNull(index)?.key("pager") ?: "pager_null_$index" },
             ) { index ->
                 val item = items.getOrNull(index) ?: return@HorizontalPager
-                PagerItemContent(
-                    item = item,
-                    config = pageItemConfig,
-                    isActive = index == pagerState.currentPage,
-                )
+                val isActive by remember(pagerState, index) { derivedStateOf { index == pagerState.currentPage } }
+                StagedPage(stage, pagerState, index, item.key("pager"), config.isVertical) { staged ->
+                    PagerItemContent(
+                        item = item,
+                        config = pageItemConfig,
+                        isActive = isActive,
+                        modifier = staged,
+                    )
+                }
             }
         }
+    }
+}
+
+/** Tsuzuki: on a stage every page is a card of its own; other readers get the page as it is. */
+@Composable
+private fun StagedPage(
+    stage: ReaderStageState?,
+    pagerState: PagerState,
+    index: Int,
+    key: Any,
+    vertical: Boolean,
+    page: @Composable (Modifier) -> Unit,
+) {
+    if (stage == null) {
+        page(Modifier)
+        return
+    }
+    val slot = remember(stage, key) { StagePageSlot() }
+    val isCurrent by remember(pagerState, index) { derivedStateOf { index == pagerState.currentPage } }
+    if (isCurrent) SideEffect { stage.slot = slot }
+    val rest = rememberStageAtRest(stage)
+    CompositionLocalProvider(LocalStagePageSlot provides slot) {
+        page(Modifier.stagePage(stage, slot, pagerState, index, vertical, rest))
     }
 }
 

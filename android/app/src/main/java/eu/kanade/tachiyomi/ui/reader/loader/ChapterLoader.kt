@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.ui.reader.loader
 
 import android.content.Context
+import dev.errnolink.tsuzuki.data.merge.use.asOriginManga
+import dev.errnolink.tsuzuki.data.merge.use.isMergeUseEnabled
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.source.Source
@@ -13,6 +15,7 @@ import mihon.core.archive.epubReader
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.manga.model.ConvertedMergeInfo
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MergedMangaReference
 import tachiyomi.domain.source.model.StubSource
@@ -36,6 +39,7 @@ class ChapterLoader(
     private val mergedReferences: List<MergedMangaReference>,
     private val mergedManga: Map<Long, Manga>?,
     // SY <--
+    private val convertedMerge: ConvertedMergeInfo? = null,
 ) {
 
     /**
@@ -92,6 +96,45 @@ class ChapterLoader(
      */
     private fun getPageLoader(chapter: ReaderChapter): PageLoader {
         val dbChapter = chapter.chapter
+        if (isMergeUseEnabled() && convertedMerge != null) {
+            val origin = convertedMerge.originById(dbChapter.origin_id)
+                ?: error("Merge origin ${dbChapter.origin_id} not found for chapter ${dbChapter.id}")
+            val originSource = sourceManager.getOrStub(origin.source)
+            val originManga = origin.asOriginManga(manga)
+            val isOriginDownloaded = downloadManager.isChapterDownloaded(
+                chapterName = dbChapter.name,
+                chapterScanlator = dbChapter.scanlator,
+                chapterUrl = dbChapter.url,
+                mangaTitle = originManga.ogTitle,
+                sourceId = originSource.id,
+                skipCache = true,
+                sourceDirName = origin.sourceDir,
+                mangaDirName = origin.titleDir,
+            )
+            return when {
+                isOriginDownloaded -> DownloadPageLoader(
+                    chapter = chapter,
+                    manga = originManga,
+                    source = originSource,
+                    downloadManager = downloadManager,
+                    downloadProvider = downloadProvider,
+                    sourceDirName = origin.sourceDir,
+                    mangaDirName = origin.titleDir,
+                )
+                originSource is LocalSource -> originSource.getFormat(dbChapter).let { format ->
+                    when (format) {
+                        is Format.Directory -> DirectoryPageLoader(format.file)
+                        is Format.Archive -> ArchivePageLoader(format.file.archiveReader(context))
+                        is Format.Epub -> EpubPageLoader(format.file.epubReader(context))
+                    }
+                }
+                originSource is HttpSource -> HttpPageLoader(chapter, originSource)
+                originSource is StubSource -> error(
+                    context.stringResource(MR.strings.source_not_installed, originSource.toString()),
+                )
+                else -> error(context.stringResource(MR.strings.loader_not_implemented_error))
+            }
+        }
         val isDownloaded = downloadManager.isChapterDownloaded(
             chapterName = dbChapter.name,
             chapterScanlator = dbChapter.scanlator,

@@ -1,18 +1,13 @@
 package eu.kanade.tachiyomi.ui.reader
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.assist.AssistContent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
-import android.graphics.Paint
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -20,11 +15,12 @@ import android.provider.Settings
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
-import android.view.View.LAYER_TYPE_HARDWARE
+import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.Toast
 import androidx.activity.SystemBarStyle
 import androidx.compose.runtime.LaunchedEffect
+import dev.errnolink.tsuzuki.reader.engine.followCustomBrightness
+import dev.errnolink.tsuzuki.reader.engine.runAutoScroll
 import dev.errnolink.tsuzuki.designsystem.GlassContext
 import dev.errnolink.tsuzuki.designsystem.GlassSurface
 import dev.errnolink.tsuzuki.designsystem.ProgressRing
@@ -33,13 +29,11 @@ import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.designsystem.rememberGlassContext
 import dev.errnolink.tsuzuki.ui.details.DetailDialog
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -53,7 +47,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -62,9 +55,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.getSystemService
 import androidx.core.graphics.Insets
@@ -73,9 +64,7 @@ import androidx.core.transition.doOnEnd
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.transition.platform.MaterialContainerTransform
 import com.hippo.unifile.UniFile
 import eu.kanade.core.util.ifSourcesLoaded
@@ -84,7 +73,6 @@ import eu.kanade.domain.manga.model.readingMode
 import dev.errnolink.tsuzuki.reader.readerCanvasArgb
 import dev.errnolink.tsuzuki.reader.readerCanvasColor
 import dev.errnolink.tsuzuki.reader.readerCanvasDark
-import eu.kanade.domain.ui.UiPreferences
 import dev.errnolink.tsuzuki.ui.reader.ChapterListDialog
 import eu.kanade.presentation.reader.DisplayRefreshHost
 import dev.errnolink.tsuzuki.ui.reader.OrientationSelectDialog
@@ -93,20 +81,20 @@ import eu.kanade.presentation.reader.ReaderPageActionsDialog
 import dev.errnolink.tsuzuki.ui.reader.ReaderLoadingSurface
 import dev.errnolink.tsuzuki.ui.reader.readerChromeState
 import dev.errnolink.tsuzuki.ui.reader.ReadingModeSelectDialog
-import dev.errnolink.tsuzuki.ui.reader.NavBarType
 import dev.errnolink.tsuzuki.ui.reader.ReaderAppBars
-import dev.errnolink.tsuzuki.ui.reader.formatChapterShortName
 import tachiyomi.presentation.core.i18n.stringResource
 import dev.errnolink.tsuzuki.ui.reader.ReaderSettingsDialog
+import dev.errnolink.tsuzuki.ui.reader.ReadingModeNotice
+import dev.errnolink.tsuzuki.ui.reader.resolveReadingModeNotice
+import dev.errnolink.tsuzuki.ui.reader.stage.rememberStageAtRest
+import dev.errnolink.tsuzuki.ui.reader.stage.rememberOpeningChapter
 import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.coil.TachiyomiImageDecoder
-import eu.kanade.tachiyomi.data.database.models.toDomainChapter
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.databinding.ReaderActivityBinding
 import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.base.activity.BaseActivity
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.AddToLibraryFirst
@@ -130,10 +118,8 @@ import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.view.setComposeContent
 import exh.util.defaultReaderType
 import exh.util.mangaType
-import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toImmutableList
-import kotlinx.collections.immutable.toImmutableSet
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -141,10 +127,9 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import tachiyomi.core.common.Constants
 import tachiyomi.core.common.i18n.pluralStringResource
@@ -152,19 +137,14 @@ import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.lang.withUIContext
-import tachiyomi.core.common.util.system.UrlUtils
 import tachiyomi.core.common.util.system.logcat
-import tachiyomi.domain.manga.model.MangaCover
-import tachiyomi.domain.manga.model.asMangaCover
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
-import tachiyomi.i18n.kmk.KMR
 import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.ByteArrayOutputStream
-import kotlin.time.Duration.Companion.seconds
 /** Mirrors TsuzukiTheme's system reduced-motion policy (animator or transition scale disabled). */
 private fun Context.animationsReduced(): Boolean =
     animatorDurationScale == 0f ||
@@ -189,7 +169,9 @@ class ReaderActivity : BaseActivity() {
     private val readerPreferences = Injekt.get<ReaderPreferences>()
     private val preferences = Injekt.get<BasePreferences>()
 
-    private var composeReaderHost: dev.errnolink.tsuzuki.ui.reader.ComposeReaderHost? = null
+    // A state, because on a turned screen the controls are composed before it exists.
+    internal var composeReaderHost by mutableStateOf<dev.errnolink.tsuzuki.ui.reader.ComposeReaderHost?>(null)
+        private set
 
     lateinit var binding: ReaderActivityBinding
 
@@ -207,11 +189,13 @@ class ReaderActivity : BaseActivity() {
 
     private val readerNotices = MutableStateFlow<dev.errnolink.tsuzuki.ui.reader.ReaderNotice?>(null)
     private var noticeSeq = 0L
+    private var lastShownReadingMode: Pair<Long, Int>? = null
     private val displayRefreshHost = DisplayRefreshHost()
 
     private val windowInsetsController by lazy { WindowInsetsControllerCompat(window, window.decorView) }
 
     private var readerStage: dev.errnolink.tsuzuki.reader.ReaderTransition.Stage? = null
+    private var menuLayerOpen = false
 
     /**
      * Back is the open in reverse: the predictive gesture scrubs the close flight (the reader
@@ -275,10 +259,8 @@ class ReaderActivity : BaseActivity() {
             SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         }
         enableEdgeToEdge(statusBarStyle = canvasStyle, navigationBarStyle = canvasStyle)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            window.isNavigationBarContrastEnforced = false
-            window.isStatusBarContrastEnforced = false
-        }
+        window.isNavigationBarContrastEnforced = false
+        window.isStatusBarContrastEnforced = false
         windowInsetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
 
         super.onCreate(savedInstanceState)
@@ -288,33 +270,18 @@ class ReaderActivity : BaseActivity() {
         binding.setComposeOverlay()
         readerStage?.enter(binding.root)
 
-        if (viewModel.needsInit()) {
-            val manga = intent.extras?.getLong("manga", -1) ?: -1L
-            val chapter = intent.extras?.getLong("chapter", -1) ?: -1L
-            // SY -->
-            val page = intent.extras?.getInt("page", -1).takeUnless { it == -1 }
-            // SY <--
-            if (manga == -1L || chapter == -1L) {
+        // Tsuzuki: a turned screen makes the activity again, with the reader as it was.
+        val opens = viewModel.needsInit()
+        if (opens) {
+            if (!loadInitialChapter()) {
                 finish()
                 return
-            }
-            NotificationReceiver.dismissNotification(this, manga.hashCode(), Notifications.ID_NEW_CHAPTERS)
-
-            lifecycleScope.launchNonCancellable {
-                val initResult = viewModel.init(manga, chapter/* SY --> */, page/* SY <-- */)
-                if (!initResult.getOrDefault(false)) {
-                    val exception = initResult.exceptionOrNull() ?: IllegalStateException("Unknown err")
-                    withUIContext {
-                        setInitialChapterError(exception)
-                    }
-                }
             }
         }
 
         config = ReaderConfig()
-        // The chrome opens with the reader (the controls appear with the page, never after it);
-        // a tap then hides it for immersive reading.
-        setMenuVisibility(true)
+        // Tsuzuki: the reader opens on the page alone.
+        setMenuVisibility(!opens && viewModel.state.value.menuVisible)
 
         // EXH -->
         enableExhAutoScroll()
@@ -336,7 +303,12 @@ class ReaderActivity : BaseActivity() {
             .map { it.manga }
             .distinctUntilChanged()
             .filterNotNull()
-            .onEach { updateViewer() }
+            .onEach { followManga() }
+            .launchIn(lifecycleScope)
+
+        // Tsuzuki: the reading sheet can change the way every series reads, and the open one follows.
+        dev.errnolink.tsuzuki.ui.reader.sharedReadingModeChanges(readerPreferences) { viewModel.manga }
+            .onEach { viewModel.setMangaReadingMode(ReadingMode.DEFAULT) }
             .launchIn(lifecycleScope)
 
         viewModel.state
@@ -350,6 +322,7 @@ class ReaderActivity : BaseActivity() {
             .onEach { event ->
                 when (event) {
                     ReaderViewModel.Event.ReloadViewerChapters -> {
+                        followManga()
                         viewModel.state.value.viewerChapters?.let(::setChapters)
                     }
                     ReaderViewModel.Event.PageChanged -> {
@@ -378,22 +351,24 @@ class ReaderActivity : BaseActivity() {
     private fun ReaderActivityBinding.setComposeOverlay(): Unit = composeOverlay.setComposeContent {
         // KMK -->
         TachiyomiTheme {
+            val isMenuOpen = dev.errnolink.tsuzuki.designsystem.isMenuLayerOpen()
+            androidx.compose.runtime.SideEffect { menuLayerOpen = isMenuOpen }
+            // From the state itself: the controls and sheets of the stage are no menu layer.
+            LaunchedEffect(isMenuOpen) { viewModel.state.collect { keepFocusOffPages(!canInterceptReaderKeys()) } }
             androidx.compose.runtime.CompositionLocalProvider(
                 dev.errnolink.tsuzuki.designsystem.LocalWindowWidthClass provides dev.errnolink.tsuzuki.designsystem.rememberWindowWidthClass(),
             ) {
             val glass = rememberGlassContext()
             val readerBackground by readerPreferences.readerTheme().collectAsState()
-            val darkCanvas = readerCanvasDark(readerBackground, androidx.compose.foundation.isSystemInDarkTheme())
+            val systemDark = remember(LocalConfiguration.current) { isNightMode() }
+            val darkCanvas = readerCanvasDark(readerBackground, systemDark)
             LaunchedEffect(darkCanvas) {
                 val style = if (darkCanvas) SystemBarStyle.dark(Color.TRANSPARENT) else
                     SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    window.isNavigationBarContrastEnforced = false
-                    window.isStatusBarContrastEnforced = false
-                }
+                window.isNavigationBarContrastEnforced = false
+                window.isStatusBarContrastEnforced = false
             }
-            val context = LocalContext.current
             // KMK <--
             val state by remember { viewModel.state.readerChromeState() }
                 .collectAsState(viewModel.state.value)
@@ -415,7 +390,7 @@ class ReaderActivity : BaseActivity() {
             if (!opened && (firstPageSettled || currentChapterState is ReaderChapter.State.Error)) {
                 androidx.compose.runtime.SideEffect { opened = true }
             }
-            val coldOpen = !opened
+            val coldOpen = !opened && state.initialLoadError == null
             val settingsScreenModel = remember {
                 ReaderSettingsScreenModel(
                     readerState = viewModel.state,
@@ -424,11 +399,6 @@ class ReaderActivity : BaseActivity() {
                 )
             }
 
-            val chromeVisible = state.menuVisible && !coldOpen
-            var chromeVisibleSince by remember { mutableStateOf<Long?>(null) }
-            LaunchedEffect(chromeVisible) {
-                chromeVisibleSince = if (chromeVisible) chromeVisibleSince ?: System.currentTimeMillis() else null
-            }
             val notice by readerNotices.collectAsState(initial = null)
             val onDismissRequest = viewModel::closeDialog
 
@@ -447,17 +417,40 @@ class ReaderActivity : BaseActivity() {
                     ReaderLoadingSurface(
                         canvasColor = readerCanvasColor(
                             readerBackground,
-                            androidx.compose.foundation.isSystemInDarkTheme(),
+                            systemDark,
                         ),
                         dark = darkCanvas,
                         loading = coldOpen,
+                        modifier = Modifier.fillMaxSize(),
+                        title = state.manga?.title,
+                        chapter = rememberOpeningChapter(intent.extras?.getLong("chapter", -1) ?: -1),
+                    )
+                }
+                state.initialLoadError?.let { errorMessage ->
+                    val webViewUrl = remember(errorMessage, state.manga) { viewModel.getInitialWebViewUrl() }
+                    dev.errnolink.tsuzuki.ui.reader.viewer.ReaderInitialErrorOverlay(
+                        message = errorMessage,
+                        onRetry = {
+                            viewModel.clearInitialLoadError()
+                            loadInitialChapter()
+                        },
+                        onOpenInWebView = webViewUrl?.let { url ->
+                            {
+                                val manga = viewModel.manga
+                                val source = viewModel.getSource()
+                                if (manga != null && source != null) {
+                                    startActivity(WebViewActivity.newIntent(this@ReaderActivity, url, source.id, manga.title))
+                                }
+                            }
+                        },
+                        onBack = ::finish,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
                 dev.errnolink.tsuzuki.ui.reader.ReaderPageMirror(
                     page = readerContainer,
                     glass = glass,
-                    active = state.menuVisible,
+                    active = state.menuVisible && rememberStageAtRest(composeReaderHost?.stage),
                     pageKey = state.currentPage,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -465,16 +458,15 @@ class ReaderActivity : BaseActivity() {
 
                 // The chrome's scheme follows the canvas the page sits on, with the app's glass (U2),
                 // at the reader's minimum tint. The reading-mode notice shares it: a small pill
-                // under the top row, never over the slider and never while the controls arrive (T5).
+                // under the top row, never over the slider.
                 val morphSources = dev.errnolink.tsuzuki.ui.reader.rememberReaderMorphSources()
                 androidx.compose.runtime.CompositionLocalProvider(
                     dev.errnolink.tsuzuki.ui.reader.LocalReaderMorphSources provides morphSources,
                 ) {
-                    dev.errnolink.tsuzuki.ui.reader.ReaderChromeTheme(canvasDark = darkCanvas) {
+                    dev.errnolink.tsuzuki.ui.reader.ReaderChromeTheme(canvasDark = darkCanvas || composeReaderHost != null) {
                         AppBars(state = state, glass = glass, chromeReady = !coldOpen)
                         dev.errnolink.tsuzuki.ui.reader.ReaderNotice(
                             notice = notice,
-                            chromeVisibleSince = chromeVisibleSince,
                             glass = glass,
                             onConsumed = { readerNotices.value = null },
                             modifier = Modifier
@@ -483,21 +475,26 @@ class ReaderActivity : BaseActivity() {
                                 .padding(top = 8.dp + 52.dp + 10.dp),
                         )
 
-                        var lastChapters by remember {
+                        var chapters by remember {
                             mutableStateOf<kotlinx.collections.immutable.ImmutableList<eu.kanade.tachiyomi.ui.reader.chapter.ReaderChapterItem>>(
                                 kotlinx.collections.immutable.persistentListOf(),
                             )
                         }
                         val chaptersOpen = state.dialog is ReaderViewModel.Dialog.ChapterList
-                        val loadedChapters = remember(state.dialog) {
-                            if (state.dialog is ReaderViewModel.Dialog.ChapterList) {
-                                viewModel.getChapters().toImmutableList().also { lastChapters = it }
-                            } else {
-                                null
-                            }
+                        remember(state.dialog) {
+                            if (chaptersOpen) chapters = viewModel.getChapters().toImmutableList()
                         }
-                        var chapters by remember(loadedChapters) {
-                            mutableStateOf(loadedChapters ?: lastChapters)
+                        // Tsuzuki: a stage puts its chapter list together while the controls rest, and drops it with them.
+                        val readerStage = composeReaderHost?.stage
+                        if (readerStage != null) {
+                            val resting = rememberStageAtRest(readerStage) && state.dialog == null && morphSources.cards.card == null
+                            LaunchedEffect(resting, state.menuVisible, state.manga, currentChapter?.chapter?.id) {
+                                if (resting) {
+                                    chapters = withContext(Dispatchers.Default) { viewModel.getChapters().toImmutableList() }
+                                } else if (!state.menuVisible && state.dialog == null) {
+                                    chapters = kotlinx.collections.immutable.persistentListOf()
+                                }
+                            }
                         }
                         dev.errnolink.tsuzuki.ui.reader.ChapterListDialog(
                             visible = chaptersOpen,
@@ -509,17 +506,14 @@ class ReaderActivity : BaseActivity() {
                             },
                             onBookmark = { chapter ->
                                 viewModel.toggleBookmark(chapter.id, !chapter.bookmark)
-                                val updated = chapters.map {
+                                chapters = chapters.map {
                                     if (it.chapter.id == chapter.id) {
                                         it.copy(chapter = chapter.copy(bookmark = !chapter.bookmark))
                                     } else {
                                         it
                                     }
                                 }.toImmutableList()
-                                chapters = updated
-                                lastChapters = updated
                             },
-                            dateRelativeTime = state.dateRelativeTime,
                             onDownloadAction = { chapter, action ->
                                 viewModel.handleDownloadAction(chapter, action)
                             },
@@ -529,24 +523,11 @@ class ReaderActivity : BaseActivity() {
                             visible = state.dialog is ReaderViewModel.Dialog.Settings,
                             onDismissRequest = onDismissRequest,
                             onShowMenus = { setMenuVisibility(true) },
-                            onHideMenus = { setMenuVisibility(false) },
                             screenModel = settingsScreenModel,
                         )
                     }
                 }
             }
-            // KMK -->
-            val externalStoragePermissionNotGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
-                context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
-                PackageManager.PERMISSION_DENIED
-            val permissionRequester = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.RequestPermission(),
-                onResult = {
-                    toast(KMR.strings.permission_writing_external_storage_succeed)
-                },
-            )
-            // KMK <--
-
             when (state.dialog) {
                 is ReaderViewModel.Dialog.Loading -> {
                     // Cold open renders the ReaderLoadingSurface instead; the dialog only
@@ -594,11 +575,6 @@ class ReaderActivity : BaseActivity() {
                     ReadingModeSelectDialog(
                         onDismissRequest = onDismissRequest,
                         screenModel = settingsScreenModel,
-                        onChange = { stringRes ->
-                            if (!readerPreferences.showReadingMode().get()) {
-                                showReaderNotice(stringRes)
-                            }
-                        },
                     )
                 }
 
@@ -619,23 +595,11 @@ class ReaderActivity : BaseActivity() {
                         onShare = viewModel::shareImage,
                         // SY -->
                         onSave = { extra ->
-                            // KMK -->
-                            if (externalStoragePermissionNotGranted) {
-                                permissionRequester.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                            } else {
-                                // KMK <--
-                                viewModel.saveImage(extra)
-                            }
+                            viewModel.saveImage(extra)
                         },
                         onShareCombined = viewModel::shareImages,
                         onSaveCombined = {
-                            // KMK -->
-                            if (externalStoragePermissionNotGranted) {
-                                permissionRequester.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                            } else {
-                                // KMK <--
-                                viewModel.saveImages()
-                            }
+                            viewModel.saveImages()
                         },
                         hasExtraPage = (state.dialog as? ReaderViewModel.Dialog.PageActions)?.extraPage != null,
                     )
@@ -688,10 +652,10 @@ class ReaderActivity : BaseActivity() {
     }
 
     override fun onPause() {
-        lifecycleScope.launchNonCancellable {
-            // KMK -->
-            viewModel.flushReaderState()
-            // KMK <--
+        if (!isFinishing && readerStage?.isExiting != true) {
+            lifecycleScope.launchNonCancellable {
+                viewModel.flushReaderState(dev.errnolink.tsuzuki.reader.ReaderSyncEvent.Pause)
+            }
         }
 
 
@@ -760,7 +724,28 @@ class ReaderActivity : BaseActivity() {
         }
     }
 
+    private fun canInterceptReaderKeys(): Boolean {
+        val state = viewModel.state.value
+        return dev.errnolink.tsuzuki.reader.engine.viewer.ReaderKeyNavigation.shouldInterceptNavigationKey(
+            menuVisible = state.menuVisible,
+            dialogOpen = state.dialog != null,
+            overlayOpen = menuLayerOpen,
+            ehUtilsVisible = state.ehUtilsVisible,
+            initialErrorVisible = state.initialLoadError != null,
+        )
+    }
+
+    /** While controls are open the keys belong to them, and a page that has the focus would scroll behind them. */
+    private fun keepFocusOffPages(off: Boolean) {
+        val pages = binding.readerContainer
+        val wanted = if (off) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        if (pages.descendantFocusability == wanted) return
+        pages.descendantFocusability = wanted
+        if (off) pages.findFocus()?.clearFocus()
+    }
+
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (!canInterceptReaderKeys()) return super.onKeyUp(keyCode, event)
         if (keyCode == KeyEvent.KEYCODE_N) {
             loadNextChapter()
             return true
@@ -775,6 +760,9 @@ class ReaderActivity : BaseActivity() {
      * Dispatches a key event. If the viewer doesn't handle it, call the default implementation.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (!canInterceptReaderKeys() && event.keyCode != KeyEvent.KEYCODE_MENU) {
+            return super.dispatchKeyEvent(event)
+        }
         val handled = composeReaderHost?.handleKeyEvent(event) ?: false
         return handled || super.dispatchKeyEvent(event)
     }
@@ -816,140 +804,59 @@ class ReaderActivity : BaseActivity() {
             return
         }
 
-        val isHttpSource = viewModel.getSource() is HttpSource
-
-        val cropBorderPaged by readerPreferences.cropBorders().collectAsState()
-        val cropBorderWebtoon by readerPreferences.cropBordersWebtoon().collectAsState()
-        // SY -->
-        val readingMode = viewModel.getMangaReadingMode()
-        val isPagerType = ReadingMode.isPagerType(readingMode)
-        val isWebtoon = ReadingMode.WEBTOON.flagValue == readingMode
-        val cropBorderContinuousVertical by readerPreferences.cropBordersContinuousVertical().collectAsState()
-        val cropEnabled = if (isPagerType) {
-            cropBorderPaged
-        } else if (isWebtoon) {
-            cropBorderWebtoon
-        } else {
-            cropBorderContinuousVertical
-        }
-        val readerBottomButtons by readerPreferences.readerBottomButtons().changes().map { it.toImmutableSet() }
-            .collectAsState(persistentSetOf())
-        val dualPageSplitPaged by readerPreferences.dualPageSplitPaged().collectAsState()
-
-        val betaReaderBarStyle by readerPreferences.betaReaderBarStyle().collectAsState()
-        val chapterShortPattern = stringResource(MR.strings.tsuzuki_ch_short)
-        val prevChapterShortName = remember(state.viewerChapters?.prevChapter, chapterShortPattern) {
-            formatChapterShortName(state.viewerChapters?.prevChapter, chapterShortPattern)
-        }
-        val nextChapterShortName = remember(state.viewerChapters?.nextChapter, chapterShortPattern) {
-            formatChapterShortName(state.viewerChapters?.nextChapter, chapterShortPattern)
-        }
-        val currentChapterShortName = remember(state.viewerChapters?.currChapter, chapterShortPattern) {
-            formatChapterShortName(state.viewerChapters?.currChapter, chapterShortPattern)
-        }
-        val forceHorizontalSeekbar by readerPreferences.forceHorizontalSeekbar().collectAsState()
-        val landscapeVerticalSeekbar by readerPreferences.landscapeVerticalSeekbar().collectAsState()
-        val leftHandedVerticalSeekbar by readerPreferences.leftVerticalSeekbar().collectAsState()
-        val configuration = LocalConfiguration.current
-        val verticalSeekbarLandscape =
-            configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && landscapeVerticalSeekbar
-        val verticalSeekbarHorizontal = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-        val viewerIsVertical = composeReaderHost?.isWebtoon == true ||
-            ReadingMode.fromPreference(readingMode) == ReadingMode.VERTICAL
-        val showVerticalSeekbar =
-            !forceHorizontalSeekbar && (verticalSeekbarLandscape || verticalSeekbarHorizontal) && viewerIsVertical
-        val navBarType = when {
-            !showVerticalSeekbar -> NavBarType.Bottom
-            leftHandedVerticalSeekbar -> NavBarType.VerticalLeft
-            else -> NavBarType.VerticalRight
-        }
-        // SY <--
-
         ReaderAppBars(
-            visible = state.menuVisible && chromeReady,
+            state = dev.errnolink.tsuzuki.ui.reader.rememberReaderBarsState(
+                reader = state,
+                model = viewModel,
+                host = composeReaderHost,
+                visible = state.menuVisible && chromeReady,
+            ),
+            actions = barsActions,
+            readerState = viewModel.state,
             glass = glass,
+        )
+    }
 
-            mangaTitle = state.manga?.title,
-            chapterTitle = state.currentChapter?.chapter?.name,
-            navigateUp = onBackPressedDispatcher::onBackPressed,
-            onClickTopAppBar = ::openMangaScreen,
-            bookmarked = state.bookmarked,
-            onToggleBookmarked = viewModel::toggleChapterBookmark,
-            onOpenInWebView = ::openChapterInWebView.takeIf { isHttpSource },
-            onOpenInBrowser = ::openChapterInBrowser.takeIf { isHttpSource },
-            onShare = ::shareChapter.takeIf { isHttpSource },
-
-            onNextChapter = ::loadNextChapter,
-            enabledNext = state.viewerChapters?.nextChapter != null,
-            onPreviousChapter = ::loadPreviousChapter,
-            enabledPrevious = state.viewerChapters?.prevChapter != null,
-            currentPage = state.currentPage,
-            totalPages = state.totalPages,
-            onPageIndexChange = ::jumpToPageIndex,
-
-            readingMode = ReadingMode.fromPreference(
-                viewModel.getMangaReadingMode(resolveDefault = false),
-            ),
-            onClickReadingMode = viewModel::openReadingModeSelectDialog,
-            orientation = ReaderOrientation.fromPreference(
-                viewModel.getMangaOrientation(resolveDefault = false),
-            ),
-            onClickOrientation = viewModel::openOrientationModeSelectDialog,
-            cropEnabled = cropEnabled,
-            onClickCropBorder = {
+    /** Tsuzuki: what the reader's bars can ask for. */
+    private val barsActions by lazy(LazyThreadSafetyMode.NONE) {
+        dev.errnolink.tsuzuki.ui.reader.ReaderBarsActions(
+            back = onBackPressedDispatcher::onBackPressed,
+            previousChapter = ::loadPreviousChapter,
+            nextChapter = ::loadNextChapter,
+            goToPage = ::jumpToPageIndex,
+            goToStripShare = { composeReaderHost?.moveToWebtoonFraction(it) },
+            goToStripPlace = ::jumpToWebtoonPosition,
+            openChapterList = viewModel::openChapterListDialog,
+            openSettings = viewModel::openSettingsDialog,
+            openReadingMode = viewModel::openReadingModeSelectDialog,
+            openOrientation = viewModel::openOrientationModeSelectDialog,
+            openInWebView = ::openChapterInWebView,
+            openInBrowser = ::openChapterInBrowser,
+            share = ::shareChapter,
+            toggleCrop = {
                 val enabled = viewModel.toggleCropBorders()
                 showReaderNotice(if (enabled) MR.strings.on else MR.strings.off)
             },
-            onClickSettings = viewModel::openSettingsDialog,
-            // SY -->
-            isExhToolsVisible = state.ehUtilsVisible,
-            onSetExhUtilsVisibility = viewModel::showEhUtils,
-            isAutoScroll = state.autoScroll,
-            isAutoScrollEnabled = state.isAutoScrollEnabled,
-            onToggleAutoscroll = viewModel::toggleAutoScroll,
-            autoScrollFrequency = state.ehAutoscrollFreq,
-            onSetAutoScrollFrequency = viewModel::setAutoScrollFrequency,
-            onClickAutoScrollHelp = viewModel::openAutoScrollHelpDialog,
-            onClickRetryAll = ::exhRetryAll,
-            onClickRetryAllHelp = viewModel::openRetryAllHelp,
-            onClickBoostPage = ::exhBoostPage,
-            onClickBoostPageHelp = viewModel::openBoostPageHelp,
-            currentPageText = state.currentPageText,
-            navBarType = navBarType,
-            enabledButtons = readerBottomButtons,
-            currentReadingMode = ReadingMode.fromPreference(
-                viewModel.getMangaReadingMode(resolveDefault = true),
-            ),
-            dualPageSplitEnabled = dualPageSplitPaged,
-            doublePages = state.doublePages,
-            onClickChapterList = viewModel::openChapterListDialog,
-            onClickPageLayout = {
+            changePageLayout = {
                 if (readerPreferences.pageLayout().get() == PagerConfig.PageLayout.AUTOMATIC) {
                     composeReaderHost?.toggleDoublePages()
                 } else {
                     readerPreferences.pageLayout().set(1 - readerPreferences.pageLayout().get())
                 }
             },
-            onClickShiftPage = ::shiftDoublePages,
-            barStyle = betaReaderBarStyle,
-            prevChapterShortName = prevChapterShortName,
-            nextChapterShortName = nextChapterShortName,
-            currentChapterShortName = currentChapterShortName,
-            // SY <--
-            pageProvider = { index -> state.viewerChapters?.currChapter?.pages?.getOrNull(index) },
-            isWebtoon = composeReaderHost?.isWebtoon == true,
-            webtoonProgressFlow = composeReaderHost?.webtoonProgressFlow,
-            onScrubWebtoonFraction = { fraction -> composeReaderHost?.moveToWebtoonFraction(fraction) },
-            onSaveCapturedPng = { page, pngBytes ->
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
-                    checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_DENIED
-                ) {
-                    toast(KMR.strings.permission_writing_external_storage_succeed)
-                } else {
-                    viewModel.saveCapturedBitmap(page, pngBytes)
-                }
-            },
-            onShareCapturedPng = viewModel::shareCapturedBitmap,
+            shiftDoublePages = ::shiftDoublePages,
+            saveCapture = { page, pngBytes -> viewModel.saveCapturedBitmap(page, pngBytes) },
+            shareCapture = viewModel::shareCapturedBitmap,
+            tools = dev.errnolink.tsuzuki.ui.reader.ReaderToolsActions(
+                setVisible = viewModel::showEhUtils,
+                setAutoScroll = viewModel::toggleAutoScroll,
+                setInterval = viewModel::setAutoScrollFrequency,
+                explainAutoScroll = viewModel::openAutoScrollHelpDialog,
+                retryAll = ::exhRetryAll,
+                explainRetryAll = viewModel::openRetryAllHelp,
+                boostPage = ::exhBoostPage,
+                explainBoostPage = viewModel::openBoostPageHelp,
+            ),
         )
     }
 
@@ -957,25 +864,15 @@ class ReaderActivity : BaseActivity() {
 
     // EXH -->
     private fun enableExhAutoScroll() {
-        readerPreferences.autoscrollInterval().changes()
-            .combine(viewModel.state.map { it.autoScroll }.distinctUntilChanged()) { interval, enabled ->
-                interval.toDouble() to enabled
-            }.mapLatest { (intervalFloat, enabled) ->
-                if (enabled) {
-                    repeatOnLifecycle(Lifecycle.State.STARTED) {
-                        val interval = intervalFloat.seconds
-                        while (true) {
-                            if (!viewModel.state.value.menuVisible) {
-                                composeReaderHost?.autoscrollTick()
-                                delay(interval)
-                            } else {
-                                delay(100)
-                            }
-                        }
-                    }
-                }
-            }
-            .launchIn(lifecycleScope)
+        lifecycleScope.launch {
+            runAutoScroll(
+                interval = readerPreferences.autoscrollInterval().changes(),
+                enabled = viewModel.state.map { it.autoScroll }.distinctUntilChanged(),
+                menuVisible = viewModel.state.map { it.menuVisible }.distinctUntilChanged(),
+                lifecycle = lifecycle,
+                onTick = { composeReaderHost?.autoscrollTick() },
+            )
+        }
     }
 
     private fun exhRetryAll() {
@@ -1059,14 +956,31 @@ class ReaderActivity : BaseActivity() {
         }
     }
 
+    /** The series and the way of reading [composeReaderHost] was made for. */
+    private var viewerFor: Pair<Long, Int>? = null
+
+    private fun viewerWanted() = (viewModel.state.value.manga?.id ?: -1L) to viewModel.getMangaReadingMode()
+
+    /** Whatever else changed about the series, its viewer stays: a new one lays out and loads every page again. */
+    private fun followManga() {
+        if (viewModel.state.value.manga == null) return
+        if (composeReaderHost == null || viewerFor != viewerWanted()) updateViewer() else setOrientation(viewModel.getMangaOrientation())
+    }
+
     /**
      * Called from the presenter when a manga is ready. Mounts the Compose reader as sole viewer.
      */
     private fun updateViewer() {
-        val hadHost = composeReaderHost != null
-        composeReaderHost?.destroy()
+        val before = composeReaderHost
+        val hadHost = before != null
+        before?.destroy()
         binding.readerContainer.removeAllViews()
-        val host = dev.errnolink.tsuzuki.ui.reader.ComposeReaderHost(activity = this)
+        viewerFor = viewerWanted()
+        val host = dev.errnolink.tsuzuki.ui.reader.ComposeReaderHost(
+            activity = this,
+            showTapZonesOnStart = !hadHost && readerPreferences.showNavigationOverlayOnStart().get(),
+            keptStage = before?.stage,
+        )
         composeReaderHost = host
         if (window.sharedElementEnterTransition is MaterialContainerTransform) {
             // Wait until transition is complete to avoid crash on API 26
@@ -1082,15 +996,30 @@ class ReaderActivity : BaseActivity() {
         val defaultReaderType = manga?.defaultReaderType(
             manga.mangaType(sourceName = sourceManager.get(manga.source)?.name),
         )
-        if (
-            readerPreferences.useAutoWebtoon().get() &&
-            (manga?.readingMode?.toInt() ?: ReadingMode.DEFAULT.flagValue) == ReadingMode.DEFAULT.flagValue &&
-            defaultReaderType != null &&
-            defaultReaderType == ReadingMode.WEBTOON.flagValue
+        val modeKey = viewerWanted()
+        // Tsuzuki: the reader names the mode when it changes, not on every opening.
+        if (!hadHost) lastShownReadingMode = modeKey
+        when (
+            resolveReadingModeNotice(
+                modeChanged = lastShownReadingMode != modeKey,
+                autoWebtoon = readerPreferences.useAutoWebtoon().get() &&
+                    (manga?.readingMode?.toInt() ?: ReadingMode.DEFAULT.flagValue) == ReadingMode.DEFAULT.flagValue &&
+                    defaultReaderType != null &&
+                    defaultReaderType == ReadingMode.WEBTOON.flagValue,
+                showMode = readerPreferences.showReadingMode().get(),
+            )
         ) {
-            showReaderNotice(SYMR.strings.eh_auto_webtoon_snack)
-        } else if (hadHost && readerPreferences.showReadingMode().get()) {
-            showReadingModeToast(viewModel.getMangaReadingMode())
+            ReadingModeNotice.AutoWebtoon -> {
+                lastShownReadingMode = modeKey
+                showReaderNotice(SYMR.strings.eh_auto_webtoon_snack)
+            }
+
+            ReadingModeNotice.Mode -> {
+                lastShownReadingMode = modeKey
+                showReadingModeToast(modeKey.second)
+            }
+
+            ReadingModeNotice.None -> Unit
         }
         startPostponedEnterTransition()
     }
@@ -1164,14 +1093,36 @@ class ReaderActivity : BaseActivity() {
 
     }
 
+    private fun loadInitialChapter(): Boolean {
+        val manga = intent.extras?.getLong("manga", -1) ?: -1L
+        val chapter = intent.extras?.getLong("chapter", -1) ?: -1L
+        // SY -->
+        val page = intent.extras?.getInt("page", -1).takeUnless { it == -1 }
+        // SY <--
+        if (manga == -1L || chapter == -1L) {
+            return false
+        }
+        NotificationReceiver.dismissNotification(this, manga.hashCode(), Notifications.ID_NEW_CHAPTERS)
+
+        lifecycleScope.launchNonCancellable {
+            val initResult = viewModel.init(manga, chapter/* SY --> */, page/* SY <-- */)
+            if (!initResult.getOrDefault(false)) {
+                val exception = initResult.exceptionOrNull() ?: IllegalStateException("Unknown err")
+                withUIContext {
+                    setInitialChapterError(exception)
+                }
+            }
+        }
+        return true
+    }
+
     /**
-     * Called from the presenter if the initial load couldn't load the pages of the chapter. In
-     * this case the activity is closed and a toast is shown to the user.
+     * Called from the presenter if the initial load couldn't load the pages of the chapter. Keeps
+     * the reader open on an in-reader error card with Retry and Open in WebView actions.
      */
     private fun setInitialChapterError(error: Throwable) {
         logcat(LogPriority.ERROR, error)
-        finish()
-        toast(error.message)
+        viewModel.setInitialLoadError(error)
     }
 
     /**
@@ -1183,7 +1134,8 @@ class ReaderActivity : BaseActivity() {
     private fun setProgressDialog(show: Boolean) {
         if (show) {
             viewModel.showLoadingDialog()
-        } else {
+        } else if (viewModel.state.value.dialog is ReaderViewModel.Dialog.Loading) {
+            // Only its own: a turned screen reports "not loading" first, and must not close an open sheet.
             viewModel.closeDialog()
         }
     }
@@ -1201,25 +1153,40 @@ class ReaderActivity : BaseActivity() {
         composeReaderHost?.jumpToPageIndex(index)
     }
 
+    /** Seeks the Webtoon viewer continuously to a sub-page offset from the side minimap. */
+    private fun jumpToWebtoonPosition(pageIndex: Int, inPageFraction: Float) {
+        composeReaderHost?.jumpToWebtoonPosition(pageIndex, inPageFraction)
+    }
+
     /**
      * Tells the presenter to load the next chapter and mark it as active. The progress dialog
-     * should be automatically shown. Also used by the beta Compose reader host.
+     * should be automatically shown. Also used by the Compose reader host.
      */
-    fun loadNextChapter() {
+    fun loadNextChapter() =
+        loadNextChapter(dev.errnolink.tsuzuki.reader.engine.model.ChapterNavTarget.Resume)
+
+    fun loadNextChapter(navTarget: dev.errnolink.tsuzuki.reader.engine.model.ChapterNavTarget) {
         lifecycleScope.launch {
-            viewModel.loadNextChapter()
-            moveToPageIndex(0)
+            if (viewModel.loadNextChapter(navTarget)) {
+                val targetIndex = viewModel.state.value.currentChapter?.requestedPage ?: 0
+                moveToPageIndex(targetIndex)
+            }
         }
     }
 
     /**
      * Tells the presenter to load the previous chapter and mark it as active. The progress dialog
-     * should be automatically shown. Also used by the beta Compose reader host.
+     * should be automatically shown. Also used by the Compose reader host.
      */
-    fun loadPreviousChapter() {
+    fun loadPreviousChapter() =
+        loadPreviousChapter(dev.errnolink.tsuzuki.reader.engine.model.ChapterNavTarget.Resume)
+
+    fun loadPreviousChapter(navTarget: dev.errnolink.tsuzuki.reader.engine.model.ChapterNavTarget) {
         lifecycleScope.launch {
-            viewModel.loadPreviousChapter()
-            moveToPageIndex(0)
+            if (viewModel.loadPreviousChapter(navTarget)) {
+                val targetIndex = viewModel.state.value.currentChapter?.requestedPage ?: 0
+                moveToPageIndex(targetIndex)
+            }
         }
     }
 
@@ -1398,30 +1365,6 @@ class ReaderActivity : BaseActivity() {
      */
     private inner class ReaderConfig {
 
-        private fun getCombinedPaint(grayscale: Boolean, invertedColors: Boolean): Paint {
-            return Paint().apply {
-                colorFilter = ColorMatrixColorFilter(
-                    ColorMatrix().apply {
-                        if (grayscale) {
-                            setSaturation(0f)
-                        }
-                        if (invertedColors) {
-                            postConcat(
-                                ColorMatrix(
-                                    floatArrayOf(
-                                        -1f, 0f, 0f, 0f, 255f,
-                                        0f, -1f, 0f, 0f, 255f,
-                                        0f, 0f, -1f, 0f, 255f,
-                                        0f, 0f, 0f, 1f, 0f,
-                                    ),
-                                ),
-                            )
-                        }
-                    },
-                )
-            }
-        }
-
         /*
          * Initializes the reader subscriptions.
          */
@@ -1440,18 +1383,14 @@ class ReaderActivity : BaseActivity() {
                 .onEach(::setKeepScreenOn)
                 .launchIn(lifecycleScope)
 
-            readerPreferences.customBrightness().changes()
-                .onEach(::setCustomBrightness)
-                .launchIn(lifecycleScope)
-
-            combine(
-                readerPreferences.grayscale().changes(),
-                readerPreferences.invertedColors().changes(),
-            ) { grayscale, invertedColors -> grayscale to invertedColors }
-                .onEach { (grayscale, invertedColors) ->
-                    setLayerPaint(grayscale, invertedColors)
-                }
-                .launchIn(lifecycleScope)
+            lifecycleScope.launch {
+                followCustomBrightness(
+                    enabled = readerPreferences.customBrightness().changes(),
+                    value = readerPreferences.customBrightnessValue().changes(),
+                    lifecycle = lifecycle,
+                    onValue = ::setCustomBrightnessValue,
+                )
+            }
 
             combine(
                 readerPreferences.fullscreen().changes(),
@@ -1520,20 +1459,6 @@ class ReaderActivity : BaseActivity() {
         }
 
         /**
-         * Sets the custom brightness overlay according to [enabled].
-         */
-        private fun setCustomBrightness(enabled: Boolean) {
-            if (enabled) {
-                readerPreferences.customBrightnessValue().changes()
-                    .sample(100)
-                    .onEach(::setCustomBrightnessValue)
-                    .launchIn(lifecycleScope)
-            } else {
-                setCustomBrightnessValue(0)
-            }
-        }
-
-        /**
          * Sets the brightness of the screen. Range is [-75, 100].
          * From -75 to -1 a semi-transparent black view is overlaid with the minimum brightness.
          * From 1 to 100 it sets that value as brightness.
@@ -1553,10 +1478,6 @@ class ReaderActivity : BaseActivity() {
             window.attributes = window.attributes.apply { screenBrightness = readerBrightness }
 
             viewModel.setBrightnessOverlayValue(value)
-        }
-        private fun setLayerPaint(grayscale: Boolean, invertedColors: Boolean) {
-            val paint = if (grayscale || invertedColors) getCombinedPaint(grayscale, invertedColors) else null
-            binding.readerContainer.setLayerType(LAYER_TYPE_HARDWARE, paint)
         }
     }
 

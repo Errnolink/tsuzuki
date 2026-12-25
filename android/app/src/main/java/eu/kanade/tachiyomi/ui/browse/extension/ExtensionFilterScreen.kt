@@ -10,8 +10,8 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import dev.errnolink.tsuzuki.ui.browse.ExtensionFilterContent
 import eu.kanade.presentation.util.Screen
+import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.flow.collectLatest
-import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.screens.LoadingScreen
 
@@ -23,6 +23,17 @@ class ExtensionFilterScreen : Screen() {
         val navigator = LocalNavigator.currentOrThrow
         val screenModel = rememberScreenModel { ExtensionFilterScreenModel() }
         val state by screenModel.state.collectAsState()
+
+        // Before the return below: when the languages fail to load, the screen never leaves its loading state
+        LaunchedEffect(Unit) {
+            screenModel.events.collectLatest {
+                when (it) {
+                    ExtensionFilterEvent.FailedFetchingLanguages -> {
+                        context.toast(MR.strings.internal_error)
+                    }
+                }
+            }
+        }
 
         if (state is ExtensionFilterState.Loading) {
             LoadingScreen()
@@ -36,15 +47,5 @@ class ExtensionFilterScreen : Screen() {
             state = successState,
             onClickToggle = screenModel::toggle,
         )
-
-        LaunchedEffect(Unit) {
-            screenModel.events.collectLatest {
-                when (it) {
-                    ExtensionFilterEvent.FailedFetchingLanguages -> {
-                        context.stringResource(MR.strings.internal_error)
-                    }
-                }
-            }
-        }
     }
 }

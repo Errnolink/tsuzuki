@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.data.track.mangaupdates
 
+import dev.errnolink.tsuzuki.data.track.readingToken
+import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.mangaupdates.MangaUpdates.Companion.READING_LIST
 import eu.kanade.tachiyomi.data.track.mangaupdates.MangaUpdates.Companion.WISH_LIST
@@ -12,10 +14,12 @@ import eu.kanade.tachiyomi.data.track.mangaupdates.dto.MURecord
 import eu.kanade.tachiyomi.data.track.mangaupdates.dto.MUSearchResult
 import eu.kanade.tachiyomi.network.DELETE
 import eu.kanade.tachiyomi.network.GET
+import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.network.POST
 import eu.kanade.tachiyomi.network.PUT
 import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.network.awaitSuccess
+import eu.kanade.tachiyomi.network.interceptor.rateLimit
 import eu.kanade.tachiyomi.network.parseAs
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
@@ -34,9 +38,17 @@ import tachiyomi.domain.track.model.Track as DomainTrack
 
 class MangaUpdatesApi(
     interceptor: MangaUpdatesInterceptor,
-    private val client: OkHttpClient,
+    baseClient: OkHttpClient,
 ) {
     private val json: Json by injectLazy()
+
+    // Tsuzuki --> Search: about 2 requests a second per client, and an app has to name itself and where to reach it.
+    // "Acceptable Use Policy" in https://api.mangaupdates.com/openapi.yaml, read 25 December 2026
+    private val client = baseClient.newBuilder()
+        .rateLimit(permits = 2)
+        .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("User-Agent", USER_AGENT).build()) }
+        .build()
+    // <-- Tsuzuki
 
     private val authClient by lazy {
         client.newBuilder()
@@ -189,7 +201,7 @@ class MangaUpdatesApi(
                 ),
             )
                 .awaitSuccess()
-                .parseAs<MULoginResponse>()
+                .let { readingToken { it.parseAs<MULoginResponse>() } }
                 .context
         }
     }
@@ -238,6 +250,8 @@ class MangaUpdatesApi(
             .newCall(GET("https://www.mangaupdates.com/series.html?id=$legacyId"))
             .await()
             .use { response ->
+                // Tsuzuki: an outage is not an unknown number
+                if (response.code >= 400 && response.code !in setOf(404, 410)) throw HttpException(response.code)
                 response.takeIf(Response::isRedirect)
                     ?.header("Location")
                     ?.let { location ->
@@ -253,6 +267,7 @@ class MangaUpdatesApi(
 
     companion object {
         private const val BASE_URL = "https://api.mangaupdates.com"
+        private const val USER_AGENT = "Tsuzuki/${BuildConfig.VERSION_NAME} (Android; +https://github.com/Errnolink/tsuzuki)"
 
         private val CONTENT_TYPE = "application/vnd.api+json".toMediaType()
     }

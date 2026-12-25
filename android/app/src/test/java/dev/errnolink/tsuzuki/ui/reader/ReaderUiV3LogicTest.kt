@@ -9,53 +9,6 @@ import org.junit.jupiter.api.Test
 class ReaderUiV3LogicTest {
 
     @Test
-    fun `recordPageJumpOrigin triggers only at or above threshold, preserves anchor across jumps, and clears on return`() {
-        // Adjacent page turns stay null
-        assertNull(recordPageJumpOrigin(currentOriginPage = null, fromPage = 4, toPage = 5))
-        assertNull(recordPageJumpOrigin(currentOriginPage = null, fromPage = 4, toPage = 6))
-
-        // Jumping >= 3 pages forward or backward captures origin
-        val forwardOrigin = recordPageJumpOrigin(currentOriginPage = null, fromPage = 4, toPage = 7)
-        assertEquals(4, forwardOrigin)
-
-        val backwardOrigin = recordPageJumpOrigin(currentOriginPage = null, fromPage = 12, toPage = 5)
-        assertEquals(12, backwardOrigin)
-
-        // Further jumps away from origin retain the initial anchor rather than overwriting it
-        assertEquals(4, recordPageJumpOrigin(currentOriginPage = forwardOrigin, fromPage = 7, toPage = 14))
-        assertEquals(4, recordPageJumpOrigin(currentOriginPage = forwardOrigin, fromPage = 14, toPage = 5))
-
-        // Jumping back to the exact origin page clears the anchor
-        assertNull(recordPageJumpOrigin(currentOriginPage = forwardOrigin, fromPage = 14, toPage = 4))
-    }
-
-    @Test
-    fun `storyboard sample indices span full chapter monotonically and viewport window stays inside unit range`() {
-        // Small chapter preserves every page
-        assertEquals(listOf(0, 1, 2, 3, 4), computeStoryboardSampleIndices(totalPages = 5, maxSamples = 12))
-
-        // Large chapter samples evenly from page 0 to last page
-        val largeSamples = computeStoryboardSampleIndices(totalPages = 48, maxSamples = 12)
-        assertEquals(12, largeSamples.size)
-        assertEquals(0, largeSamples.first())
-        assertEquals(47, largeSamples.last())
-        assertTrue(largeSamples.zipWithNext().all { (a, b) -> a < b })
-
-        // Viewport window never extends past 1f regardless of progress or oversized viewportFraction
-        val atEnd = computeStoryboardViewportWindow(progress = 1.4f, viewportFraction = 0.25f)
-        assertEquals(0.25f, atEnd.widthFraction, 0.0001f)
-        assertEquals(1.0f, atEnd.startFraction + atEnd.widthFraction, 0.0001f)
-
-        val clampedSmall = computeStoryboardViewportWindow(progress = -0.2f, viewportFraction = 0.01f)
-        assertEquals(0f, clampedSmall.startFraction, 0.0001f)
-        assertEquals(0.12f, clampedSmall.widthFraction, 0.0001f)
-
-        assertEquals(0, resolveWebtoonTargetPageFromFraction(0f, 30))
-        assertEquals(29, resolveWebtoonTargetPageFromFraction(1f, 30))
-        assertEquals(15, resolveWebtoonTargetPageFromFraction(0.5f, 30))
-    }
-
-    @Test
     fun `a capture of half the width is half the source width`() {
         assertEquals(500 to 1500, captureOutputSize(CaptureSelection(top = 0f, bottom = 1.5f, left = 0.25f, right = 0.75f), preferredWidthPx = 500))
     }
@@ -124,7 +77,7 @@ class ReaderUiV3LogicTest {
     }
 
     @Test
-    fun `vertical webtoon minimap stays bounded and continuous across page seams`() {
+    fun `vertical webtoon minimap stays bounded`() {
         val fallbackPos = resolveWebtoonMinimapPosition(currentPage = 4, totalPages = 10, progress = 0f)
         assertEquals(3, fallbackPos.centerPageIndex)
         assertEquals(0f, fallbackPos.inPageFraction, 0.001f)
@@ -132,78 +85,6 @@ class ReaderUiV3LogicTest {
         val midPos = resolveWebtoonMinimapPosition(currentPage = 4, totalPages = 10, progress = 0.35f)
         assertEquals(3, midPos.centerPageIndex)
         assertEquals(0.5f, midPos.inPageFraction, 0.001f)
-
-        // End of page k vs start of page k+1 must produce the exact same absolute lens position
-        val prevH = 300f
-        val currH = 420f
-        val nextH = 360f
-        val stripH = 640f
-        val lensH = 200f
-        val endOfPrev = computeVerticalViewportRibbonLayout(
-            prevHeightPx = 0f,
-            currHeightPx = currH,
-            nextHeightPx = nextH,
-            inPageFraction = 1f,
-            stripHeightPx = stripH,
-            lensHeightPx = lensH,
-        )
-        val startOfNext = computeVerticalViewportRibbonLayout(
-            prevHeightPx = currH,
-            currHeightPx = nextH,
-            nextHeightPx = prevH,
-            inPageFraction = 0f,
-            stripHeightPx = stripH,
-            lensHeightPx = lensH,
-        )
-        // Absolute position in stack is lensTopPx - stackOffsetYPx
-        val absEndOfPrev = endOfPrev.lensTopPx - endOfPrev.stackOffsetYPx
-        val absStartOfNext = startOfNext.lensTopPx - startOfNext.stackOffsetYPx
-        assertEquals(currH, absEndOfPrev, 0.01f)
-        assertEquals(currH, absStartOfNext, 0.01f)
-
-        // Lens stays strictly inside strip bounds at extremes
-        val atTop = computeVerticalViewportRibbonLayout(0f, 400f, 400f, 0f, stripH, lensH)
-        assertEquals(0f, atTop.lensTopPx, 0.01f)
-        val atBottom = computeVerticalViewportRibbonLayout(400f, 400f, 0f, 1f, stripH, lensH)
-        assertEquals(stripH - lensH, atBottom.lensTopPx, 0.01f)
-    }
-
-    @Test
-    fun `multi-page vertical ribbon fills tall strip on page 1 and tracks mid-stack smoothly`() {
-        // Seven short pages (~110px each -> 770px total) easily fill a 640px vertical strip even on page 1
-        val pageHeights = List(7) { 110f }
-        val stripH = 640f
-        val lensH = 200f
-
-        val atFirstPageStart = computeMultiPageVerticalRibbonLayout(
-            pageHeightsPx = pageHeights,
-            currentSlotIndex = 0,
-            inPageFraction = 0f,
-            stripHeightPx = stripH,
-            lensHeightPx = lensH,
-        )
-        assertEquals(0f, atFirstPageStart.stackOffsetYPx, 0.01f)
-        assertEquals(0f, atFirstPageStart.lensTopPx, 0.01f)
-
-        val endOfSlot2 = computeMultiPageVerticalRibbonLayout(
-            pageHeightsPx = pageHeights,
-            currentSlotIndex = 2,
-            inPageFraction = 1f,
-            stripHeightPx = stripH,
-            lensHeightPx = lensH,
-        )
-        val startOfSlot3 = computeMultiPageVerticalRibbonLayout(
-            pageHeightsPx = pageHeights,
-            currentSlotIndex = 3,
-            inPageFraction = 0f,
-            stripHeightPx = stripH,
-            lensHeightPx = lensH,
-        )
-        assertEquals(
-            endOfSlot2.lensTopPx - endOfSlot2.stackOffsetYPx,
-            startOfSlot3.lensTopPx - startOfSlot3.stackOffsetYPx,
-            0.01f,
-        )
     }
 
     @Test

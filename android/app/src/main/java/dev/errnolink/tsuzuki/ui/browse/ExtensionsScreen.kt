@@ -27,7 +27,11 @@ import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.ui.shell.ShellEmpty
 import dev.errnolink.tsuzuki.ui.shell.ShellLoading
+import dev.errnolink.tsuzuki.data.library.MissReason
+import dev.errnolink.tsuzuki.ui.shell.PullLoad
+import dev.errnolink.tsuzuki.ui.shell.PullWords
 import dev.errnolink.tsuzuki.ui.shell.ShellRefresh
+import androidx.compose.foundation.lazy.rememberLazyListState
 import dev.errnolink.tsuzuki.ui.shell.WarningBanner
 import eu.kanade.presentation.more.settings.screen.browse.ExtensionStoresScreen
 import eu.kanade.presentation.util.rememberRequestPackageInstallsPermissionState
@@ -39,6 +43,22 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.i18n.stringResource
 import dev.errnolink.tsuzuki.designsystem.SectionHeader
+
+/** How the search for extensions stands, for the gap above the page. */
+@Composable
+internal fun ExtensionsScreenModel.State.pullLoad(): PullLoad = when {
+    isRefreshing -> PullLoad.Working
+    refreshFault != null -> PullLoad.Failed(refreshFault.storeWords())
+    else -> PullLoad.Idle
+}
+
+/** The stores of extensions are no sources, so not every reason has its usual words. */
+@Composable
+private fun MissReason.storeWords(): String =
+    stringResource(if (this == MissReason.Offline) MR.strings.exception_offline else MR.strings.tsuzuki_source_failed_body)
+
+@Composable
+internal fun extensionWords() = PullWords(stringResource(MR.strings.tsuzuki_pull_loading_extensions), stringResource(MR.strings.tsuzuki_pull_extensions_failed))
 
 @Composable
 fun ExtensionScreen(
@@ -55,6 +75,7 @@ fun ExtensionScreen(
     onOpenExtension: (Extension.Installed) -> Unit,
     onClickUpdateAll: () -> Unit,
     onRefresh: () -> Unit,
+    onCancelRefresh: () -> Unit,
 ) {
     val context = LocalContext.current
     val navigator = LocalNavigator.currentOrThrow
@@ -67,8 +88,17 @@ fun ExtensionScreen(
             is Extension.Untrusted -> trust = it
         }
     }
-    ShellRefresh(state.isRefreshing, !state.isLoading, onRefresh) {
-        LazyColumn(flingBehavior = dev.errnolink.tsuzuki.designsystem.tsuzukiFlingBehavior(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(0.dp)) {
+    val listState = rememberLazyListState()
+    ShellRefresh(
+        load = state.pullLoad(),
+        words = extensionWords(),
+        list = listState,
+        onRefresh = onRefresh,
+        onCancel = onCancelRefresh,
+        enabled = !state.isLoading,
+        top = contentPadding.calculateTopPadding() - 8.dp,
+    ) {
+        LazyColumn(state = listState, flingBehavior = dev.errnolink.tsuzuki.designsystem.tsuzukiFlingBehavior(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(0.dp)) {
             if (!installGranted && state.installer?.requiresSystemPermission == true) {
                 item("extension-install-permission") {
                     WarningBanner(MR.strings.ext_permission_install_apps_warning, Modifier.clickable {

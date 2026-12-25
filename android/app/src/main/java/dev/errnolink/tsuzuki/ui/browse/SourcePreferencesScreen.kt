@@ -42,9 +42,13 @@ import dev.errnolink.tsuzuki.ui.settings.SettingsScaffold
 import dev.errnolink.tsuzuki.ui.settings.SettingsTextField
 import dev.errnolink.tsuzuki.ui.shell.ShellEmpty
 import eu.kanade.core.util.ifSourcesLoaded
+import eu.kanade.presentation.util.formattedMessage
 import eu.kanade.tachiyomi.data.preference.SharedPreferencesDataStore
 import eu.kanade.tachiyomi.source.ConfigurableSource
+import eu.kanade.tachiyomi.source.displayName
 import eu.kanade.tachiyomi.source.sourcePreferences
+import eu.kanade.tachiyomi.util.system.toast
+import exh.log.xLogE
 import exh.source.EnhancedHttpSource
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.i18n.MR
@@ -64,7 +68,15 @@ private fun buildSourcePreferenceScreen(context: Context, source: eu.kanade.tach
     val manager = PreferenceManager(context)
     manager.preferenceDataStore = SharedPreferencesDataStore(source.sourcePreferences())
     val screen = manager.createPreferenceScreen(context) ?: return null
-    source.setupPreferenceScreen(screen)
+    try {
+        source.setupPreferenceScreen(screen)
+    } catch (e: Throwable) {
+        // An extension that fails to build its settings (an Error such as TODO(), a class missing from the app)
+        // would crash the app. Show its error instead, without the settings it added before failing.
+        source.xLogE("Failed to set up the settings of ${source.name} (${source.lang}, ${source.id})", e)
+        context.toast(with(context) { e.formattedMessage })
+        screen.removeAll()
+    }
     return screen
 }
 
@@ -101,7 +113,7 @@ fun SourcePreferencesContent(
     var dialog by remember { mutableStateOf<SourcePrefDialog?>(null) }
 
     SettingsScaffold(
-        title = source.toString(),
+        title = source.displayName,
         navigateUp = navigator::pop,
     ) {
         val root = screen

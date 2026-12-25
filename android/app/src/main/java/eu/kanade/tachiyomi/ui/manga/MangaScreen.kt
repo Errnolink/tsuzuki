@@ -13,7 +13,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
-import dev.errnolink.tsuzuki.designsystem.ToastAction
+import dev.errnolink.tsuzuki.data.merge.edit.MergeEditRefusedException
+import dev.errnolink.tsuzuki.data.merge.edit.resolveMangaSourceCapabilities
+import dev.errnolink.tsuzuki.ui.shell.RelaySnackbarToToasts
+import exh.log.xLogE
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import dev.errnolink.tsuzuki.designsystem.ToastHostState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -36,7 +41,7 @@ import eu.kanade.domain.manga.model.toSManga
 import eu.kanade.presentation.browse.components.BulkFavoriteDialogs
 import dev.errnolink.tsuzuki.ui.category.ChangeCategoryDialog
 import dev.errnolink.tsuzuki.ui.details.TrackingSheet
-import dev.errnolink.tsuzuki.ui.details.MangaCoverContent
+import dev.errnolink.tsuzuki.ui.details.covers.MangaCoverContent
 import dev.errnolink.tsuzuki.ui.details.ChapterSettingsMenu
 import eu.kanade.presentation.manga.DuplicateMangaDialog
 import dev.errnolink.tsuzuki.ui.details.MangaScreen
@@ -47,9 +52,10 @@ import eu.kanade.presentation.manga.components.SetIntervalDialog
 import eu.kanade.presentation.theme.TachiyomiTheme
 import tachiyomi.domain.history.interactor.GetHistory
 import eu.kanade.presentation.util.AssistContentScreen
-import dev.errnolink.tsuzuki.mangadex.openMangaDexCovers
 import eu.kanade.presentation.util.Screen
 import eu.kanade.presentation.util.isTabletUi
+import eu.kanade.tachiyomi.data.download.DownloadManager
+import eu.kanade.tachiyomi.ui.download.DownloadQueueScreen
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.isLocalOrStub
@@ -72,6 +78,9 @@ import eu.kanade.tachiyomi.util.system.copyToClipboard
 import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.toast
 import exh.recs.RecommendsScreen
+import exh.source.ExhPreferences
+import exh.source.isEhBasedSource
+import dev.errnolink.tsuzuki.ui.settings.TsuzukiSettingsEhScreen
 import exh.source.MERGED_SOURCE_ID
 import exh.source.anyIs
 import exh.source.getMainSource
@@ -105,6 +114,8 @@ import tachiyomi.presentation.core.screens.LoadingScreen
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import dev.errnolink.tsuzuki.ui.details.MangaDetailSkeleton
+import dev.errnolink.tsuzuki.ui.details.gallery.GalleryPageActions
+import dev.errnolink.tsuzuki.ui.details.gallery.GalleryPagesScreen
 import dev.errnolink.tsuzuki.ui.details.rememberPreparedDetailsState
 import dev.errnolink.tsuzuki.ui.shell.SkeletonCrossfade
 import dev.errnolink.tsuzuki.ui.motion.mangaHeroTarget
@@ -118,6 +129,8 @@ class MangaScreen(
      */
     val fromSource: Boolean = false,
     private val smartSearchConfig: SourcesScreen.SmartSearchConfig? = null,
+    private val openMerge: Boolean = false,
+    private val refreshMerge: Boolean = false,
 ) : Screen(), AssistContentScreen {
 
     private var assistUrl: String? = null
@@ -142,12 +155,27 @@ class MangaScreen(
                 mangaId = mangaId,
                 isFromSource = fromSource,
                 smartSearched = smartSearchConfig != null,
+                refreshMerge = refreshMerge,
             )
         }
 
         val state by rememberPreparedDetailsState(screenModel.state)
 
+        LaunchedEffect(state) {
+            if (state is MangaScreenModel.State.NotFound) {
+                context.toast(MR.strings.tsuzuki_unavailable)
+                navigator.pop()
+            }
+        }
+
         val successState = state as? MangaScreenModel.State.Success
+        var pendingMerge by rememberSaveable { mutableStateOf(openMerge) }
+        LaunchedEffect(successState != null) {
+            if (successState != null && pendingMerge) {
+                pendingMerge = false
+                screenModel.showMergeSheet()
+            }
+        }
 
         // KMK -->
         val bulkFavoriteScreenModel = rememberScreenModel { BulkFavoriteScreenModel() }
@@ -218,7 +246,12 @@ class MangaScreen(
     ) {
         // KMK <--
         val haptic = LocalHapticFeedback.current
-        val isHttpSource = remember { successState.source is HttpSource }
+        val sourceCapabilities = remember(successState.source, successState.mergedData) {
+            resolveMangaSourceCapabilities(successState.source, successState.mergedData)
+        }
+        val hasHttpSource = sourceCapabilities.hasHttpSource
+        val canDownload = sourceCapabilities.canDownload
+        val hasInstalledSource = sourceCapabilities.hasInstalledSource
         val historyMangaIds = remember(successState.manga.id, successState.processedChapters) {
             successState.processedChapters.mapTo(hashSetOf(successState.manga.id)) { it.chapter.mangaId }
         }
@@ -230,11 +263,17 @@ class MangaScreen(
             recent?.takeUnless { it.read } ?: screenModel.getNextUnreadChapter()
         }
 
-        LaunchedEffect(successState.manga, screenModel.source) {
-            if (isHttpSource) {
+        LaunchedEffect(successState.manga, successState.source, successState.mergedData) {
+            if (hasHttpSource) {
                 try {
                     withIOContext {
-                        assistUrl = getMangaUrl(screenModel.manga, screenModel.source)
+                        assistUrl = getMangaUrl(successState.manga, successState.source)
+                            ?: successState.mergedData?.let { data ->
+                                data.manga.values.firstNotNullOfOrNull { originManga ->
+                                    val originSource = data.sources.find { it.id == originManga.source }
+                                    getMangaUrl(originManga, originSource)
+                                }
+                            }
                     }
                 } catch (e: Exception) {
                     logcat(LogPriority.ERROR, e) { "Failed to get manga URL" }
@@ -242,25 +281,37 @@ class MangaScreen(
             }
         }
 
+        // SY -->
+        LaunchedEffect(Unit) {
+            screenModel.redirectFlow
+                .take(1)
+                .onEach {
+                    navigator.replace(
+                        MangaScreen(it.mangaId),
+                    )
+                }
+                .launchIn(this)
+        }
+        // SY <--
 
         // KMK -->
         val coverRatio = remember { mutableFloatStateOf(1f) }
 
-        val isConfigurableSource = successState.source.anyIs<ConfigurableSource>()
+        // SY -->
+        val isHentaiEnabled: Boolean = Injekt.get<ExhPreferences>().isHentaiEnabled().get()
+        // SY <--
+        val isConfigurableSource = successState.source.anyIs<ConfigurableSource>() ||
+            (
+                // SY -->
+                successState.source.isEhBasedSource() && isHentaiEnabled
+                // SY <--
+                )
         // KMK <--
 
         // KMK: the model is upstream and still speaks SnackbarHostState; relay it into toasts.
         val toasts = remember { ToastHostState() }
-        LaunchedEffect(screenModel) {
-            snapshotFlow { screenModel.snackbarHostState.currentSnackbarData }.collect { data ->
-                data ?: return@collect
-                data.dismiss()
-                toasts.show(
-                    data.visuals.message,
-                    action = data.visuals.actionLabel?.let { label -> ToastAction(label) { data.performAction() } },
-                )
-            }
-        }
+        RelaySnackbarToToasts(screenModel.snackbarHostState, toasts)
+        val downloadQueue by remember { Injekt.get<DownloadManager>().queueState }.collectAsState()
         var showScanlatorsDialog by remember { mutableStateOf(false) }
         MangaScreen(
             state = successState,
@@ -270,8 +321,14 @@ class MangaScreen(
             chapterSwipeStartAction = screenModel.chapterSwipeStartAction,
             chapterSwipeEndAction = screenModel.chapterSwipeEndAction,
             navigateUp = navigator::pop,
-            onChapterClicked = { openChapter(context, it) },
-            onDownloadChapter = screenModel::runChapterDownloadActions.takeIf { !successState.source.isLocalOrStub() },
+            onChapterClicked = { openChapter(context, successState.manga.id, it) },
+            onDownloadChapter = screenModel::runChapterDownloadActions.takeIf { canDownload },
+            downloadQueueCount = downloadQueue.size,
+            onOpenDownloadQueue = {
+                if (navigator.lastItem != DownloadQueueScreen) {
+                    navigator.push(DownloadQueueScreen)
+                }
+            },
             onAddToLibraryClicked = {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 screenModel.toggleFavorite()
@@ -295,7 +352,7 @@ class MangaScreen(
                         // KMK <--
                     )
                 }
-            }.takeIf { isHttpSource },
+            }.takeIf { hasHttpSource },
             // SY <--
             onWebViewLongClicked = {
                 // KMK -->
@@ -317,7 +374,7 @@ class MangaScreen(
                     )
                     // KMK <--
                 }
-            }.takeIf { isHttpSource },
+            }.takeIf { hasHttpSource },
             onTrackingClicked = {
                 if (!successState.hasLoggedInTrackers) {
                     navigator.push(SettingsScreen(SettingsScreen.Destination.Tracking))
@@ -346,7 +403,7 @@ class MangaScreen(
             },
             onRefresh = screenModel::fetchAllFromSource,
             continueChapter = continueChapter,
-            onContinueReading = { continueReading(context, continueChapter) },
+            onContinueReading = { continueReading(context, successState.manga.id, continueChapter) },
             onSearch = { query, global -> scope.launch { performSearch(navigator, query, global) } },
             // KMK -->
             librarySearch = { query ->
@@ -354,10 +411,9 @@ class MangaScreen(
             },
             // KMK <--
             onCoverClicked = screenModel::showCoverDialog,
-            onCoversClicked = { openMangaDexCovers(navigator, successState.manga.id) },
             onPaletteClicked = { navigator.push(PaletteScreen(null)) },
-            onDownloadAllClicked = screenModel::downloadAllChapters.takeIf { !successState.source.isLocalOrStub() },
-            onRemoveDownloadsClicked = screenModel::removeDownloads.takeIf { !successState.source.isLocalOrStub() },
+            onDownloadAllClicked = screenModel::downloadAllChapters.takeIf { canDownload },
+            onRemoveDownloadsClicked = screenModel::removeDownloads.takeIf { canDownload },
             onShareClicked = {
                 // KMK -->
                 if (successState.mergedData == null) {
@@ -374,9 +430,8 @@ class MangaScreen(
                     )
                     // KMK <--
                 }
-            }.takeIf { isHttpSource },
-            onDownloadActionClicked = screenModel::runDownloadAction.takeIf { !successState.source.isLocalOrStub() },
-            onEditCategoryClicked = screenModel::showChangeCategoryDialog.takeIf { successState.manga.favorite },
+            }.takeIf { hasHttpSource },
+            onDownloadActionClicked = screenModel::runDownloadAction.takeIf { canDownload },
             onEditFetchIntervalClicked = screenModel::showSetFetchIntervalDialog.takeIf {
                 successState.manga.favorite
             },
@@ -394,7 +449,7 @@ class MangaScreen(
             onRecommendClicked = {
                 openRecommends(navigator, screenModel.source?.getMainSource(), successState.manga)
             },
-            onMergedSettingsClicked = screenModel::showEditMergedSettingsDialog,
+            onMergedSettingsClicked = screenModel::showMergeSheet,
             onMergeClicked = screenModel::showMergeSheet,
             onMergeWithAnotherClicked = {
                 mergeWithAnother(navigator, context, successState.manga, screenModel::smartSearchMerge)
@@ -411,7 +466,13 @@ class MangaScreen(
             // KMK -->
             getMangaState = { screenModel.getManga(initialManga = it) },
             onClickSourceSettingsClicked = {
-                navigator.push(SourcePreferencesScreen(successState.source.id))
+                // SY -->
+                when {
+                    successState.source.isEhBasedSource() && isHentaiEnabled ->
+                        navigator.push(TsuzukiSettingsEhScreen)
+                    // SY <--
+                    else -> navigator.push(SourcePreferencesScreen(successState.source.id))
+                }
             }.takeIf { isConfigurableSource },
             onClearManga = { screenModel.showClearMangaDialog() },
             onOpenMangaFolder = {
@@ -427,7 +488,14 @@ class MangaScreen(
                     )
                 }
             }
-                .takeIf { successState.source !is StubSource },
+                .takeIf { hasInstalledSource },
+            galleryPageActions = remember(navigator, context, successState.manga.id, successState.source.id) {
+                GalleryPageActions(
+                    onPage = { chapter, page -> openChapter(context, successState.manga.id, chapter, page) },
+                    onAll = { navigator.push(GalleryPagesScreen(successState.source.id, it.id)) },
+                    onUploader = { navigator.push(BrowseSourceScreen(successState.source.id, "uploader:\"$it\"")) },
+                )
+            },
             onRelatedMangasScreenClick = {
                 if (successState.isRelatedMangasFetched == null) {
                     scope.launchIO { screenModel.fetchRelatedMangasFromSource(onDemand = true) }
@@ -437,14 +505,10 @@ class MangaScreen(
             onRelatedMangaClick = { navigator.push(MangaScreen(it.id, true)) },
             onRelatedMangaLongClick = { bulkFavoriteScreenModel.addRemoveManga(it, haptic) },
             onSourceClick = {
-                if (successState.source !is StubSource) {
-                    // KMK -->
-                    if (successState.mergedData == null) {
-                        screenModel.source?.let { browseSource(navigator, it, screenModel.useNewSourceNavigation) }
-                    } else {
-                        screenModel.showMergeSheet()
-                    }
-                    // KMK <--
+                if (successState.mergedData != null) {
+                    screenModel.showMergeSheet()
+                } else if (successState.source !is StubSource) {
+                    screenModel.source?.let { browseSource(navigator, it, screenModel.useNewSourceNavigation) }
                 } else {
                     navigator.push(ExtensionsScreen(searchSource = successState.source.name))
                 }
@@ -538,33 +602,60 @@ class MangaScreen(
                 )
             }
 
-            is MangaScreenModel.Dialog.EditMergedSettings -> {
-                EditMergedSettingsDialog(
-                    mergedData = dialog.mergedData,
-                    onDismissRequest = screenModel::dismissDialog,
-                    onDeleteClick = screenModel::deleteMerge,
-                    onPositiveClick = screenModel::updateMergeSettings,
-                    // KMK -->
-                    onOpenEntryClick = { merge ->
-                        merge.mangaId?.let { navigator.push(MangaScreen(it)) }
-                    },
-                    // KMK <--
-                )
+            MangaScreenModel.Dialog.EditMergedSettings -> {
+                val mergedData = successState.mergedData
+                if (mergedData == null) {
+                    screenModel.dismissDialog()
+                } else {
+                    EditMergedSettingsDialog(
+                        mergedData = mergedData,
+                        onDismissRequest = screenModel::dismissDialog,
+                        onDeleteClick = { ref ->
+                            screenModel.deleteMerge(ref, onRestored = { navigator.replace(MangaScreen(it)) })
+                        },
+                        onPositiveClick = screenModel::updateMergeSettings,
+                        // KMK -->
+                        onOpenEntryClick = { merge ->
+                            if (mergedData.converted != null) {
+                                val originManga = mergedData.manga[merge.mangaId]
+                                val originSource = Injekt.get<SourceManager>().get(merge.mangaSourceId)
+                                openMangaInWebView(navigator, originManga, originSource)
+                            } else {
+                                merge.mangaId?.let { navigator.push(MangaScreen(it)) }
+                            }
+                        },
+                        onMakeMainClick = if (mergedData.converted != null) {
+                            screenModel::changeMainSource
+                        } else {
+                            null
+                        },
+                        // KMK <--
+                    )
+                }
             }
             is MangaScreenModel.Dialog.MergeSheet -> {
                 MangaMergeSheet(
                     visible = true,
                     manga = successState.manga,
                     mergedData = successState.mergedData,
+                    converted = successState.converted,
                     onDismissRequest = screenModel::dismissDialog,
-                    onMergeCandidate = { candidate ->
-                        screenModel.mergeCandidate(candidate) { newId ->
-                            screenModel.dismissDialog()
-                            navigator.replace(MangaScreen(newId))
-                        }
+                    onMergeCandidate = { candidate, onDone ->
+                        screenModel.mergeCandidate(
+                            candidate = candidate,
+                            onMerged = { newId ->
+                                navigator.replace(MangaScreen(newId, openMerge = true, refreshMerge = true))
+                            },
+                            onFinished = onDone,
+                        )
                     },
-                    onDeleteMerge = screenModel::deleteMerge,
-                    onReorderMerge = screenModel::updateMergeSettings,
+                    onDeleteMerge = { ref, onDone ->
+                        screenModel.deleteMerge(
+                            reference = ref,
+                            onRestored = { navigator.replace(MangaScreen(it)) },
+                            onFinished = onDone,
+                        )
+                    },
                     onOpenAdvancedSettings = {
                         screenModel.showEditMergedSettingsDialog()
                     }.takeIf { successState.mergedData != null },
@@ -591,12 +682,12 @@ class MangaScreen(
         }
     }
 
-    private fun continueReading(context: Context, unreadChapter: Chapter?) {
-        if (unreadChapter != null) openChapter(context, unreadChapter)
+    private fun continueReading(context: Context, currentMangaId: Long, unreadChapter: Chapter?) {
+        if (unreadChapter != null) openChapter(context, currentMangaId, unreadChapter)
     }
 
-    private fun openChapter(context: Context, chapter: Chapter) {
-        dev.errnolink.tsuzuki.reader.ReaderTransition.open(context, ReaderActivity.newIntent(context, mangaId, chapter.id))
+    private fun openChapter(context: Context, currentMangaId: Long, chapter: Chapter, page: Int? = null) {
+        dev.errnolink.tsuzuki.reader.ReaderTransition.open(context, ReaderActivity.newIntent(context, currentMangaId, chapter.id, page))
     }
 
     @Suppress("LocalVariableName")
@@ -606,7 +697,14 @@ class MangaScreen(
 
         return try {
             source.getMangaUrl(manga.toSManga())
-        } catch (_: Exception) {
+            // KMK -->
+            // Throwable, not Exception: an Error from the extension (TODO(), a class missing from the app) would crash
+            // the app when opening the title, sharing it or opening it in WebView
+        } catch (e: Throwable) {
+            if (e is Error) {
+                xLogE("Failed to get the URL of ${manga.title} from ${source.name} (${source.lang}, ${source.id})", e)
+            }
+            // KMK <--
             null
         }
     }
@@ -730,9 +828,11 @@ class MangaScreen(
      */
     @Suppress("LocalVariableName")
     private fun copyMangaUrl(context: Context, manga_: Manga?, source_: Source?) {
-        val manga = manga_ ?: return
-        val source = source_ as? HttpSource ?: return
-        val url = source.getMangaUrl(manga.toSManga())
+        // KMK -->
+        // Through getMangaUrl, which catches the extension's failure (an Error such as TODO(), a class missing from
+        // the app) that would crash the app here
+        val url = getMangaUrl(manga_, source_) ?: return
+        // KMK <--
         context.copyToClipboard(url, url)
     }
 
@@ -842,6 +942,8 @@ class MangaScreen(
                     navigator replace MangaScreen(mergedManga.id)
                 }
                 context.toast(SYMR.strings.entry_merged)
+            } catch (e: MergeEditRefusedException) {
+                context.toast(e.reason)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
 

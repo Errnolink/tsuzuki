@@ -1,18 +1,21 @@
 // Adapted from Neko (nekomangaorg/Neko, Apache-2.0): org/nekomanga/presentation/screens/reader/viewer/PagerPageItem.kt (Neko #3486 #3491)
 package dev.errnolink.tsuzuki.ui.reader.viewer
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -20,42 +23,39 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as ComposeSize
 import androidx.compose.ui.geometry.isSpecified
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.ScaleFactor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import coil3.request.transformations
 import coil3.size.Precision
 import coil3.size.Scale
-import coil3.transform.Transformation
 import dev.errnolink.tsuzuki.reader.engine.GlLimits
-import dev.errnolink.tsuzuki.reader.engine.decode.ColorEInk16Bit
-import dev.errnolink.tsuzuki.reader.engine.decode.CropBordersTransformation
 import dev.errnolink.tsuzuki.reader.engine.decode.RotateWidePageTransformation
-import dev.errnolink.tsuzuki.reader.engine.decode.WidePageCenterMarginTransformation
-import dev.errnolink.tsuzuki.reader.engine.decode.chooseSmartBackgroundColor
 import dev.errnolink.tsuzuki.reader.engine.decode.readerPageSizeLimits
+import dev.errnolink.tsuzuki.reader.engine.domain.CheckWidePageUseCase
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderPage
+import dev.errnolink.tsuzuki.ui.reader.stage.LocalReaderStage
+import dev.errnolink.tsuzuki.ui.reader.stage.LocalStagePageSlot
 import eu.kanade.tachiyomi.source.model.Page
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.saket.telephoto.zoomable.DoubleClickToZoomListener
 import me.saket.telephoto.zoomable.ZoomSpec
 import me.saket.telephoto.zoomable.ZoomableImage
 import me.saket.telephoto.zoomable.rememberZoomableImageState
 import me.saket.telephoto.zoomable.rememberZoomableState
+
+private val widePageChecker = CheckWidePageUseCase()
 
 /**
  * Pure stateless Composable rendering an individual paginated reader item (single page, paired
@@ -92,7 +92,7 @@ fun PagerPageItem(
 
     val retryGeneration by page.retryGenerationFlow.collectAsStateWithLifecycle()
     val loadErrors = remember(page, extraPage) { PagerImageLoadErrors() }
-    val tapClaim = remember { TapNavigationClaim() }
+    val tapClaim = LocalTapNavigationClaim.current ?: remember { TapNavigationClaim() }
 
     val isError =
         pageStatus is Page.State.Error ||
@@ -175,7 +175,9 @@ fun PagerPageItem(
 
     var smartBackgroundColor by
         remember(page, extraPage, config.automaticBackground, config.backgroundColor) {
-            mutableStateOf(config.backgroundColor)
+            // The image itself checks that this is still the shade of what it draws.
+            val known = if (config.automaticBackground) page.smartBackground else null
+            mutableStateOf(known?.shade?.color(config.backgroundColor) ?: config.backgroundColor)
         }
 
     BoxWithConstraints(
@@ -218,6 +220,24 @@ fun PagerPageItem(
             key(constraints.maxWidth, constraints.maxHeight, maxZoomFactor) {
                 rememberZoomableState(zoomSpec = zoomSpec)
             }
+
+        val keptZoom =
+            rememberKeptZoom(
+                state = zoomableState,
+                size = IntSize(constraints.maxWidth, constraints.maxHeight),
+                ready = isReady,
+                allowed = !config.disableZoomIn,
+                onRestore = { autoZoomApplied = true },
+            )
+
+        LocalStagePageSlot.current?.let { slot ->
+            SideEffect {
+                @Suppress("DEPRECATION")
+                slot.drawn = { zoomableState.transformedContentBounds }
+                slot.ground = smartBackgroundColor
+                slot.zoomed = { (zoomableState.zoomFraction ?: 0f) > 0.01f }
+            }
+        }
 
         val coroutineScope = rememberCoroutineScope()
         val density = LocalDensity.current
@@ -285,6 +305,10 @@ fun PagerPageItem(
                 )
             } else {
                 val imageState = rememberZoomableImageState(zoomableState)
+                // Only where the small picture has the shape the page is drawn in.
+                val standIn by rememberUpdatedState(
+                    LocalReaderStage.current?.small?.invoke(page).takeIf { !config.cropBorders && !shouldRotateWide },
+                )
 
                 val singlePageZoomType =
                     remember(config.zoomStart, config.isRtl) {
@@ -335,6 +359,7 @@ fun PagerPageItem(
                                             DoublePageLayoutPolicy.ZoomType.Center ->
                                                 Offset(viewportWidthPx / 2f, viewportHeightPx / 2f)
                                         }
+                                    keptZoom.automatic = targetScale
                                     zoomableState.zoomTo(
                                         zoomFactor = targetScale,
                                         centroid = centroid,
@@ -372,37 +397,19 @@ fun PagerPageItem(
                                 onError = { _, result ->
                                     loadErrors.onError(page, result.throwable)
                                 },
-                                onSuccess = { _, _ -> loadErrors.onSuccess(page) },
+                                onSuccess = { _, result ->
+                                    loadErrors.onSuccess(page)
+                                    val img = result.image
+                                    if (!shouldRotateWide && img.width > 0 && img.height > 0) {
+                                        val wasWide = page.longPage == true || page.fullPage == true
+                                        val isWide = widePageChecker(page, img.width, img.height)
+                                        if (isWide && !wasWide) {
+                                            config.onWidePageDetected?.invoke(page)
+                                        }
+                                    }
+                                },
                             )
-                            .apply {
-                                val transformations = mutableListOf<Transformation>()
-                                if (config.cropBorders) {
-                                    transformations.add(
-                                        CropBordersTransformation(cropTopBottom = true)
-                                    )
-                                }
-                                if (shouldRotateWide) {
-                                    transformations.add(
-                                        RotateWidePageTransformation(
-                                            rotateWide = true,
-                                            reverse = config.doublePageRotateReverse,
-                                        )
-                                    )
-                                } else if ((config.centerMarginType and 2) != 0 && !config.cropBorders) {
-                                    transformations.add(
-                                        WidePageCenterMarginTransformation(
-                                            marginPx = 48,
-                                            gutterColor = config.backgroundColor.toArgb(),
-                                        )
-                                    )
-                                }
-                                if (config.eInkMode) {
-                                    transformations.add(ColorEInk16Bit())
-                                }
-                                if (transformations.isNotEmpty()) {
-                                    transformations(transformations)
-                                }
-                            }
+                            .pageTransformations(singlePageTransformations(config, shouldRotateWide))
                             .build()
                     }
 
@@ -416,19 +423,24 @@ fun PagerPageItem(
                                     { bitmap ->
                                         coroutineScope.launch {
                                             smartBackgroundColor =
-                                                withContext(Dispatchers.Default) {
-                                                    chooseSmartBackgroundColor(
-                                                        bitmap,
-                                                        config.backgroundColor,
-                                                    )
-                                                }
+                                                page.findBackground(model.pictureVariant(), bitmap)
+                                                    ?.shade
+                                                    ?.color(config.backgroundColor)
+                                                    ?: config.backgroundColor
                                         }
                                     }
                                 } else {
                                     null
                                 },
+                            standsIn = { standIn != null },
                         )
                     }
+
+                if (!imageState.isImageDisplayed && !isError) {
+                    standIn?.let { small ->
+                        Image(small, null, Modifier.fillMaxSize(), alignment = imageAlignment, contentScale = contentScale, colorFilter = config.colorFilter)
+                    }
+                }
 
                 ZoomableImage(
                     image = imageSource,

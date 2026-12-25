@@ -3,6 +3,7 @@ package dev.errnolink.tsuzuki.reader.engine.decode
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Picture
 import android.graphics.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.core.graphics.createBitmap
@@ -79,53 +80,122 @@ private fun Bitmap.toSoftwareCopyIfNeeded(): Bitmap? {
     }
 }
 
-fun chooseSmartBackgroundColor(bitmap: Bitmap, fallback: Color): Color {
-    if (bitmap.isRecycled) return fallback
+/** What the edges of a picture look like, which is what the automatic background follows. */
+enum class EdgeShade {
+    Dark,
+    Light,
+    Mixed;
+
+    fun color(fallback: Color): Color =
+        when (this) {
+            Dark -> Color.Black
+            Light -> Color.White
+            Mixed -> fallback
+        }
+}
+
+/**
+ * The shade found for a picture, kept so a page that comes back starts on its own background. The
+ * shade depends on what was drawn, so it only counts for the same [variant] (the transformations).
+ * The fallback colour is not kept: it follows the reader theme, which can change.
+ */
+data class SmartBackground(val variant: String, val shade: EdgeShade)
+
+fun chooseSmartBackgroundColor(bitmap: Bitmap, fallback: Color): Color =
+    edgeShade(bitmap)?.color(fallback) ?: fallback
+
+/** Shade of the outer rows and columns of [bitmap], or null when it cannot be read. */
+fun edgeShade(bitmap: Bitmap): EdgeShade? {
+    if (bitmap.isRecycled) return null
     val width = bitmap.width
     val height = bitmap.height
-    if (width < 4 || height < 4) return fallback
-    val readable = bitmap.toSoftwareCopyIfNeeded() ?: return fallback
+    if (width < 4 || height < 4) return null
+    val columns = 0 until width step maxOf(1, width / 16)
+    val rows = 0 until height step maxOf(1, height / 16)
+    val pixels =
+        try {
+            hardwareEdgePixels(bitmap, columns, rows) ?: copiedEdgePixels(bitmap, columns, rows)
+        } catch (_: Exception) {
+            null
+        } ?: return null
+
+    var darkCount = 0
+    var lightCount = 0
+    var samples = 0
+    for (c in pixels) {
+        if ((c ushr 24) and 0xFF < 200) continue
+        val luma = 0.299 * ((c ushr 16) and 0xFF) + 0.587 * ((c ushr 8) and 0xFF) + 0.114 * (c and 0xFF)
+        if (luma < 64.0) darkCount++ else if (luma > 192.0) lightCount++
+        samples++
+    }
+    return when {
+        samples == 0 -> null
+        darkCount * 2 >= samples -> EdgeShade.Dark
+        lightCount * 2 >= samples -> EdgeShade.Light
+        else -> EdgeShade.Mixed
+    }
+}
+
+/** Reads the edge pixels one by one. A HARDWARE bitmap has to be copied whole for that. */
+private fun copiedEdgePixels(bitmap: Bitmap, columns: IntProgression, rows: IntProgression): IntArray? {
+    val readable = bitmap.toSoftwareCopyIfNeeded() ?: return null
     return try {
-        val stepX = maxOf(1, width / 16)
-        val stepY = maxOf(1, height / 16)
-        var darkCount = 0
-        var lightCount = 0
-        var samples = 0
-        for (x in 0 until width step stepX) {
-            for (y in listOf(0, height - 1)) {
-                val c = readable.getPixel(x, y)
-                val alpha = (c ushr 24) and 0xFF
-                if (alpha < 200) continue
-                val r = (c ushr 16) and 0xFF
-                val g = (c ushr 8) and 0xFF
-                val b = c and 0xFF
-                val luma = 0.299 * r + 0.587 * g + 0.114 * b
-                if (luma < 64.0) darkCount++ else if (luma > 192.0) lightCount++
-                samples++
-            }
-        }
-        for (y in 0 until height step stepY) {
-            for (x in listOf(0, width - 1)) {
-                val c = readable.getPixel(x, y)
-                val alpha = (c ushr 24) and 0xFF
-                if (alpha < 200) continue
-                val r = (c ushr 16) and 0xFF
-                val g = (c ushr 8) and 0xFF
-                val b = c and 0xFF
-                val luma = 0.299 * r + 0.587 * g + 0.114 * b
-                if (luma < 64.0) darkCount++ else if (luma > 192.0) lightCount++
-                samples++
-            }
-        }
-        if (samples == 0) return fallback
-        when {
-            darkCount * 2 >= samples -> Color.Black
-            lightCount * 2 >= samples -> Color.White
-            else -> fallback
-        }
-    } catch (_: Exception) {
-        fallback
+        val lastRow = bitmap.height - 1
+        val lastColumn = bitmap.width - 1
+        val top = columns.map { readable.getPixel(it, 0) }
+        val bottom = columns.map { readable.getPixel(it, lastRow) }
+        val left = rows.map { readable.getPixel(0, it) }
+        val right = rows.map { readable.getPixel(lastColumn, it) }
+        (top + bottom + left + right).toIntArray()
     } finally {
         if (readable !== bitmap && !readable.isRecycled) readable.recycle()
     }
+}
+
+/**
+ * The same pixels as [copiedEdgePixels] from a HARDWARE bitmap, without bringing the whole texture
+ * back from the GPU: they are drawn unscaled into a bitmap a few pixels high, and only that one is
+ * copied. Null when the bitmap is not a HARDWARE one or the system did not draw it.
+ */
+private fun hardwareEdgePixels(bitmap: Bitmap, columns: IntProgression, rows: IntProgression): IntArray? {
+    if (bitmap.config != Bitmap.Config.HARDWARE) return null
+    return try {
+        val picture = Picture()
+        drawEdgePixels(picture.beginRecording(maxOf(columns.count(), rows.count()), 4), bitmap, columns, rows)
+        picture.endRecording()
+        val small = Bitmap.createBitmap(picture)
+        val readable = small.copy(Bitmap.Config.ARGB_8888, false)
+        small.recycle()
+        val pixels = readable?.let { readEdgePixels(it, columns.count(), rows.count()) }
+        readable?.recycle()
+        // Nothing at all drawn means that it did not work, not that the page is transparent.
+        pixels?.takeIf { drawn -> drawn.any { it != 0 } }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/** Top, bottom, left and right edge of [bitmap] as the four rows of a small picture. */
+internal fun drawEdgePixels(canvas: Canvas, bitmap: Bitmap, columns: IntProgression, rows: IntProgression) {
+    val lastRow = bitmap.height - 1
+    val lastColumn = bitmap.width - 1
+    val paint = Paint().apply { isFilterBitmap = false }
+    fun pick(x: Int, y: Int, toX: Int, toY: Int) =
+        canvas.drawBitmap(bitmap, Rect(x, y, x + 1, y + 1), Rect(toX, toY, toX + 1, toY + 1), paint)
+    columns.forEachIndexed { i, x ->
+        pick(x, 0, i, 0)
+        pick(x, lastRow, i, 1)
+    }
+    rows.forEachIndexed { i, y ->
+        pick(0, y, i, 2)
+        pick(lastColumn, y, i, 3)
+    }
+}
+
+/** Reads back what [drawEdgePixels] drew, in the order of [copiedEdgePixels]. */
+internal fun readEdgePixels(small: Bitmap, columnCount: Int, rowCount: Int): IntArray {
+    val pixels = IntArray((columnCount + rowCount) * 2)
+    small.getPixels(pixels, 0, columnCount, 0, 0, columnCount, 2)
+    small.getPixels(pixels, columnCount * 2, rowCount, 0, 2, rowCount, 2)
+    return pixels
 }

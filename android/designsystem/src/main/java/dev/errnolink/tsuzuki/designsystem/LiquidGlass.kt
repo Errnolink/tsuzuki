@@ -9,6 +9,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
@@ -84,12 +85,51 @@ data class LiquidGlassGeometry(
             else -> Path().apply { op(pa, pb, PathOperation.Union) }
         }
     }
+
+    /**
+     * How much of the liquid's shadow each box casts: the larger one all of it, the other as much as
+     * it pokes out (whole from [rampPx] on), so a box inside the other never darkens the shadow.
+     */
+    internal fun shadowOfA(rampPx: Float): Float = if (aLeads) 1f else shareBeside(b, a, rampPx)
+
+    internal fun shadowOfB(rampPx: Float): Float = if (aLeads) shareBeside(a, b, rampPx) else 1f
+
+    private val aLeads: Boolean get() = b.isEmpty || (!a.isEmpty && a.halfW * a.halfH > b.halfW * b.halfH)
+
+    private fun shareBeside(larger: GlassBox, box: GlassBox, rampPx: Float) = liquidMergeFor(larger, box, rampPx) / rampPx
 }
 
-/** Clip / shadow shape of one liquid frame: the two boxes' union, in the layout's own coordinates. */
-data class LiquidGlassShape(private val geometry: LiquidGlassGeometry) : Shape {
+/** The two boxes' union, in the layout's own coordinates. Only [clipToLiquid] hands it out. */
+private data class LiquidClipShape(private val geometry: LiquidGlassGeometry) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
         Outline.Generic(geometry.outline())
+}
+
+/**
+ * Clips the layer to one liquid frame. That outline is concave while a drop leaves its button, and
+ * Android's shadow code can loop forever on a concave outline, with the app frozen behind it. So a
+ * layer with this clip has no elevation; [castLiquidShadow] casts the shadow.
+ */
+internal fun GraphicsLayerScope.clipToLiquid(geometry: LiquidGlassGeometry) {
+    shadowElevation = 0f
+    shape = LiquidClipShape(geometry)
+    clip = true
+}
+
+/** One rounded box of the liquid, always convex. */
+private data class GlassBoxShape(private val box: GlassBox) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        Outline.Rounded(box.toRoundRect())
+}
+
+/**
+ * The elevation shadow of [box], one of the liquid's two boxes; each needs a layer of its own.
+ * [share] is the box's part of the shadow, from [LiquidGlassGeometry.shadowOfA] or [LiquidGlassGeometry.shadowOfB].
+ */
+internal fun GraphicsLayerScope.castLiquidShadow(box: GlassBox, elevation: Float, share: Float) {
+    shadowElevation = elevation * share
+    shape = GlassBoxShape(box)
+    clip = false
 }
 
 private const val LiquidGlassShader = """

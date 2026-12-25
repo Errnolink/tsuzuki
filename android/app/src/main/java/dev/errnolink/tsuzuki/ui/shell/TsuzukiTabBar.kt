@@ -1,67 +1,32 @@
-@file:OptIn(ExperimentalSharedTransitionApi::class)
-
 package dev.errnolink.tsuzuki.ui.shell
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import dev.errnolink.tsuzuki.designsystem.CapsuleRestRadius
-import dev.errnolink.tsuzuki.designsystem.GlassContext
-import dev.errnolink.tsuzuki.designsystem.GlassMaterial
-import dev.errnolink.tsuzuki.designsystem.GlassSurface
-import dev.errnolink.tsuzuki.designsystem.M3Motion
-import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
-import dev.errnolink.tsuzuki.designsystem.TopBarSearch
-import dev.errnolink.tsuzuki.designsystem.TsuzukiShellMaterial
-import dev.errnolink.tsuzuki.designsystem.TsuzukiText
-import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
-import dev.errnolink.tsuzuki.designsystem.pressScale
-import dev.errnolink.tsuzuki.designsystem.pressShapeScale
-import dev.errnolink.tsuzuki.designsystem.rememberPressShapeState
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
-import kotlinx.coroutines.flow.MutableSharedFlow
+import dev.errnolink.tsuzuki.designsystem.GlassContext
+import dev.errnolink.tsuzuki.designsystem.TopBarSearch
+import dev.errnolink.tsuzuki.designsystem.TsuzukiShellMaterial
+import dev.errnolink.tsuzuki.designsystem.TsuzukiSize
+import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
+import dev.errnolink.tsuzuki.designsystem.tonal
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.MutableSharedFlow
 
 object TabToolRequests {
     val markAllFeedRead = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -76,6 +41,10 @@ data class TsuzukiTab(
     val icon: @Composable () -> Unit,
     val onClick: () -> Unit,
     val badge: Boolean = false,
+    /** What holding the tab does where the bar floats at the foot of the page. */
+    val hold: TabHold? = null,
+    /** What holding it, or the right button of a mouse, opens where the bar floats at the top. */
+    val menu: TabMenu? = null,
 )
 
 @Immutable
@@ -94,18 +63,17 @@ data class TsuzukiTabBarShapes(
     val tabBarShape: Shape,
     val tabShape: Shape,
     val standaloneTabShape: Shape,
-    val accessoryShape: Shape,
 )
 
 @Immutable
 data class TsuzukiTabBarSizes(
-    val barHeight: Dp = 54.dp,
+    val barHeight: Dp = TsuzukiSize.tabBar,
     val componentSpacing: Dp = 8.dp,
     val tabBarContentPadding: PaddingValues = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-    val tabExpandedContentPadding: PaddingValues = PaddingValues(vertical = 4.dp),
+    val tabExpandedContentPadding: PaddingValues = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
     val tabInlineContentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
     val tabSpacing: Dp = 0.dp,
-    val iconSize: Dp = 23.dp,
+    val iconSize: Dp = 21.dp,
     val badgeSize: Dp = 14.dp,
     val labelFontSize: TextUnit = 11.sp,
     val labelLineHeight: TextUnit = 14.sp,
@@ -121,7 +89,7 @@ object TsuzukiTabBarDefaults {
     @Composable
     fun colors(
         backgroundColor: Color = TsuzukiShellMaterial.surfaceColor(TsuzukiTheme.colors),
-        indicatorColor: Color = TsuzukiTheme.colors.text.copy(alpha = if (TsuzukiTheme.colors.isDark) 0.14f else 0.08f),
+        indicatorColor: Color = TsuzukiTheme.colors.tonal,
         textColor: Color = TsuzukiTheme.colors.text,
         unselectedTextColor: Color = shellTabUnselected(TsuzukiTheme.colors.text),
         accentColor: Color = TsuzukiTheme.colors.accent,
@@ -142,22 +110,20 @@ object TsuzukiTabBarDefaults {
         tabBarShape: Shape = RoundedCornerShape(100),
         tabShape: Shape = RoundedCornerShape(100),
         standaloneTabShape: Shape = CircleShape,
-        accessoryShape: Shape = RoundedCornerShape(100),
     ): TsuzukiTabBarShapes = TsuzukiTabBarShapes(
         tabBarShape = tabBarShape,
         tabShape = tabShape,
         standaloneTabShape = standaloneTabShape,
-        accessoryShape = accessoryShape,
     )
 
     fun sizes(
-        barHeight: Dp = 54.dp,
+        barHeight: Dp = TsuzukiSize.tabBar,
         componentSpacing: Dp = 8.dp,
         tabBarContentPadding: PaddingValues = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
         tabExpandedContentPadding: PaddingValues = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
         tabInlineContentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
         tabSpacing: Dp = 0.dp,
-        iconSize: Dp = 23.dp,
+        iconSize: Dp = 21.dp,
         badgeSize: Dp = 14.dp,
         labelFontSize: TextUnit = LabelFontSize,
         labelLineHeight: TextUnit = LabelLineHeight,
@@ -175,10 +141,11 @@ object TsuzukiTabBarDefaults {
     )
 }
 
+
 object TsuzukiTabBarClearance {
-    val BarHeight: Dp = 54.dp
-    val OuterVerticalPadding: Dp = 8.dp
-    val Clearance: Dp = BarHeight + OuterVerticalPadding * 2
+    val BarHeight: Dp get() = TsuzukiSize.tabBar
+    val OuterVerticalPadding: Dp = 6.dp
+    val Clearance: Dp get() = BarHeight + OuterVerticalPadding * 2
 }
 
 /** How far the tab bar shrinks while the bottom search field is up (it fades over the same flight). */
@@ -272,8 +239,30 @@ internal fun glassLensShiftX(
     // collapsed circle's icon never teleports when the tab changes mid-collapse.
     val slot = contentPaddingLeftPx +
         (if (isRtl) innerWidthPx - (selectionPosition + 1f) * tabStepPx else selectionPosition * tabStepPx)
-    val iconCenter = slot + tabStepPx / 2f
-    return lerp(0f, collapsedIconCenterXPx - iconCenter, t)
+    return slotShiftX(t, slot + tabStepPx / 2f, collapsedIconCenterXPx)
+}
+
+/** How far the items have moved to bring the chosen one, at [center], into the middle of the folded bar. */
+internal fun slotShiftX(travel: Float, center: Float, collapsedCenter: Float): Float =
+    lerp(0f, collapsedCenter - center, travel.coerceIn(0f, 1f))
+
+/** What is left of an item that is not chosen while the bar folds over it. */
+internal fun slotAlpha(
+    left: Float,
+    width: Float,
+    progress: Float,
+    expandedWidthPx: Float,
+    collapsedWidthPx: Float,
+    selectedCenter: Float,
+): Float {
+    val travel = progress.coerceIn(0f, 1f)
+    val from = left + width * 0.15f
+    val to = left + width * 0.85f
+    val fadeDistance = (width * MorphTabFadeShare).coerceAtLeast(1f)
+    val restClearance = minOf(from, expandedWidthPx - to)
+    val shift = slotShiftX(travel, selectedCenter, collapsedWidthPx / 2f)
+    val clearance = minOf(shift + from, tabMorphCapsuleWidthPx(travel, expandedWidthPx, collapsedWidthPx) - (shift + to))
+    return (clearance / minOf(fadeDistance, restClearance).coerceAtLeast(1f)).coerceIn(0f, 1f)
 }
 
 internal fun tabMorphCapsuleWidthPx(progress: Float, expandedWidthPx: Float, collapsedWidthPx: Float): Float =
@@ -364,12 +353,11 @@ fun TsuzukiTabBar(
     tabs: List<TsuzukiTab>,
     selectedIndex: Int,
     isInline: Boolean,
+    progress: () -> Float,
     onExpand: () -> Unit,
     showLabels: Boolean = true,
     search: TopBarSearch? = null,
     modifier: Modifier = Modifier,
-    accessory: (@Composable SharedTransitionScope.(Modifier, AnimatedVisibilityScope) -> Unit)? = null,
-    expandedAccessory: (@Composable SharedTransitionScope.(Modifier, AnimatedVisibilityScope) -> Unit)? = null,
     colors: TsuzukiTabBarColors = TsuzukiTabBarDefaults.colors(),
     shapes: TsuzukiTabBarShapes = TsuzukiTabBarDefaults.shapes(),
     sizes: TsuzukiTabBarSizes = TsuzukiTabBarDefaults.sizes(),
@@ -377,21 +365,26 @@ fun TsuzukiTabBar(
     /** NAV-05: the shell's hoisted pill; survives bar remounts. */
     pill: TsuzukiPillMotion,
 ) {
-    TsuzukiTabBarCurrent(
-        tabs = tabs,
-        selectedIndex = selectedIndex,
-        isInline = isInline,
-        onExpand = onExpand,
-        showLabels = showLabels,
-        search = search,
-        modifier = modifier,
-        accessory = accessory,
-        expandedAccessory = expandedAccessory,
-        colors = colors,
-        shapes = shapes,
-        sizes = sizes,
-        glass = glass,
-        pill = pill,
-    )
+    val largeTextSizes = if (LocalDensity.current.fontScale > 1.15f) {
+        sizes.copy(barHeight = sizes.barHeight + 12.dp, labelLineHeight = 18.sp)
+    } else {
+        sizes
+    }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        TsuzukiTabBarCurrent(
+            tabs = tabs,
+            selectedIndex = selectedIndex,
+            isInline = isInline,
+            progress = progress,
+            onExpand = onExpand,
+            showLabels = showLabels,
+            search = search,
+            modifier = Modifier.widthIn(max = TsuzukiSize.tabBarWidth),
+            colors = colors,
+            shapes = shapes,
+            sizes = largeTextSizes,
+            glass = glass,
+            pill = pill,
+        )
+    }
 }
-

@@ -1,75 +1,49 @@
 package dev.errnolink.tsuzuki.sync
 
-import org.junit.jupiter.api.Assertions.assertFalse
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.IOException
-import java.net.ConnectException
-import java.net.NoRouteToHostException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 
 class SyncFailurePolicyTest {
-
-    // Connection refused, connect timeout, DNS failure, no route, and the catch-all
-    // transport IOException (reset mid-connection).
-    private val connectionErrors = listOf(
-        ConnectException("Connection refused"),
-        SocketTimeoutException("connect timed out"),
-        UnknownHostException("Unable to resolve host"),
-        NoRouteToHostException("Host unreachable"),
-        IOException("Connection reset by peer"),
-    )
-
-    // 401 and other HTTP failures arrive as plain exceptions, never IOExceptions.
-    private val protocolErrors = listOf(
-        IllegalStateException("SyncYomi authentication failed (401): check the API key"),
-        RuntimeException("SyncYomi v2 merge failed (500)"),
-    )
+    @AfterEach fun clear() = SyncActivity.idle()
 
     @Test
-    fun `automatic runs stay quiet for connection errors`() {
-        connectionErrors.forEach { error ->
-            assertFalse(
-                SyncFailurePolicy.shouldNotifySyncFailure(isAutomatic = true, error = error),
-                "expected silence for ${error::class.simpleName}",
-            )
+    fun `manual failures notify and identify the initiator, background failures never notify`() = runTest {
+        val notices = mutableListOf<String?>()
+        val gate = HubGate { 0L }
+        val health = SyncHealth(testSyncPreferences())
+        for (e in listOf(IOException("connection refused"), IllegalStateException("HTTP 401"))) {
+            SyncFailurePolicy.report(e, false, null, gate, health) { notices.add(it) }
+            assertEquals(SyncActivity.Failed(e.message!!, false), SyncActivity.state.value)
+            SyncFailurePolicy.report(e, true, null, gate, health) { notices.add(it) }
+            assertEquals(SyncActivity.Failed(e.message!!, true), SyncActivity.state.value)
         }
+        assertEquals(listOf("connection refused", "HTTP 401"), notices)
     }
 
     @Test
-    fun `manual runs still report connection errors`() {
-        connectionErrors.forEach { error ->
-            assertTrue(
-                SyncFailurePolicy.shouldNotifySyncFailure(isAutomatic = false, error = error),
-                "expected a notification for ${error::class.simpleName}",
-            )
+    fun `a partial automatic restore is immediately failed even on first contact and remains silent`() = runTest {
+        val seen = HubContact("wifi", "local", "id", "instance", 30L, true, 10_000L)
+        SyncActivity.start(false)
+        SyncFailurePolicy.report(SyncRestoreFailure(IOException("restore failed")), false, seen, HubGate { 0 }, SyncHealth(testSyncPreferences())) {
+            error("automatic restore posted a notification")
         }
+        assertEquals(SyncActivity.Failed("restore failed", false), SyncActivity.state.value)
     }
 
     @Test
-    fun `automatic runs still report protocol failures`() {
-        protocolErrors.forEach { error ->
-            assertTrue(
-                SyncFailurePolicy.shouldNotifySyncFailure(isAutomatic = true, error = error),
-                "expected a notification for ${error::class.simpleName}",
-            )
+    fun `manual and background completion preserve their origin and timestamp`() {
+        for (manual in listOf(true, false)) {
+            val start = System.currentTimeMillis()
+            SyncActivity.start(manual)
+            assertEquals(SyncActivity.Working(manual), SyncActivity.state.value)
+            SyncActivity.done(manual)
+            val done = SyncActivity.state.value as SyncActivity.Done
+            assertEquals(manual, done.userStarted)
+            assertTrue(done.at >= start)
         }
-    }
-
-    @Test
-    fun `manual runs still report protocol failures`() {
-        protocolErrors.forEach { error ->
-            assertTrue(
-                SyncFailurePolicy.shouldNotifySyncFailure(isAutomatic = false, error = error),
-                "expected a notification for ${error::class.simpleName}",
-            )
-        }
-    }
-
-    @Test
-    fun `hub reachability follows the transport error type`() {
-        assertTrue(SyncFailurePolicy.isHubUnreachable(SocketTimeoutException("read timed out")))
-        assertFalse(SyncFailurePolicy.isHubUnreachable(IllegalStateException("missing X-Sync-Cursor")))
     }
 }

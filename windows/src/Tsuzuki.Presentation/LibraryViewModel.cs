@@ -32,19 +32,20 @@ public sealed class LibraryViewModel
     private readonly IUiThread ui;
     private readonly Func<bool> readerOpen;
     private readonly TimeSpan coalesce;
+    private readonly TimeProvider time;
     private readonly Func<IReadOnlySet<long>>? downloaded;
     private readonly HashSet<long> pendingIds = [];
     private readonly HashSet<long> deferredIds = [];
-    private readonly Dictionary<long, MangaStatus> statuses = [];
+
     private CancellationTokenSource? timer;
-    private DateTimeOffset pendingSince;
+    private long pendingSince;
     private bool pendingFull = true;
     private bool deferredFull;
     private bool reloading;
     private bool active;
     private int filterVersion;
 
-    public LibraryViewModel(ILibraryStore library, Func<long, string> sourceName, IUiThread ui, Func<bool> readerOpen, TimeSpan? coalesce = null, Func<IReadOnlySet<long>>? downloaded = null)
+    public LibraryViewModel(ILibraryStore library, Func<long, string> sourceName, IUiThread ui, Func<bool> readerOpen, TimeSpan? coalesce = null, Func<IReadOnlySet<long>>? downloaded = null, TimeProvider? clock = null)
     {
         this.library = library;
         this.sourceName = sourceName;
@@ -52,6 +53,7 @@ public sealed class LibraryViewModel
         this.readerOpen = readerOpen;
         this.coalesce = coalesce ?? TimeSpan.FromMilliseconds(400);
         this.downloaded = downloaded;
+        time = clock ?? TimeProvider.System;
         library.Changed += OnLibraryChanged;
     }
 
@@ -96,7 +98,6 @@ public sealed class LibraryViewModel
     {
         pendingFull = true;
         pendingIds.Clear();
-        statuses.Clear();
         if (active)
         {
             Schedule(immediate: true);
@@ -126,14 +127,7 @@ public sealed class LibraryViewModel
 
     private void Queue(IReadOnlyCollection<long> ids)
     {
-        if (ids.Count == 0)
-        {
-            statuses.Clear();
-        }
-        foreach (var id in ids)
-        {
-            statuses.Remove(id);
-        }
+
         if (!pendingFull)
         {
             pendingIds.UnionWith(ids);
@@ -155,18 +149,17 @@ public sealed class LibraryViewModel
         {
             return;
         }
-        var now = DateTimeOffset.UtcNow;
         if (timer is null)
         {
-            pendingSince = now;
+            pendingSince = time.GetTimestamp();
         }
-        else if (now - pendingSince >= MaxCoalesce)
+        else if (time.GetElapsedTime(pendingSince) >= MaxCoalesce)
         {
             return;
         }
         timer?.Cancel();
         var cts = timer = new CancellationTokenSource();
-        _ = Task.Delay(immediate ? TimeSpan.Zero : coalesce, cts.Token).ContinueWith(t =>
+        _ = Task.Delay(immediate ? TimeSpan.Zero : coalesce, time, cts.Token).ContinueWith(t =>
         {
             if (!t.IsCanceled)
             {
@@ -249,10 +242,11 @@ public sealed class LibraryViewModel
                 changes[id] = null;
                 continue;
             }
-            statuses[id] = manga.Status;
+
             var groups = ChapterGrouping.Group(await library.GetChaptersAsync(id), id);
             changes[id] = existing with
             {
+                Status = manga.Status,
                 Title = manga.Title,
                 ThumbnailUrl = manga.ThumbnailUrl,
                 UnreadCount = groups.Count(g => !g.Read),
@@ -286,24 +280,10 @@ public sealed class LibraryViewModel
         var my = ++filterVersion;
         var entries = All;
         var query = Query;
-        if (query.Status is not null)
-        {
-            foreach (var entry in entries)
-            {
-                if (!statuses.ContainsKey(entry.MangaId))
-                {
-                    statuses[entry.MangaId] = (await library.GetMangaAsync(entry.MangaId))?.Status ?? MangaStatus.Unknown;
-                }
-                if (my != filterVersion)
-                {
-                    return;
-                }
-            }
-        }
-        var statusSnapshot = query.Status is null ? null : new Dictionary<long, MangaStatus>(statuses);
+
         var names = query.Sort == "source" ? entries.Select(e => e.Source).Distinct().ToDictionary(id => id, sourceName) : null;
         var downloadedIds = query.DownloadedOnly ? downloaded?.Invoke() ?? new HashSet<long>() : null;
-        var visible = await Task.Run(() => Filter(entries, query, statusSnapshot, names, downloadedIds));
+        var visible = await Task.Run(() => Filter(entries, query, names, downloadedIds));
         if (my != filterVersion)
         {
             return;
@@ -312,7 +292,7 @@ public sealed class LibraryViewModel
         Changed?.Invoke(this, new LibraryViewChange(kind));
     }
 
-    public static IReadOnlyList<LibraryEntry> Filter(IReadOnlyList<LibraryEntry> entries, LibraryQuery query, IReadOnlyDictionary<long, MangaStatus>? statuses, IReadOnlyDictionary<long, string>? sourceNames, IReadOnlySet<long>? downloadedIds = null)
+    public static IReadOnlyList<LibraryEntry> Filter(IReadOnlyList<LibraryEntry> entries, LibraryQuery query, IReadOnlyDictionary<long, string>? sourceNames, IReadOnlySet<long>? downloadedIds = null)
     {
         IEnumerable<LibraryEntry> result = entries;
         if (query.Category is { } uid)
@@ -339,9 +319,9 @@ public sealed class LibraryViewModel
         {
             result = result.Where(e => e.Source == sid);
         }
-        if (query.Status is { } st && statuses is not null)
+        if (query.Status is { } st)
         {
-            result = result.Where(e => statuses.TryGetValue(e.MangaId, out var s) && (long)s == st);
+            result = result.Where(e => (long)e.Status == st);
         }
         if (query.Search.Length > 0)
         {

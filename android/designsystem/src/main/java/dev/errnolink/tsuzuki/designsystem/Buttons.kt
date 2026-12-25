@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -222,7 +221,8 @@ fun TsuzukiButton(
     val flip by animateFloatAsState(if (toggled) 1f else 0f, KasaneSprings.fastSpatial(reduced), label = "ButtonFlip")
     val restRadius = lerp(buttonRestRadius(size, square, false), buttonRestRadius(size, square, true), flip)
     val corner = restRadius + (size.pressedRadius - restRadius) * press
-    val shape = RoundedCornerShape(corner.coerceAtLeast(0.dp))
+    val pill = TsuzukiCorners.pill
+    val shape = if (pill == CircleShape) RoundedCornerShape(corner.coerceAtLeast(0.dp)) else pill
     val scale = buttonPressScale(size, press)
 
     val baseColors = if (isToggle) {
@@ -267,11 +267,11 @@ fun TsuzukiButton(
             role = Role.Checkbox,
             onValueChange = { onClick() },
             interactionSource = interaction,
-            indication = null,
+            indication = hoverIndication(round = true),
         )
         else -> Modifier.clickable(
             interactionSource = interaction,
-            indication = null,
+            indication = hoverIndication(round = true),
             enabled = enabled && !busy,
             role = Role.Button,
             onClick = onClick,
@@ -417,7 +417,7 @@ fun GlassButton(
             Modifier
                 .clickable(
                     interactionSource = interaction,
-                    indication = null,
+                    indication = hoverIndication(round = true),
                     enabled = enabled,
                     role = Role.Button,
                     onClick = onClick,
@@ -443,12 +443,12 @@ fun IconButton(
 ) {
     val colors = TsuzukiTheme.colors
     val interaction = remember { MutableInteractionSource() }
-    GlassSurface(context, modifier.glassSwell(interaction, 1.10f), shape = CircleShape) {
+    ControlSurface(context, modifier.glassSwell(interaction, 1.10f), shape = CircleShape) {
         Box(
             Modifier.sizeIn(minWidth = TsuzukiSpacing.touchTarget, minHeight = TsuzukiSpacing.touchTarget)
                 .clickable(
                     interactionSource = interaction,
-                    indication = null,
+                    indication = hoverIndication(round = true),
                     enabled = enabled,
                     role = Role.Button,
                     onClick = onClick,
@@ -483,7 +483,7 @@ fun PlainIconButton(
             .pressScale(interaction)
             .clickable(
                 interactionSource = interaction,
-                indication = null,
+                indication = hoverIndication(round = true),
                 enabled = enabled,
                 role = Role.Button,
                 onClick = onClick,
@@ -497,50 +497,5 @@ fun PlainIconButton(
             LocalContentColor provides colors.secondary,
             content = icon,
         )
-    }
-}
-
-@Composable
-fun MenuButton(
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    leading: (@Composable RowScope.() -> Unit)? = null,
-) {
-    val colors = TsuzukiTheme.colors
-    val interaction = remember { MutableInteractionSource() }
-    val state = rememberPressShapeState(interaction, restRadius = CapsuleRestRadius)
-    val shape = if (state.enabled) state.shape else CircleShape
-    val press = if (state.enabled) Modifier.pressShapeScale(state) else Modifier.pressScale(interaction)
-    Box(
-        modifier
-            .then(press)
-            .minimumInteractiveComponentSize()
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                role = Role.DropdownList,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(
-            Modifier
-                .heightIn(min = 38.dp)
-                .clip(shape)
-                .background(colors.text.copy(alpha = if (colors.isDark) 0.08f else 0.05f))
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            leading?.invoke(this)
-            TsuzukiText(
-                label,
-                style = TsuzukiTheme.typography.subhead.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.text,
-                maxLines = 1,
-            )
-            TsuzukiIcon(TsuzukiIcons.ChevronsUpDown, null, Modifier.size(14.dp), tint = colors.secondary)
-        }
     }
 }

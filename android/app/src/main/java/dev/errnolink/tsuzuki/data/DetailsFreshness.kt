@@ -1,7 +1,6 @@
 package dev.errnolink.tsuzuki.data
 
 import android.content.Context
-import android.content.SharedPreferences
 
 class DetailsFreshness(private val store: Store) {
 
@@ -20,16 +19,9 @@ class DetailsFreshness(private val store: Store) {
         store.put(mangaId, now)
     }
 
-    private class PrefsStore(private val prefs: SharedPreferences) : Store {
-        override fun get(mangaId: Long) = prefs.getLong(mangaId.toString(), 0L)
-        override fun put(mangaId: Long, at: Long) {
-            prefs.edit().putLong(mangaId.toString(), at).apply()
-        }
-    }
-
     companion object {
         const val RECHECK_AFTER_MILLIS = 6 * 60 * 60_000L
 
-        fun of(context: Context) = DetailsFreshness(PrefsStore(context.getSharedPreferences("details_checked", Context.MODE_PRIVATE)))
+        fun of(context: Context) = DetailsFreshness(TitleTimes(context, "details_checked"))
     }
 }

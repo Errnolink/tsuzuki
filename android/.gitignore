@@ -25,3 +25,5 @@ app/standard/preview/*
 .tmpj/
 hs_err_pid*.log
 replay_pid*.log
+# Our app IDs at the trackers, see docs/engine/TRACKER-IDS.md
+trackers.properties

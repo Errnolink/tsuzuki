@@ -22,7 +22,10 @@ import dev.errnolink.tsuzuki.designsystem.PillButton
 import dev.errnolink.tsuzuki.designsystem.SearchField
 import dev.errnolink.tsuzuki.ui.shell.FeedSectionSkeleton
 import dev.errnolink.tsuzuki.ui.shell.ShellEmpty
+import dev.errnolink.tsuzuki.ui.shell.PullLoad
+import dev.errnolink.tsuzuki.ui.shell.PullWords
 import dev.errnolink.tsuzuki.ui.shell.ShellRefresh
+import androidx.compose.foundation.lazy.rememberLazyListState
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.ui.browse.feed.FeedScreenState
 import eu.kanade.presentation.browse.key
@@ -49,8 +52,15 @@ fun FeedScreen(
     onRefresh: () -> Unit,
     getMangaState: @Composable (Manga) -> State<Manga>,
 ) {
-    ShellRefresh(state.isLoadingItems, !state.isLoadingItems, onRefresh) {
-        LazyColumn(flingBehavior = dev.errnolink.tsuzuki.designsystem.tsuzukiFlingBehavior(), contentPadding = contentPadding) {
+    val listState = rememberLazyListState()
+    ShellRefresh(
+        load = if (state.isLoadingItems) PullLoad.Working else PullLoad.Idle,
+        words = PullWords(stringResource(MR.strings.tsuzuki_pull_loading_feed), ""),
+        list = listState,
+        onRefresh = onRefresh,
+        top = contentPadding.calculateTopPadding() - 8.dp,
+    ) {
+        LazyColumn(state = listState, flingBehavior = dev.errnolink.tsuzuki.designsystem.tsuzukiFlingBehavior(), contentPadding = contentPadding) {
             when {
                 state.isLoading -> {
                     item("feed-loading") {

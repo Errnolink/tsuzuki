@@ -8,6 +8,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Tsuzuki.Core.Tests/Tsuzuki.Core.Tests.csproj" />
+    <Project Path="tests/Tsuzuki.HubRig/Tsuzuki.HubRig.csproj" />
     <Project Path="tests/Tsuzuki.Presentation.Tests/Tsuzuki.Presentation.Tests.csproj" />
   </Folder>
 </Solution>

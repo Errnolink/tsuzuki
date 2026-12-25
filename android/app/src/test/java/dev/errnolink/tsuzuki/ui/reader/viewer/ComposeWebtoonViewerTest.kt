@@ -4,7 +4,9 @@ package dev.errnolink.tsuzuki.ui.reader.viewer
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
+import io.mockk.every
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import tachiyomi.domain.chapter.model.Chapter
@@ -403,6 +405,47 @@ class ComposeWebtoonViewerTest {
 
         coVerify { mockLazyListState.scrollToItem(2) }
         assertEquals(items[2], scrollAnchorState.item)
+    }
+
+    @Test
+    fun `executeWebtoonNavCommand with SnapToPage sub-page offset scrolls to exact measured pixel offset and resolves split chunks`() = runTest {
+        val ch1 = createChapter(1L, pageCount = 3)
+        val pages = (ch1.state as ReaderChapter.State.Loaded).pages
+        val split0 = ReaderPageSplit(pages[1], topOffset = 0, splitHeight = 1000)
+        val split1 = ReaderPageSplit(pages[1], topOffset = 1000, splitHeight = 1000)
+        val items = listOf(
+            ReaderUiItem.Page(pages[0]),
+            ReaderUiItem.SplitPage(split0),
+            ReaderUiItem.SplitPage(split1),
+            ReaderUiItem.Page(pages[2]),
+        )
+        // Item index 2 is second split chunk (pages[1], bottom half); 0.75 overall = 0.50 into chunk 1
+        val resolvedSub = resolveWebtoonSubPageState(items, itemIndex = 2, itemOffsetPx = -500, itemSizePx = 1000)
+        assertEquals(1, resolvedSub?.pageIndex)
+        assertEquals(0.75f, resolvedSub?.inPageFraction ?: -1f, 0.001f)
+
+        val mockLazyListState = mockk<LazyListState>(relaxed = true)
+        val mockLayoutInfo = mockk<LazyListLayoutInfo>(relaxed = true)
+        val visibleItem = mockk<androidx.compose.foundation.lazy.LazyListItemInfo>(relaxed = true)
+        every { visibleItem.index } returns 2
+        every { visibleItem.size } returns 1000
+        every { mockLayoutInfo.visibleItemsInfo } returns listOf(visibleItem)
+        every { mockLazyListState.layoutInfo } returns mockLayoutInfo
+
+        val config = createConfig(activeChapterId = 1L)
+        val scrollAnchorState = ScrollAnchorState()
+
+        executeWebtoonNavCommand(
+            command = ReaderNavCommand.SnapToPage(pageIndex = 1, chapterId = 1L, inPageFraction = 0.75f),
+            lazyListState = mockLazyListState,
+            items = items,
+            config = config,
+            scrollAnchorState = scrollAnchorState,
+        )
+
+        coVerify { mockLazyListState.scrollToItem(2, 500) }
+        assertEquals(items[2], scrollAnchorState.item)
+        assertEquals(500, scrollAnchorState.offset)
     }
 
     @Test

@@ -1,20 +1,6 @@
 package dev.errnolink.tsuzuki.ui.shell
 
-import dev.errnolink.tsuzuki.reader.readerOrigin
 import android.util.LruCache
-import logcat.LogPriority
-import tachiyomi.core.common.util.system.logcat
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import dev.errnolink.tsuzuki.designsystem.M3Motion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,12 +8,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -47,10 +35,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -59,58 +45,52 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.compose.rememberConstraintsSizeResolver
+import coil3.decode.DataSource
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Precision
-import androidx.compose.ui.platform.LocalContext
-import coil3.decode.DataSource
 import coil3.toBitmap
-import androidx.compose.ui.graphics.asImageBitmap
+import dev.errnolink.tsuzuki.data.library.PageTotals
 import dev.errnolink.tsuzuki.designsystem.BookOpen
 import dev.errnolink.tsuzuki.designsystem.CoverArrivalState
 import dev.errnolink.tsuzuki.designsystem.CoverImage
 import dev.errnolink.tsuzuki.designsystem.DetentSheet
 import dev.errnolink.tsuzuki.designsystem.EmptyState
-import dev.errnolink.tsuzuki.designsystem.tsuzukiFlingBehavior
 import dev.errnolink.tsuzuki.designsystem.GlassContext
-import dev.errnolink.tsuzuki.designsystem.floatingNavigationScroll
-import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
-import dev.errnolink.tsuzuki.designsystem.PillButton
-import dev.errnolink.tsuzuki.designsystem.TriangleAlert
 import dev.errnolink.tsuzuki.designsystem.IconButton
 import dev.errnolink.tsuzuki.designsystem.LargeTitleScaffold
+import dev.errnolink.tsuzuki.designsystem.PillButton
+import dev.errnolink.tsuzuki.designsystem.ProgressMark
 import dev.errnolink.tsuzuki.designsystem.ToastHostState
 import dev.errnolink.tsuzuki.designsystem.TopBarSearch
-import dev.errnolink.tsuzuki.designsystem.ProgressMark
-import dev.errnolink.tsuzuki.designsystem.ProgressRing
+import dev.errnolink.tsuzuki.designsystem.TriangleAlert
+import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
+import dev.errnolink.tsuzuki.designsystem.TsuzukiLayout
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
+import dev.errnolink.tsuzuki.designsystem.floatingNavigationScroll
 import dev.errnolink.tsuzuki.designsystem.glassSource
 import dev.errnolink.tsuzuki.designsystem.rememberCoverArrivalState
 import dev.errnolink.tsuzuki.designsystem.rememberGlassContext
-import dev.errnolink.tsuzuki.data.library.PageTotals
+import dev.errnolink.tsuzuki.designsystem.tsuzukiFlingBehavior
+import dev.errnolink.tsuzuki.ui.library.heroTapSeed
+import dev.errnolink.tsuzuki.ui.motion.mangaHeroSource
 import eu.kanade.tachiyomi.ui.home.HomeScreen
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.asPaddingValues
+import logcat.LogPriority
+import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.domain.manga.model.asMangaCover
-import dev.errnolink.tsuzuki.ui.library.heroTapSeed
-import dev.errnolink.tsuzuki.ui.motion.mangaHeroSource
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 
@@ -146,12 +126,19 @@ fun ShellList(
     search: TopBarSearch? = null,
     itemSpacing: androidx.compose.ui.unit.Dp = TsuzukiTheme.spacing.section,
     capContent: Boolean = true,
+    /** The large title stays in the top row, on the covers that scroll under it. For tab pages without a back button. */
+    pinnedTitle: Boolean = false,
+    /** Shows the status chip in the top row. */
+    status: Boolean = false,
+    /** What is being chosen on the page; null while nothing is. */
+    selection: SelectionView? = null,
     content: LazyListScope.() -> Unit,
 ) {
-    val clearance = shellBottomPadding()
+    var barHeight by remember { mutableStateOf(0.dp) }
+    val clearance = selectionClearance(selection, barHeight)
     val shellGlass = LocalShellGlass.current
     val glass = shellGlass ?: rememberGlassContext()
-    val largeTitles = dev.errnolink.tsuzuki.designsystem.largeTitlesEnabled()
+    val largeTitles = !pinnedTitle && dev.errnolink.tsuzuki.designsystem.largeTitlesEnabled()
     val collapse = dev.errnolink.tsuzuki.designsystem.rememberLargeTitleCollapse(state, largeTitles)
     val density = LocalDensity.current
     val scrolledUnderProvider = remember(state, density) {
@@ -163,17 +150,25 @@ fun ShellList(
     LaunchedEffect(reselectKey, state) {
         HomeScreen.reselectEvents.collect { if (it == reselectKey) state.scrollToItem(0) }
     }
+    val pulled = LocalPulledPage.current
+    val coverGround = remember(state, pinnedTitle) { if (pinnedTitle) CoverGround { state.layoutInfo } else null }
     DeclareShellTop(
-        title = title,
+        title = if (pinnedTitle) "" else title,
         glass = glass,
         navigateUp = navigateUp,
         actions = actions,
         search = search,
-        inlineTitle = { if (largeTitles) collapse.value else 1f },
-        scrolledUnderFraction = { scrolledUnderProvider.value },
+        inlineTitle = { if (pinnedTitle) 0f else if (largeTitles) collapse.value else 1f },
+        edge = !pinnedTitle,
+        coverGround = coverGround,
+        scrolledUnderFraction = { scrolledUnderProvider.value * pulled.shade() },
+        leadingContent = coverGround?.let { ground -> { PageTitle(title, { scrolledUnderProvider.value * ground.share * pulled.shade() }) } },
+        leadingKey = if (pinnedTitle) "page-title-$title" else null,
+        status = status,
+        selection = selection,
     )
     Box(modifier.fillMaxSize()) {
-        LargeTitleScaffold(
+        androidx.compose.runtime.CompositionLocalProvider(LocalCoverGround provides coverGround) { LargeTitleScaffold(
             title,
             state = state,
             glassContext = glass,
@@ -183,8 +178,11 @@ fun ShellList(
             itemSpacing = itemSpacing,
             capContent = capContent,
             content = content,
-        )
-        ShellToasts(toasts, Modifier.align(Alignment.BottomCenter).statusToastPadding())
+        ) }
+        SelectionBar(selection, glass, Modifier.align(Alignment.BottomCenter), onHeight = { barHeight = it })
+        androidx.compose.runtime.CompositionLocalProvider(LocalShellBottomPadding provides if (selection != null) clearance else LocalShellBottomPadding.current) {
+            ShellToasts(toasts, Modifier.align(Alignment.BottomCenter).statusToastPadding())
+        }
     }
 }
 
@@ -278,12 +276,13 @@ fun ShellCaption(text: String, modifier: Modifier = Modifier) {
 fun ShellEmpty(
     title: String,
     description: String,
+    modifier: Modifier = Modifier,
     icon: ImageVector = TsuzukiIcons.BookOpen,
     secondaryActions: List<dev.errnolink.tsuzuki.designsystem.EmptyTextAction> = emptyList(),
     action: (@Composable () -> Unit)? = null,
 ) {
-    EmptyState(title, description, icon = {
-        Icon(icon, null, Modifier.size(42.dp), tint = TsuzukiTheme.colors.secondary)
+    EmptyState(title, description, modifier = modifier, icon = {
+        Icon(icon, null, Modifier.size(38.dp), tint = TsuzukiTheme.colors.text)
     }, action = action, secondaryActions = secondaryActions)
 }
 
@@ -300,18 +299,18 @@ fun ShellError(
     EmptyState(
         title,
         description,
-        icon = { Icon(TsuzukiIcons.TriangleAlert, null, Modifier.size(36.dp), tint = TsuzukiTheme.colors.secondary) },
+        icon = { Icon(TsuzukiIcons.TriangleAlert, null, Modifier.size(36.dp), tint = TsuzukiTheme.colors.text) },
         action = onRetry?.let { retry -> { PillButton(resolvedRetryLabel, retry, prominent = retryProminent) } },
         secondaryActions = secondaryActions,
     )
 }
 
 @Composable
-fun ShellLoading(label: String? = null) {
+fun ShellLoading(label: String? = null, modifier: Modifier = Modifier) {
     val resolvedLabel = label ?: stringResource(MR.strings.tsuzuki_loading_ellipsis)
     Row(
-        Modifier.fillMaxWidth().padding(TsuzukiTheme.spacing.section),
-        horizontalArrangement = Arrangement.spacedBy(TsuzukiTheme.spacing.medium),
+        modifier.fillMaxWidth().padding(TsuzukiTheme.spacing.section),
+        horizontalArrangement = Arrangement.spacedBy(TsuzukiTheme.spacing.medium, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ProgressMark(0f, resolvedLabel)
@@ -320,7 +319,16 @@ fun ShellLoading(label: String? = null) {
 }
 
 @Composable
-fun ShellCover(cover: MangaCover, title: String, modifier: Modifier = Modifier, fixedRatio: Float? = null, hero: Boolean = true, tapSeed: dev.errnolink.tsuzuki.ui.motion.HeroTapSeed? = null) {
+fun ShellCover(
+    cover: MangaCover,
+    title: String,
+    modifier: Modifier = Modifier,
+    fixedRatio: Float? = null,
+    hero: Boolean = true,
+    tapSeed: dev.errnolink.tsuzuki.ui.motion.HeroTapSeed? = null,
+    /** The picture, once it is there. */
+    onImage: ((androidx.compose.ui.graphics.ImageBitmap) -> Unit)? = null,
+) {
     val key = "${cover.sourceId}:${cover.mangaId}:${cover.url}:${cover.lastModified}"
     val arrivals = LocalShellArrivals.current ?: rememberCoverArrivalState()
     var ratio by remember(key) {
@@ -330,8 +338,8 @@ fun ShellCover(cover: MangaCover, title: String, modifier: Modifier = Modifier, 
                 ?: (2f / 3f),
         )
     }
-    var loaded by remember(key) { mutableStateOf(false) }
-    var cached by remember(key) { mutableStateOf(false) }
+    var loaded by remember(key) { mutableStateOf(arrivals.hasArrived(key)) }
+    var cached by remember(key) { mutableStateOf(arrivals.hasArrived(key)) }
     var failed by remember(key) { mutableStateOf(false) }
     var heroImage by remember(key) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     val context = LocalContext.current
@@ -344,7 +352,7 @@ fun ShellCover(cover: MangaCover, title: String, modifier: Modifier = Modifier, 
             .crossfade(false)
             .build()
     }
-    Box(if (hero) modifier.mangaHeroSource(cover.mangaId, heroImage, tapSeed) else modifier) {
+    Box((if (hero) modifier.mangaHeroSource(cover.mangaId, heroImage, tapSeed) else modifier).coverMark(LocalCoverGround.current)) {
         CoverImage(key, fixedRatio ?: ratio, loaded, arrivals, cached = cached, label = title, modifier = Modifier.fillMaxWidth()) {
             AsyncImage(
                 model = request,
@@ -361,7 +369,7 @@ fun ShellCover(cover: MangaCover, title: String, modifier: Modifier = Modifier, 
                     }
                     cached = it.result.dataSource == DataSource.MEMORY_CACHE
                     loaded = true
-                    heroImage = it.result.image.toBitmap().asImageBitmap()
+                    heroImage = it.result.image.toBitmap().asImageBitmap().also { picture -> onImage?.invoke(picture) }
                 },
                 onError = {
                     failed = true
@@ -384,6 +392,7 @@ fun ShellCover(cover: MangaCover, title: String, modifier: Modifier = Modifier, 
 fun ShellMangaTile(
     manga: Manga,
     selected: Boolean,
+    selecting: Boolean = selected,
     unread: Long = 0,
     downloads: Long = 0,
     overlays: dev.errnolink.tsuzuki.ui.library.LibraryTileOverlays =
@@ -392,18 +401,24 @@ fun ShellMangaTile(
     modifier: Modifier = Modifier,
     onResume: (() -> Unit)? = null,
 ) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Box {
             ShellCover(manga.asMangaCover(), manga.title, Modifier.fillMaxWidth(), tapSeed = overlays.heroTapSeed())
             dev.errnolink.tsuzuki.ui.library.LibraryTileOverlayStack(
                 overlays = overlays,
                 badges = badges,
-                selected = selected,
                 onResume = onResume,
                 modifier = Modifier.matchParentSize(),
             )
+            CoverChoice(selecting, selected)
         }
-        TsuzukiText(manga.title, style = TsuzukiTheme.typography.subhead, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        TsuzukiText(
+            manga.title,
+            Modifier.padding(bottom = TsuzukiLayout.gridWordsGap),
+            style = TsuzukiTheme.typography.footnote.copy(fontWeight = FontWeight.SemiBold),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -473,82 +488,6 @@ fun ShellMasonry(
             content()
         }
     }
-    }
-}
-
-@Composable
-fun ShellRefresh(
-    refreshing: Boolean,
-    enabled: Boolean = true,
-    onRefresh: () -> Unit,
-    pullLabel: String? = null,
-    content: @Composable () -> Unit,
-) {
-    val resolvedPullLabel = pullLabel ?: stringResource(MR.strings.tsuzuki_pull_to_update)
-    val threshold = with(LocalDensity.current) { 88.dp.toPx() }
-    var pulled by remember { mutableFloatStateOf(0f) }
-    var crossedTrigger by remember { mutableStateOf(false) }
-    val currentRefresh by rememberUpdatedState(onRefresh)
-    val connection = remember(enabled, refreshing, threshold) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (available.y < 0 && pulled > 0 && source == NestedScrollSource.UserInput) {
-                    val consumed = available.y.coerceAtLeast(-pulled)
-                    pulled += consumed
-                    return Offset(0f, consumed)
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (!enabled || refreshing || available.y <= 0 || source != NestedScrollSource.UserInput) return Offset.Zero
-                pulled = (pulled + available.y * 0.5f).coerceAtMost(threshold * 1.5f)
-                val crossed = pulled >= threshold
-                if (crossed != crossedTrigger) {
-                    crossedTrigger = crossed
-                }
-                return Offset(0f, available.y)
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                if (pulled == 0f) return Velocity.Zero
-                if (pulled >= threshold) currentRefresh()
-                pulled = 0f
-                crossedTrigger = false
-                return Velocity(0f, available.y)
-            }
-        }
-    }
-    val reduced = TsuzukiTheme.motion.reduced
-    Box(Modifier.fillMaxSize().nestedScroll(connection)) {
-        content()
-        AnimatedVisibility(
-            visible = pulled > 0 || refreshing,
-            enter = fadeIn(if (reduced) M3Motion.reducedFade() else tween(M3Motion.Short3)) +
-                if (reduced) {
-                    EnterTransition.None
-                } else {
-                    scaleIn(tween(M3Motion.Short3), initialScale = 0.8f)
-                },
-            exit = fadeOut(if (reduced) M3Motion.reducedFade() else tween(M3Motion.Short3)) +
-                if (reduced) {
-                    ExitTransition.None
-                } else {
-                    scaleOut(tween(M3Motion.Short3), targetScale = 0.8f)
-                },
-            modifier = Modifier.align(Alignment.TopCenter),
-        ) {
-            Box(
-                Modifier
-                    .statusBarsPadding()
-                    .padding(top = TsuzukiTheme.spacing.small)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(TsuzukiTheme.colors.elevated)
-                    .padding(10.dp),
-            ) {
-                ProgressRing(if (refreshing) 0f else pulled / threshold, resolvedPullLabel)
-            }
-        }
     }
 }
 

@@ -140,14 +140,6 @@ data object UpdatesTab : Tab {
                     Event.InternalError -> toasts.show(
                         context.stringResource(MR.strings.internal_error),
                     )
-                    is Event.LibraryUpdateTriggered -> {
-                        val msg = if (event.started) {
-                            MR.strings.updating_library
-                        } else {
-                            MR.strings.update_already_running
-                        }
-                        toasts.show(context.stringResource(msg))
-                    }
                 }
             }
         }

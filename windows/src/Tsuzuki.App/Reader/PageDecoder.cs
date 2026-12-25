@@ -88,7 +88,7 @@ public static class PageDecoder
         return new DecodedPage(slices, width, height);
     }
 
-    private static async Task<(List<SoftwareBitmap> Bitmaps, int Width, int Height)> DecodeBitmapsAsync(string path, int maxWidth, int maxHeight, CancellationToken ct)
+    internal static async Task<(List<SoftwareBitmap> Bitmaps, int Width, int Height)> DecodeBitmapsAsync(string path, int maxWidth, int maxHeight, CancellationToken ct)
     {
         using var file = File.OpenRead(path);
         using var stream = file.AsRandomAccessStream();

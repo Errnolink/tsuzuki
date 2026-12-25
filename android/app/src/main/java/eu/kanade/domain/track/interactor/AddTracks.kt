@@ -1,6 +1,9 @@
 package eu.kanade.domain.track.interactor
 
 import android.app.Application
+import dev.errnolink.tsuzuki.data.merge.use.asOriginManga
+import dev.errnolink.tsuzuki.data.merge.use.isMergeUseEnabled
+import dev.errnolink.tsuzuki.data.merge.use.readWithoutGap
 import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.domain.track.model.toDomainTrack
 import eu.kanade.tachiyomi.data.database.models.Track
@@ -19,6 +22,9 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.history.interactor.GetHistory
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.repository.MergeOriginRepository
+import tachiyomi.domain.source.service.SourceManager
+import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.interactor.InsertTrack
 import tachiyomi.i18n.kmk.KMR
 import uy.kohesive.injekt.Injekt
@@ -30,12 +36,18 @@ class AddTracks(
     private val syncChapterProgressWithTrack: SyncChapterProgressWithTrack,
     private val getChaptersByMangaId: GetChaptersByMangaId,
     private val trackerManager: TrackerManager,
+    private val mergeOriginRepository: MergeOriginRepository? = runCatching { Injekt.get<MergeOriginRepository>() }.getOrNull(),
 ) {
 
     // TODO: update all trackers based on common data
     suspend fun bind(tracker: Tracker, item: Track, mangaId: Long) = withNonCancellableContext {
         withIOContext {
-            val allChapters = getChaptersByMangaId.await(mangaId)
+            val isConverted = isMergeUseEnabled() && mergeOriginRepository?.isConverted(mangaId) == true
+            val allChapters = if (isConverted) {
+                mergeOriginRepository!!.getChaptersByConvertedMangaId(mangaId, applyFilter = false)
+            } else {
+                getChaptersByMangaId.await(mangaId)
+            }
             val hasReadChapters = allChapters.any { it.read }
             tracker.bind(item, hasReadChapters)
 
@@ -46,13 +58,18 @@ class AddTracks(
             // TODO: merge into [SyncChapterProgressWithTrack]?
             // Update chapter progress if newer chapters marked read locally
             if (hasReadChapters) {
-                val latestLocalReadChapterNumber = allChapters
-                    .sortedBy { it.chapterNumber }
-                    .takeWhile { it.read }
-                    .lastOrNull()
-                    ?.chapterNumber ?: -1.0
+                val latestLocalReadChapterNumber = if (isConverted) {
+                    allChapters.readWithoutGap() ?: -1.0
+                } else {
+                    allChapters
+                        .sortedBy { it.chapterNumber }
+                        .takeWhile { it.read }
+                        .lastOrNull()
+                        ?.chapterNumber ?: -1.0
+                }
 
-                if (latestLocalReadChapterNumber > track.lastChapterRead) {
+                // Tsuzuki: only whole chapters are sent, so 10.5 read here must not take 10.2 on the site back to 10
+                if (latestLocalReadChapterNumber > track.lastChapterRead && latestLocalReadChapterNumber.toInt() >= track.lastChapterRead) {
                     /* KMK -->
                     // This code causes issue NOT settings remote-track's status
                     track = track.copy(
@@ -99,15 +116,39 @@ class AddTracks(
 
     suspend fun bindEnhancedTrackers(manga: Manga, source: Source) = withNonCancellableContext {
         withIOContext {
+            val activeOrigins = if (isMergeUseEnabled() && mergeOriginRepository != null) {
+                mergeOriginRepository.getActiveOrigins(manga.id)
+            } else {
+                emptyList()
+            }
+            val existingServiceIds = if (activeOrigins.isNotEmpty()) {
+                runCatching { Injekt.get<GetTracks>().await(manga.id).mapTo(HashSet()) { it.trackerId } }
+                    .getOrDefault(mutableSetOf())
+            } else {
+                mutableSetOf()
+            }
+            val candidates: List<Pair<Manga, Source>> = if (activeOrigins.isNotEmpty()) {
+                val sourceManager = runCatching { Injekt.get<SourceManager>() }.getOrNull()
+                activeOrigins.mapNotNull { origin ->
+                    val originSource = sourceManager?.get(origin.source) ?: if (origin.source == source.id) source else null
+                    originSource?.let { origin.asOriginManga(manga) to it }
+                }.ifEmpty { listOf(manga to source) }
+            } else {
+                listOf(manga to source)
+            }
             trackerManager.loggedInTrackers()
                 .filterIsInstance<EnhancedTracker>()
-                .filter { it.accept(source) }
                 .forEach { service ->
+                    val tracker = service as Tracker
+                    if (activeOrigins.isNotEmpty() && tracker.id in existingServiceIds) return@forEach
+                    val (matchManga, _) = candidates.firstOrNull { (_, candidateSource) -> service.accept(candidateSource) }
+                        ?: return@forEach
                     try {
-                        service.match(manga)?.let { track ->
+                        service.match(matchManga)?.let { track ->
                             track.manga_id = manga.id
-                            (service as Tracker).bind(track)
+                            tracker.bind(track)
                             insertTrack.await(track.toDomainTrack(idRequired = false)!!)
+                            existingServiceIds += tracker.id
 
                             syncChapterProgressWithTrack.await(
                                 manga.id,

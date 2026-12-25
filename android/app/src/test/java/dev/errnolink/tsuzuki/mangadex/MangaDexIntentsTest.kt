@@ -37,6 +37,7 @@ class MangaDexIntentsTest {
         )
         assertEquals(MangaDexIntents.TrackerLink("mb", "MangaBaka", "60922"), MangaDexIntents.trackerLink("https://mangabaka.org/60922"))
         assertEquals(MangaDexIntents.TrackerLink("mb", "MangaBaka", "10584"), MangaDexIntents.trackerLink("https://mangabaka.org/title/10584/name"))
+        assertEquals(MangaDexIntents.TrackerLink("mb", "MangaBaka", "60922"), MangaDexIntents.trackerLink("https://mangabaka.org/60922/name"))
     }
 
     @Test
@@ -46,6 +47,9 @@ class MangaDexIntentsTest {
         assertNull(MangaDexIntents.trackerLink("https://anilist.co.evil.test/manga/113138"))
         assertNull(MangaDexIntents.trackerLink("https://www.mangaupdates.com/series/not-base36!"))
         assertNull(MangaDexIntents.trackerLink("file://anilist.co/manga/113138"))
+        for (path in listOf("auth/oauth2/authorize", "my/consent", "my", "developers", "title/name")) {
+            assertNull(MangaDexIntents.trackerLink("https://mangabaka.org/$path"), path)
+        }
         assertNull(MangaDexIntents.trackerLink(null))
         assertNull(MangaDexIntents.trackerLink("https://mangadex.org/title/$id"))
     }

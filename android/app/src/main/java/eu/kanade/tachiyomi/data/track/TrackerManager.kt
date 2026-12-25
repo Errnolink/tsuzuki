@@ -1,11 +1,13 @@
 package eu.kanade.tachiyomi.data.track
 
+import dev.errnolink.tsuzuki.data.track.TrackerApps
 import eu.kanade.tachiyomi.data.track.anilist.Anilist
 import eu.kanade.tachiyomi.data.track.bangumi.Bangumi
 import eu.kanade.tachiyomi.data.track.comick.Comick
 import eu.kanade.tachiyomi.data.track.kavita.Kavita
 import eu.kanade.tachiyomi.data.track.kitsu.Kitsu
 import eu.kanade.tachiyomi.data.track.komga.Komga
+import eu.kanade.tachiyomi.data.track.mangabaka.MangaBaka
 import eu.kanade.tachiyomi.data.track.mangaupdates.MangaUpdates
 import eu.kanade.tachiyomi.data.track.mdlist.MdList
 import eu.kanade.tachiyomi.data.track.myanimelist.MyAnimeList
@@ -20,7 +22,8 @@ class TrackerManager {
         const val KITSU = 3L
         const val KAVITA = 8L
 
-        // Mihon id 10 (Hikka) and 11 (MangaBaka) stay reserved so tracker ids keep upstream parity
+        // Mihon id 10 (Hikka) stays reserved so tracker ids keep upstream parity
+        const val MANGABAKA = 11L
         const val COMICK = 12L
 
         // SY --> Mangadex from Neko
@@ -41,8 +44,11 @@ class TrackerManager {
     val suwayomi = Suwayomi(9L)
     val comick = Comick(COMICK)
 
+    // Tsuzuki: null in a build without an app ID for it
+    val mangaBaka = TrackerApps.current.mangaBaka?.let { MangaBaka(MANGABAKA) }
+
     val trackers =
-        listOf(mdList, myAnimeList, aniList, kitsu, shikimori, bangumi, komga, mangaUpdates, kavita, suwayomi, comick)
+        listOfNotNull(mdList, myAnimeList, aniList, kitsu, shikimori, bangumi, komga, mangaUpdates, kavita, suwayomi, comick, mangaBaka)
 
     fun loggedInTrackers() = trackers.filter { it.isLoggedIn }
 

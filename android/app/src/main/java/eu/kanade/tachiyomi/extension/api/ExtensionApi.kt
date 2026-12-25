@@ -1,17 +1,22 @@
 package eu.kanade.tachiyomi.extension.api
 
 import android.content.Context
+import eu.kanade.domain.extension.interactor.RefreshExtensionStores
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.LoadResult
+import eu.kanade.tachiyomi.extension.model.findAvailable
+import eu.kanade.tachiyomi.extension.model.isOutdatedComparedTo
 import eu.kanade.tachiyomi.extension.util.ExtensionLoader
 import exh.source.BlacklistedSources
-import mihon.domain.extension.interactor.UpdateExtensionStores
+import exh.source.ExhPreferences
 import mihon.domain.extension.repository.ExtensionStoreRepository
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.util.lang.withIOContext
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 import java.time.Instant
 import kotlin.time.Duration.Companion.days
@@ -21,7 +26,7 @@ internal class ExtensionApi {
     private val repository: ExtensionStoreRepository by injectLazy()
 
     private val preferenceStore: PreferenceStore by injectLazy()
-    private val updateExtensionStores: UpdateExtensionStores by injectLazy()
+    private val refreshExtensionStores: RefreshExtensionStores by injectLazy()
     private val extensionManager: ExtensionManager by injectLazy()
 
     // SY -->
@@ -32,7 +37,7 @@ internal class ExtensionApi {
         preferenceStore.getLong(Preference.appStateKey("last_ext_check"), 0)
     }
 
-    suspend fun findExtensions(): List<Extension.Available> {
+    suspend fun findExtensions(onNoAnswer: (Throwable) -> Unit = {}): List<Extension.Available> {
         // KMK -->
         val disabledRepos = sourcePreferences.disabledRepos().get()
         // KMK <--
@@ -40,6 +45,7 @@ internal class ExtensionApi {
             repository.fetchExtensions(
                 // KMK -->
                 disabledRepos,
+                onNoAnswer,
                 // KMK <--
             )
         }
@@ -56,7 +62,7 @@ internal class ExtensionApi {
             return null
         }
 
-        updateExtensionStores()
+        refreshExtensionStores()
 
         val extensions = if (fromAvailableExtensionList) {
             extensionManager.availableExtensionsFlow.value
@@ -66,23 +72,23 @@ internal class ExtensionApi {
 
         // SY -->
         val blacklistEnabled = sourcePreferences.enableSourceBlacklist().get()
+        val integrated = Injekt.get<ExhPreferences>().isHentaiEnabled().get()
         // SY <--
 
         val installedExtensions = ExtensionLoader.loadExtensions(context)
             .filterIsInstance<LoadResult.Success>()
             .map { it.extension }
             // SY -->
-            .filterNot { it.isBlacklisted(blacklistEnabled) }
+            .filterNot { BlacklistedSources.isBlacklisted(it, blacklistEnabled, integrated) }
         // SY <--
 
         val extensionsWithUpdate = mutableListOf<Extension.Installed>()
         for (installedExt in installedExtensions) {
-            val pkgName = installedExt.pkgName
-            val availableExt = extensions.find { it.pkgName == pkgName } ?: continue
-            val hasUpdatedVer = availableExt.versionCode > installedExt.versionCode
-            val hasUpdatedLib = availableExt.libVersion > installedExt.libVersion
-            val hasUpdate = hasUpdatedVer || hasUpdatedLib
-            if (hasUpdate) {
+            // KMK -->
+            // Match on package name and signing key: other stores can publish the same package name
+            val availableExt = installedExt.findAvailable(extensions) ?: continue
+            if (installedExt.isOutdatedComparedTo(availableExt)) {
+                // KMK <--
                 extensionsWithUpdate.add(installedExt)
             }
         }
@@ -93,13 +99,4 @@ internal class ExtensionApi {
 
         return extensionsWithUpdate
     }
-
-    // SY -->
-    private fun Extension.isBlacklisted(
-        blacklistEnabled: Boolean = sourcePreferences.enableSourceBlacklist().get(),
-    ): Boolean {
-        return pkgName in BlacklistedSources.BLACKLISTED_EXTENSIONS &&
-            blacklistEnabled
-    }
-    // SY <--
 }

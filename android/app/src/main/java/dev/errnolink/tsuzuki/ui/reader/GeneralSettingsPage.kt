@@ -48,52 +48,67 @@ internal fun GeneralPage(screenModel: ReaderSettingsScreenModel) {
         { screenModel.preferences.readerTheme().set(themes[it].second) },
     )
 
-    ReaderToggle(label = stringResource(MR.strings.pref_show_page_number), pref = screenModel.preferences.showPageNumber())
+    val progressLinePref = screenModel.preferences.progressLine()
+    val progressLine by progressLinePref.collectAsState()
+    ReaderChoice(
+        stringResource(MR.strings.pref_progress_line),
+        ReaderPreferences.ProgressLine.entries.map { stringResource(it.titleRes) },
+        progressLine.ordinal,
+        { progressLinePref.set(ReaderPreferences.ProgressLine.entries[it]) },
+    )
 
-    // SY -->
-    val forceHorizontalSeekbar by screenModel.preferences.forceHorizontalSeekbar().collectAsState()
-    ReaderToggle(label = stringResource(SYMR.strings.pref_force_horz_seekbar), pref = screenModel.preferences.forceHorizontalSeekbar())
+    ReaderSettingGroup {
+        ReaderToggle(label = stringResource(MR.strings.pref_show_page_number), pref = screenModel.preferences.showPageNumber())
 
-    if (!forceHorizontalSeekbar) {
-        ReaderToggle(label = stringResource(SYMR.strings.pref_show_vert_seekbar_landscape), pref = screenModel.preferences.landscapeVerticalSeekbar())
+        // SY -->
+        val forceHorizontalSeekbar by screenModel.preferences.forceHorizontalSeekbar().collectAsState()
+        ReaderToggle(label = stringResource(SYMR.strings.pref_force_horz_seekbar), pref = screenModel.preferences.forceHorizontalSeekbar())
 
-        ReaderToggle(label = stringResource(SYMR.strings.pref_left_handed_vertical_seekbar), pref = screenModel.preferences.leftVerticalSeekbar())
+        if (!forceHorizontalSeekbar) {
+            ReaderToggle(label = stringResource(SYMR.strings.pref_show_vert_seekbar_landscape), pref = screenModel.preferences.landscapeVerticalSeekbar())
+
+            ReaderToggle(label = stringResource(SYMR.strings.pref_left_handed_vertical_seekbar), pref = screenModel.preferences.leftVerticalSeekbar())
+        }
+        // SY <--
+
+        ReaderToggle(label = stringResource(MR.strings.pref_fullscreen), pref = screenModel.preferences.fullscreen())
+
+        val isFullscreen by screenModel.preferences.fullscreen().collectAsState()
+        if (LocalActivity.current?.hasDisplayCutout() == true && isFullscreen) {
+            ReaderToggle(label = stringResource(MR.strings.pref_cutout_short), pref = screenModel.preferences.drawUnderCutout())
+        }
+
+        ReaderToggle(label = stringResource(MR.strings.pref_keep_screen_on), pref = screenModel.preferences.keepScreenOn())
+
+        ReaderToggle(label = stringResource(MR.strings.pref_read_with_long_tap), pref = screenModel.preferences.readWithLongTap())
+
+        ReaderToggle(label = stringResource(MR.strings.pref_always_show_chapter_transition), pref = screenModel.preferences.alwaysShowChapterTransition())
+
+        ReaderToggle(label = stringResource(MR.strings.tsuzuki_eink_16bit), pref = screenModel.preferences.eInkMode())
     }
-    // SY <--
 
-    ReaderToggle(label = stringResource(MR.strings.pref_fullscreen), pref = screenModel.preferences.fullscreen())
+    ReaderSettingGroup {
+        ReaderToggle(label = stringResource(MR.strings.pref_flash_page), pref = screenModel.preferences.flashOnPageChange())
 
-    val isFullscreen by screenModel.preferences.fullscreen().collectAsState()
-    if (LocalActivity.current?.hasDisplayCutout() == true && isFullscreen) {
-        ReaderToggle(label = stringResource(MR.strings.pref_cutout_short), pref = screenModel.preferences.drawUnderCutout())
+        if (flashPageState) {
+            ReaderSettingSlider(
+                value = flashMillis / ReaderPreferences.MILLI_CONVERSION,
+                valueRange = 1..15,
+                label = stringResource(MR.strings.pref_flash_duration),
+                valueString = stringResource(MR.strings.pref_flash_duration_summary, flashMillis),
+                onChange = { flashMillisPref.set(it * ReaderPreferences.MILLI_CONVERSION) },
+            )
+            ReaderSettingSlider(
+                value = flashInterval,
+                valueRange = 1..10,
+                label = stringResource(MR.strings.pref_flash_page_interval),
+                valueString = pluralStringResource(MR.plurals.pref_pages, flashInterval, flashInterval),
+                onChange = { flashIntervalPref.set(it) },
+            )
+        }
     }
-
-    ReaderToggle(label = stringResource(MR.strings.pref_keep_screen_on), pref = screenModel.preferences.keepScreenOn())
-
-    ReaderToggle(label = stringResource(MR.strings.pref_read_with_long_tap), pref = screenModel.preferences.readWithLongTap())
-
-    ReaderToggle(label = stringResource(MR.strings.pref_always_show_chapter_transition), pref = screenModel.preferences.alwaysShowChapterTransition())
-
-
-    ReaderToggle(label = stringResource(MR.strings.tsuzuki_eink_16bit), pref = screenModel.preferences.eInkMode())
-
-    ReaderToggle(label = stringResource(MR.strings.pref_flash_page), pref = screenModel.preferences.flashOnPageChange())
 
     if (flashPageState) {
-        ReaderSettingSlider(
-            value = flashMillis / ReaderPreferences.MILLI_CONVERSION,
-            valueRange = 1..15,
-            label = stringResource(MR.strings.pref_flash_duration),
-            valueString = stringResource(MR.strings.pref_flash_duration_summary, flashMillis),
-            onChange = { flashMillisPref.set(it * ReaderPreferences.MILLI_CONVERSION) },
-        )
-        ReaderSettingSlider(
-            value = flashInterval,
-            valueRange = 1..10,
-            label = stringResource(MR.strings.pref_flash_page_interval),
-            valueString = pluralStringResource(MR.plurals.pref_pages, flashInterval, flashInterval),
-            onChange = { flashIntervalPref.set(it) },
-        )
         ReaderChoice(
             stringResource(MR.strings.pref_flash_with),
             flashColors.map { stringResource(it.first) },
@@ -103,7 +118,9 @@ internal fun GeneralPage(screenModel: ReaderSettingsScreenModel) {
     }
 
     // SY -->
-    ReaderToggle(label = stringResource(SYMR.strings.auto_webtoon_mode), pref = screenModel.preferences.useAutoWebtoon())
+    ReaderSettingGroup {
+        ReaderToggle(label = stringResource(SYMR.strings.auto_webtoon_mode), pref = screenModel.preferences.useAutoWebtoon())
+    }
     // SY <--
 
 }

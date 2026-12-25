@@ -1,5 +1,6 @@
 package dev.errnolink.tsuzuki.mangadex
 
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -100,25 +101,9 @@ class AutoTrackBackfillLogicTest {
     }
 
     @Test
-    fun `resume after the cursor skips processed candidates`() {
-        val candidates = (1L..120L).map { AutoTrackCandidate(it, setOf("al")) }
-        val cursor = candidates[49].mangaId
-        val remaining = remainingAfter(candidates, cursor)
-        assertEquals(51L, remaining.first().mangaId)
-        assertEquals(70, remaining.size)
-    }
-
-    @Test
-    fun `a cursor outside the candidate list restarts from the top`() {
-        val candidates = (1L..3L).map { AutoTrackCandidate(it, setOf("al")) }
-        assertEquals(1L, remainingAfter(candidates, 40L).first().mangaId)
-        assertEquals(1L, remainingAfter(candidates, 0L).first().mangaId)
-    }
-
-    @Test
     fun `fetches are spaced at least one second apart`() = runTest {
         val fetchTimes = mutableListOf<Long>()
-        val pacer = AutoTrackPacer(1000L)
+        val pacer = AutoTrackPacer(1000L) { testScheduler.currentTime }
         for (i in 0 until 3) {
             pacer.gate()
             fetchTimes += testScheduler.currentTime
@@ -127,12 +112,25 @@ class AutoTrackBackfillLogicTest {
     }
 
     @Test
+    fun `a title that is added during a run shares its one request a second`() = runTest {
+        val pacer = AutoTrackPacer(1000L) { testScheduler.currentTime }
+        val times = mutableListOf<Long>()
+        repeat(2) { launch { repeat(3) { pacer.gate(); times += testScheduler.currentTime } } }
+        testScheduler.advanceUntilIdle()
+        assertEquals((0L..5L).map { it * 1000 }, times)
+    }
+
+    @Test
     fun `cache writes become visible then expire`() {
-        val state = AutoTrackState(TestStore())
+        val store = TestStore()
+        val state = AutoTrackState(store)
         val now = 1_000_000L
         state.cacheNoLink(1L, setOf("al", "mal"), now)
         assertEquals(setOf("al", "mal"), state.activeNoLink(now + 1)[1L])
-        assertTrue(state.activeNoLink(now + AutoTrackState.NO_LINK_TTL_MS + 1).isEmpty())
+        val later = now + AutoTrackState.NO_LINK_TTL_MS + 1
+        assertTrue(state.activeNoLink(later).isEmpty())
+        state.cacheNoLink(2L, setOf("al"), later)
+        assertEquals(setOf(AutoTrackState.encodeNoLink(2L, "al", later)), store.getStringSet(AutoTrackState.NO_LINK_KEY, emptySet()).get())
     }
 
     @Test

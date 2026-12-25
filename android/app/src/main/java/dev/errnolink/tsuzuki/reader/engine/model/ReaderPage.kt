@@ -2,11 +2,17 @@
 package dev.errnolink.tsuzuki.reader.engine.model
 
 import android.graphics.drawable.Drawable
+import dev.errnolink.tsuzuki.reader.engine.decode.SmartBackground
 import eu.kanade.tachiyomi.source.model.Page
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+
+/** Something drawn as one picture: a page, or one slice of a tall page. */
+interface ReaderPicture {
+    var smartBackground: SmartBackground?
+}
 
 open class ReaderPage(
     index: Int,
@@ -15,13 +21,16 @@ open class ReaderPage(
     var stream: (() -> InputStream)? = null,
     var bg: Drawable? = null,
     var bgType: Int? = null,
-) : Page(index, url, imageUrl) {
+) : Page(index, url, imageUrl), ReaderPicture {
 
     /** Rendered height after image is decoded and laid out (pixels at fit-width). */
     var renderedHeight: Int = 0
 
     /** Cached aspect ratio (width / height) to prevent layout shifts. */
+    @Volatile
     var aspectRatio: Float = 0f
+
+    override var smartBackground: SmartBackground? = null
 
     /** Pre-calculated splits when tall page splitting is performed upstream. */
     var precomputedSplits: List<ReaderPageSplit>? = null
@@ -82,7 +91,8 @@ data class ReaderPageSplit(
     val page: ReaderPage,
     val topOffset: Int,
     val splitHeight: Int,
-) {
+) : ReaderPicture {
+    override var smartBackground: SmartBackground? = null
     var displayedHeight: Int = 0
     var aspectRatio: Float = 0f
 }

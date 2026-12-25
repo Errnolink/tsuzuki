@@ -4,6 +4,7 @@ import eu.kanade.domain.extension.model.Extensions
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.model.Extension
+import eu.kanade.tachiyomi.extension.model.isSameExtensionAs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 
@@ -35,18 +36,10 @@ class GetExtensionsByType(
 
             val available = _available
                 .filter { extension ->
-                    _installed.none {
-                        // KMK -->
-                        it.signatureHash == extension.signatureHash &&
-                            // KMK <--
-                            it.pkgName == extension.pkgName
-                    } &&
-                        _untrusted.none {
-                            // KMK -->
-                            it.signatureHash == extension.signatureHash &&
-                                // KMK <--
-                                it.pkgName == extension.pkgName
-                        } &&
+                    // KMK -->
+                    _installed.none { it.isSameExtensionAs(extension) } &&
+                        _untrusted.none { it.isSameExtensionAs(extension) } &&
+                        // KMK <--
                         (showNsfwSources || !extension.isNsfw)
                 }
                 .flatMap { ext ->

@@ -2,8 +2,6 @@ package dev.errnolink.tsuzuki.ui.settings
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import dev.errnolink.tsuzuki.designsystem.PillButton
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.ui.unit.dp
 
 import android.content.Context
 import android.net.Uri
@@ -13,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
@@ -31,7 +28,6 @@ import cafe.adriel.voyager.core.model.StateScreenModel
 import cafe.adriel.voyager.core.model.rememberScreenModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
-import eu.kanade.presentation.components.AppBar
 import dev.errnolink.tsuzuki.ui.shell.WarningBanner
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.backup.BackupFileValidator
@@ -40,7 +36,6 @@ import eu.kanade.tachiyomi.data.backup.restore.RestoreOptions
 import eu.kanade.tachiyomi.util.system.DeviceUtil
 import kotlinx.coroutines.flow.update
 import tachiyomi.i18n.MR
-import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.i18n.pluralStringResource
@@ -106,14 +101,13 @@ class TsuzukiRestoreBackupScreen(
                     if (state.canRestore) {
                         item {
                             SettingsSection {
-                                RestoreOptions.options.forEachIndexed { index, option ->
+                                RestoreOptions.options.forEach { option ->
                                     SettingsOptionRow(
                                         label = stringResource(option.label),
                                         checked = option.getter(state.options),
                                         onCheckedChange = {
                                             model.toggle(option.setter, it)
                                         },
-                                        divider = index < RestoreOptions.options.lastIndex,
                                     )
                                 }
                             }
@@ -201,7 +195,7 @@ class TsuzukiRestoreBackupScreen(
                     }
 
                     SelectionContainer {
-                        Text(
+                        TsuzukiText(
                             text = msg,
                             style = TsuzukiTheme.typography.footnote,
                             color = TsuzukiTheme.colors.secondary,

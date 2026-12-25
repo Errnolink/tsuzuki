@@ -8,10 +8,17 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import tachiyomi.core.common.preference.Preference
+import java.io.IOException
+import java.net.InetAddress
+import java.net.Proxy
+import java.net.ProxySelector
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketAddress
+import java.net.URI
 import kotlin.concurrent.thread
 import kotlin.system.measureTimeMillis
 
@@ -25,9 +32,22 @@ class SyncYomiSyncServiceProbeTest {
 
     private var server: ServerSocket? = null
 
+    private var proxies: ProxySelector? = null
+
+    /** The picture tests of the same process leave the network closed behind them. */
+    @BeforeEach
+    fun openNetwork() {
+        proxies = ProxySelector.getDefault()
+        ProxySelector.setDefault(object : ProxySelector() {
+            override fun select(uri: URI) = listOf(Proxy.NO_PROXY)
+            override fun connectFailed(uri: URI, address: SocketAddress, error: IOException) = Unit
+        })
+    }
+
     @AfterEach
     fun tearDown() {
         server?.close()
+        ProxySelector.setDefault(proxies)
     }
 
     private fun service(host: String, probeTimeoutMs: Long): SyncYomiSyncService {
@@ -48,25 +68,23 @@ class SyncYomiSyncServiceProbeTest {
 
     /** Accepts one connection, reads the request head, then either answers or holds. */
     private fun serve(response: String?): ServerSocket {
-        val socket = ServerSocket(0)
+        val socket = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
         server = socket
         thread(name = "probe-test-server", isDaemon = true) {
             val client: Socket = runCatching { socket.accept() }.getOrNull() ?: return@thread
             try {
-                client.getInputStream().bufferedReader().use { reader ->
-                    while (true) {
-                        val line = reader.readLine() ?: break
-                        if (line.isEmpty()) break
-                    }
+                // Closing the reader here would close the socket before the response.
+                val reader = client.getInputStream().bufferedReader()
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isEmpty()) break
                 }
                 if (response != null) {
                     client.getOutputStream().write(response.toByteArray())
                     client.getOutputStream().flush()
                 } else {
                     // Hold the socket open without answering, like a wedged server.
-                    while (!client.isClosed) {
-                        if (client.getInputStream().read() == -1) break
-                    }
+                    reader.read()
                 }
             } finally {
                 runCatching { client.close() }
@@ -76,7 +94,7 @@ class SyncYomiSyncServiceProbeTest {
     }
 
     @Test
-    fun `reads the hub seq from a live version endpoint`() = runBlocking {
+    fun `reads the hub seq from a live version endpoint`() = runBlocking<Unit> {
         val socket = serve(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" +
                 "Content-Length: 10\r\nConnection: close\r\n\r\n{\"seq\":31}",
@@ -87,7 +105,7 @@ class SyncYomiSyncServiceProbeTest {
     }
 
     @Test
-    fun `an endpoint that never answers yields null within the probe budget`() = runBlocking {
+    fun `an endpoint that never answers yields null within the probe budget`() = runBlocking<Unit> {
         val socket = serve(response = null)
         val probe = service("http://127.0.0.1:${socket.localPort}", probeTimeoutMs = 400)
 
@@ -101,7 +119,7 @@ class SyncYomiSyncServiceProbeTest {
     }
 
     @Test
-    fun `an http error still falls through with null`() = runBlocking {
+    fun `an http error still falls through with null`() = runBlocking<Unit> {
         val body = "{\"error\":\"nope\"}"
         val socket = serve(
             "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\n" +

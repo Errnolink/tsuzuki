@@ -10,6 +10,7 @@ import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.merge.MergeUseSwitch
 
 class ChapterRepositoryImpl(
     private val handler: DatabaseHandler,
@@ -19,21 +20,41 @@ class ChapterRepositoryImpl(
         return try {
             handler.await(inTransaction = true) {
                 chapters.map { chapter ->
-                    chaptersQueries.insert(
-                        chapter.mangaId,
-                        chapter.url,
-                        chapter.name,
-                        chapter.scanlator,
-                        chapter.read,
-                        chapter.bookmark,
-                        chapter.lastPageRead,
-                        chapter.chapterNumber,
-                        chapter.sourceOrder,
-                        chapter.dateFetch,
-                        chapter.dateUpload,
-                        chapter.version,
-                        chapter.memo,
-                    )
+                    val originId = chapter.originId
+                    if (MergeUseSwitch.enabled && originId != null) {
+                        merge_useQueries.insertChapterWithOrigin(
+                            mangaId = chapter.mangaId,
+                            originId = originId,
+                            url = chapter.url,
+                            name = chapter.name,
+                            scanlator = chapter.scanlator,
+                            read = chapter.read,
+                            bookmark = chapter.bookmark,
+                            lastPageRead = chapter.lastPageRead,
+                            chapterNumber = chapter.chapterNumber,
+                            sourceOrder = chapter.sourceOrder,
+                            dateFetch = chapter.dateFetch,
+                            dateUpload = chapter.dateUpload,
+                            version = chapter.version,
+                            memo = chapter.memo,
+                        )
+                    } else {
+                        chaptersQueries.insert(
+                            chapter.mangaId,
+                            chapter.url,
+                            chapter.name,
+                            chapter.scanlator,
+                            chapter.read,
+                            chapter.bookmark,
+                            chapter.lastPageRead,
+                            chapter.chapterNumber,
+                            chapter.sourceOrder,
+                            chapter.dateFetch,
+                            chapter.dateUpload,
+                            chapter.version,
+                            chapter.memo,
+                        )
+                    }
                     val lastInsertId = chaptersQueries.selectLastInsertedRowId().executeAsOne()
                     chapter.copy(id = lastInsertId)
                 }
@@ -121,6 +142,24 @@ class ChapterRepositoryImpl(
 
     override suspend fun getChapterById(id: Long): Chapter? {
         return handler.awaitOneOrNull { chaptersQueries.getChapterById(id, ChapterMapper::mapChapter) }
+    }
+
+    override suspend fun getChaptersByIds(chapterIds: List<Long>): List<Chapter> {
+        if (chapterIds.isEmpty()) return emptyList()
+        // Older Android SQLite builds allow 999 bindings. Batch only the lookup;
+        // updateAll still writes the combined result in one transaction.
+        return handler.await {
+            if (chapterIds.size <= 500) {
+                chaptersQueries.getChaptersByIds(chapterIds, ChapterMapper::mapChapter).executeAsList()
+            } else {
+                buildList(chapterIds.size) {
+                    for (start in chapterIds.indices step 500) {
+                        val ids = chapterIds.subList(start, minOf(start + 500, chapterIds.size))
+                        addAll(chaptersQueries.getChaptersByIds(ids, ChapterMapper::mapChapter).executeAsList())
+                    }
+                }
+            }
+        }
     }
 
     override suspend fun getChapterByMangaIdAsFlow(mangaId: Long, applyFilter: Boolean): Flow<List<Chapter>> {

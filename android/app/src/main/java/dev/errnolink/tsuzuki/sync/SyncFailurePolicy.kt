@@ -2,21 +2,31 @@ package dev.errnolink.tsuzuki.sync
 
 import java.io.IOException
 
-/**
- * Decides when a failed sync should surface its error notification.
- *
- * The PC hub is a LAN machine that is often simply off or away: any transport-level
- * [IOException] (connection refused, timeout, unknown host, no route, reset, ...) is
- * an expected condition for a run started automatically and stays silent. Runs the
- * user started themselves still report, and protocol failures (bad key, HTTP errors —
- * thrown as non-IO exceptions) always report so a misconfiguration stays visible.
- */
-object SyncFailurePolicy {
+internal class SyncRestoreFailure(cause: Throwable? = null) :
+    IllegalStateException(cause?.message ?: "Could not restore all synced entries", cause)
 
-    /** True when [error] is a transport-level failure reaching or using the hub. */
+internal object SyncFailurePolicy {
     fun isHubUnreachable(error: Throwable): Boolean = error is IOException
 
-    /** True when a sync failure should show its error notification. */
-    fun shouldNotifySyncFailure(isAutomatic: Boolean, error: Throwable): Boolean =
-        !isAutomatic || !isHubUnreachable(error)
+    /** [answered] is true when the PC or server was reached in this run, [left] when the phone has left its network since, [early] when it is too soon to tell. */
+    suspend fun report(
+        error: Exception,
+        manual: Boolean,
+        seen: HubContact?,
+        gate: HubGate,
+        health: SyncHealth,
+        answered: Boolean = seen != null,
+        left: Boolean = false,
+        early: Boolean = false,
+        notify: (String?) -> Unit,
+    ) {
+        val shown = !(left && SyncHealth.isUnreachable(error)) && health.failed(error, answered)
+        if ((seen != null || early) && !shown && error !is SyncRestoreFailure) {
+            SyncActivity.idle()
+        } else {
+            SyncActivity.failed(error, manual)
+        }
+        if (seen != null) gate.failed(seen)
+        if (manual) notify(error.message)
+    }
 }

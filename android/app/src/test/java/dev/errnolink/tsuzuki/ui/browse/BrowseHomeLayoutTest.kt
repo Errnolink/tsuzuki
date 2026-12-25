@@ -17,14 +17,4 @@ class BrowseHomeLayoutTest {
         assertEquals(180f, browseShelfCardWidthDp(840f), 0.01f)
         assertEquals(180f, browseShelfCardWidthDp(1200f), 0.01f)
     }
-
-    @Test
-    fun `browseListColumnWidthDp clamps split-screen minimum and tablet maximum`() {
-        assertEquals(200f, browseListColumnWidthDp(260f), 0.01f)
-        val phoneCol = browseListColumnWidthDp(360f)
-        assertTrue(phoneCol in 220f..230f)
-        assertEquals(320f, browseListColumnWidthDp(600f), 0.01f)
-        assertEquals(320f, browseListColumnWidthDp(840f), 0.01f)
-        assertEquals(320f, browseListColumnWidthDp(1200f), 0.01f)
-    }
 }

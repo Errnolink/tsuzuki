@@ -11,11 +11,11 @@ internal static class TestLib
     public static BackupMessage BackupOf(Tsuzuki.Core.Sync.EngineResult result) =>
         result.Wire is { Length: > 0 } wire ? BackupMessage.Parser.ParseFrom(wire) : result.Backup;
 
-    public static (LibraryDatabase Db, SqliteLibraryStore Store) NewLibrary()
+    public static (LibraryDatabase Db, SqliteLibraryStore Store) NewLibrary(bool on = MergeStoreSwitch.Enabled)
     {
         var dir = Path.Combine(TempRoot, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
-        var db = new LibraryDatabase(Path.Combine(dir, "library.db"));
+        var db = new LibraryDatabase(Path.Combine(dir, "library.db"), on);
         db.Initialise();
         db.SetMetaAsync("local_device_id", "pc-" + Guid.NewGuid().ToString("N")[..8]).GetAwaiter().GetResult();
         return (db, new SqliteLibraryStore(db, _ => true));

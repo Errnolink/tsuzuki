@@ -51,5 +51,6 @@ val migrations: List<Migration>
         SyncPrefKeyMigration(),
         ChapterUrlHashMigration(),
         dev.errnolink.tsuzuki.mangadex.AutoTrackUpgradeMigration(),
+        dev.errnolink.tsuzuki.mangadex.PlainMangaDexUrlMigration(),
         // KMK <--
     )

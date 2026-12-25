@@ -17,6 +17,22 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <PublishReadyToRun>true</PublishReadyToRun>
   </PropertyGroup>
+  <PropertyGroup>
+    <WarningsAsErrors>$(WarningsAsErrors);CS8509</WarningsAsErrors>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(TsuzukiDevData)' != ''">
+    <DefineConstants>$(DefineConstants);TSUZUKI_DEV</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TsuzukiDevData)' == ''">
+    <Compile Remove="Dev\**" />
+    <Page Remove="Dev\**" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TsuzukiDevData)' != ''">
+    <Compile Remove="PlainStart.cs" />
+  </ItemGroup>
+  <Target Name="RefuseDevPublish" BeforeTargets="PrepareForPublish" Condition="'$(TsuzukiDevData)' != ''">
+    <Error Text="A build with TsuzukiDevData uses a sandbox library and must not be published." />
+  </Target>
   <ItemGroup>
     <Content Include="Assets\**" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\extension-host\tsuzuki-extension-host.jar" Link="extension-host\tsuzuki-extension-host.jar" CopyToOutputDirectory="PreserveNewest" />

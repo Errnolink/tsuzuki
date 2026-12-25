@@ -37,6 +37,7 @@ import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.chapter.interactor.SetMangaDefaultChapterFlags
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.GetDuplicateLibraryManga
+import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaWithChapterCount
 import tachiyomi.domain.manga.model.toMangaUpdate
@@ -57,6 +58,8 @@ class BulkFavoriteScreenModel(
     private val setMangaDefaultChapterFlags: SetMangaDefaultChapterFlags = Injekt.get(),
     private val addTracks: AddTracks = Injekt.get(),
     private val updateMangaFromRemote: UpdateMangaFromRemote = Injekt.get(),
+    // Tsuzuki: rows off screen are no longer kept up to date
+    private val getManga: GetManga = Injekt.get(),
 ) : StateScreenModel<BulkFavoriteScreenModel.State>(initialState) {
 
     fun backHandler() {
@@ -101,8 +104,10 @@ class BulkFavoriteScreenModel(
 
     fun reverseSelection(mangas: List<Manga>) {
         mutableState.update { state ->
+            // Tsuzuki: by title and not by its data, which can have moved on since it was selected
+            val selected = state.selection.mapTo(HashSet()) { it.id }
             val newSelection = mangas.filterNot { manga ->
-                state.selection.contains(manga)
+                manga.id in selected
             }
                 .fastDistinctBy { it.id }
                 .toPersistentList()
@@ -246,6 +251,8 @@ class BulkFavoriteScreenModel(
         if (manga.favorite) return
 
         screenModelScope.launchIO {
+            // Tsuzuki: a row that is off screen can still say it isn't in the library
+            if (getManga.await(manga.id)?.favorite == true) return@launchIO
             try {
                 val source = sourceManager.getOrStub(manga.source)
                 setMangaDefaultChapterFlags.await(manga)

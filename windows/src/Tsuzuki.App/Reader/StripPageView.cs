@@ -10,8 +10,8 @@ namespace Tsuzuki.App.Reader;
 public sealed partial class StripPageView : Grid
 {
     private readonly StackPanel slices = new();
-    private readonly Border placeholder = new() { Background = new SolidColorBrush(Windows.UI.Color.FromArgb(18, 255, 255, 255)) };
-    private readonly TextBlock placeholderText = new() { Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(120, 255, 255, 255)), FontSize = 13, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Border placeholder = new() { Background = Design.Theme.Brush("TzTonalFill") };
+    private readonly TextBlock placeholderText = new() { Foreground = Design.Theme.Brush("TzOnImageSecondary"), FontSize = Tz.Type.Small, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private TappedEventHandler? retryHandler;
 
     public StripPageView()
@@ -43,6 +43,22 @@ public sealed partial class StripPageView : Grid
         slices.Children.Clear();
         placeholder.Visibility = Visibility.Visible;
         placeholderText.Text = string.Empty;
+    }
+
+    internal void Resize(double width)
+    {
+        Width = width;
+        if (slices.Children.FirstOrDefault() is Grid footer)
+        {
+            footer.Width = width;
+            return;
+        }
+        Height = width * Aspect;
+        foreach (FrameworkElement slice in slices.Children)
+        {
+            slice.Height *= width / slice.Width;
+            slice.Width = width;
+        }
     }
 
     public void SetPage(DecodedPage page)
@@ -94,15 +110,15 @@ public sealed partial class StripPageView : Grid
         DropRetry();
         slices.Children.Clear();
         placeholder.Visibility = Visibility.Collapsed;
-        Height = 260;
+        Height = Tz.Measure.Menu;
         var res = Application.Current.Resources;
-        var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Spacing = 10 };
-        stack.Children.Add(new TextBlock { Text = "END OF CHAPTER", Style = (Style)res["TzKicker"], Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(150, 255, 255, 255)), HorizontalAlignment = HorizontalAlignment.Center });
+        var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Spacing = Tz.Space.Small };
+        stack.Children.Add(new TextBlock { Text = "END OF CHAPTER", Style = (Style)res["TzKicker"], Foreground = Design.Theme.Brush("TzOnImageSecondary"), HorizontalAlignment = HorizontalAlignment.Center });
         stack.Children.Add(new TextBlock
         {
             Text = next is null ? "You're all caught up" : "Up next: " + (next.ChapterNumber >= 0 ? "Chapter " + Format.ChapterNumber(next.ChapterNumber) : next.Name),
             Style = (Style)res["TzTitle"],
-            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+            Foreground = Design.Theme.Brush("TzOnImage"),
             HorizontalAlignment = HorizontalAlignment.Center,
         });
         if (next is not null)
@@ -111,7 +127,7 @@ public sealed partial class StripPageView : Grid
             button.Click += (_, _) => goNext();
             stack.Children.Add(button);
         }
-        slices.Children.Add(new Grid { Height = 260, Width = Width, Children = { stack } });
+        slices.Children.Add(new Grid { Height = Tz.Measure.Menu, Width = Width, Children = { stack } });
     }
 }
 
@@ -136,9 +152,10 @@ public sealed partial class StripFactory(ReaderPage reader) : IElementFactory
     private async Task BindAsync(StripPageView view, int page)
     {
         await reader.BindStripPageAsync(view, page);
-        if (view.Page == page)
+        if (view.Page == page && (!aspects.TryGetValue(page, out var known) || known != view.Aspect))
         {
             aspects[page] = view.Aspect;
+            reader.StripSizeKnown();
         }
     }
 
@@ -153,6 +170,14 @@ public sealed partial class StripFactory(ReaderPage reader) : IElementFactory
             view.Clear();
             pool.Push(view);
         }
+    }
+
+    public Tsuzuki.Presentation.StripMap Measure(int count) => new(count, aspects);
+
+    public void Resize(double width)
+    {
+        Width = width;
+        foreach (var view in realized.Values) view.Resize(width);
     }
 
     public bool IsRealized(int page) => realized.ContainsKey(page);

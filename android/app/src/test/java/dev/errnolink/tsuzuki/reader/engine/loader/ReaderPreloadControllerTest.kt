@@ -12,6 +12,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -624,5 +625,83 @@ class ReaderPreloadControllerTest {
             io.mockk.verify {
                 memoryWarmManager.cancelAllExcept(match { extraKey in it && baseKey in it })
             }
+        }
+
+    /** Pages load only when the test says so; every request is kept with its priority. */
+    private class HeldLoader : PageLoader(), PrioritizedPageLoader {
+        val requests = mutableListOf<Pair<Int, Boolean>>()
+        override suspend fun getPages(): List<ReaderPage> = emptyList()
+        override suspend fun loadPage(page: ReaderPage) = loadPage(page, false)
+        override suspend fun loadPage(page: ReaderPage, isCurrentPage: Boolean) {
+            requests += page.index to isCurrentPage
+            suspendCancellableCoroutine<Unit> { }
+        }
+    }
+
+    private fun heldChapter(pageCount: Int): Pair<List<ReaderUiItem>, HeldLoader> {
+        val chapter = createChapter(1L, pageCount)
+        val loader = HeldLoader().also { chapter.pageLoader = it }
+        chapter.pages!!.forEach { it.status = Page.State.Queue }
+        return chapter.pages!!.map { ReaderUiItem.Page(it) } to loader
+    }
+
+    private fun TestScope.show(items: List<ReaderUiItem>, index: Int) {
+        controller.onPositionChanged(index, items, preloadAmount = 4, isRtl = false, isWebtoon = false)
+        advanceTimeBy(ReaderPreloadControllerImpl.DEBOUNCE_DELAY_MS + 10L)
+        runCurrent()
+    }
+
+    @Test
+    fun `the page on screen is asked for at once although pages ahead hold every place`() = testScope.runTest {
+        val (items, loader) = heldChapter(12)
+        show(items, 0)
+        assertEquals(0 to true, loader.requests.first())
+        assertEquals(
+            ReaderPreloadControllerImpl.MAX_CONCURRENT_DOWNLOADS,
+            loader.requests.count { !it.second },
+            "Pages ahead stay bounded",
+        )
+
+        loader.requests.clear()
+        show(items, 4)
+        assertTrue(4 to true in loader.requests, "Page 4 waited behind pages nobody looks at: ${loader.requests}")
+    }
+
+    @Test
+    fun `a page that is already being fetched ahead is raised once when it comes on screen`() = testScope.runTest {
+        val (items, loader) = heldChapter(12)
+        show(items, 0)
+        assertTrue(1 to false in loader.requests)
+
+        show(items, 1)
+        assertEquals(1, loader.requests.count { it == 1 to true }, "${loader.requests}")
+        show(items, 1)
+        assertEquals(1, loader.requests.count { it == 1 to true }, "Asked again for the same page: ${loader.requests}")
+    }
+
+    @Test
+    fun `a page left and wanted again at once is still known as being fetched`() = testScope.runTest {
+        val (items, loader) = heldChapter(40)
+        show(items, 0)
+        // Far away and straight back, before the cancelled fetches have cleaned up.
+        controller.onPositionChanged(30, items, preloadAmount = 4, isRtl = false, isWebtoon = false)
+        advanceTimeBy(ReaderPreloadControllerImpl.DEBOUNCE_DELAY_MS + 1L)
+        show(items, 0)
+        loader.requests.clear()
+        show(items, 0)
+        assertEquals(emptyList<Any>(), loader.requests, "Nothing is asked for twice")
+    }
+
+    @Test
+    fun `nothing more is decoded ahead when the memory cache has no room and it is asked again later`() =
+        testScope.runTest {
+            val items = createChapter(1L, 10).pages!!.map { ReaderUiItem.Page(it) }
+            every { memoryWarmManager.isFull() } returns true
+            show(items, 0)
+            verify(exactly = 0) { memoryWarmManager.warmMemoryCache(any(), any(), any(), any(), any(), any()) }
+
+            every { memoryWarmManager.isFull() } returns false
+            show(items, 1)
+            verify { memoryWarmManager.warmMemoryCache(controller.itemDomainKey(items[1]), any(), any(), any(), any(), any()) }
         }
 }

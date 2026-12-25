@@ -2,9 +2,14 @@ package eu.kanade.tachiyomi.data.backup.restore
 
 import android.content.Context
 import android.net.Uri
+import dev.errnolink.tsuzuki.data.merge.store.MergeBackup
+import dev.errnolink.tsuzuki.data.merge.store.MergeStoreSwitch
+import dev.errnolink.tsuzuki.data.track.withoutTrackerLogins
 import dev.errnolink.tsuzuki.mangadex.backup.NekoBackupMapper
+import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.tachiyomi.source.online.HttpSource
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.chunked
 import kotlin.coroutines.coroutineContext
 import tachiyomi.domain.source.service.SourceManager
@@ -25,14 +30,18 @@ import eu.kanade.tachiyomi.data.backup.restore.restorers.ExtensionStoreRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.FeedRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.MangaRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.PreferenceRestorer
+import eu.kanade.tachiyomi.data.backup.restore.restorers.ExtensionStoreRejectedException
 import eu.kanade.tachiyomi.data.backup.restore.restorers.SavedSearchRestorer
 import eu.kanade.tachiyomi.data.notification.Notifications
+import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.util.system.createFileInCacheDir
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
 import tachiyomi.data.DatabaseHandler
@@ -42,12 +51,14 @@ import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import java.io.File
 import java.text.SimpleDateFormat
+import java.util.Collections
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 
 class BackupRestorer(
     private val context: Context,
-    private val notifier: BackupNotifier,
+    private val notifier: BackupNotifier?,
     private val isSync: Boolean,
 
     private val categoriesRestorer: CategoriesRestorer = CategoriesRestorer(),
@@ -61,16 +72,31 @@ class BackupRestorer(
     private val feedRestorer: FeedRestorer = FeedRestorer(),
     // KMK <--
     private val handler: DatabaseHandler = Injekt.get(),
+    private val syncPreferences: SyncPreferences = Injekt.get(),
+    // KMK -->
+    private val installedPackages: () -> Set<String> = {
+        Injekt.get<ExtensionManager>().installedExtensionsFlow.value.mapTo(mutableSetOf()) { it.pkgName }
+    },
+    /** Only tests turn it on. */
+    private val mergeStoreOn: Boolean = MergeStoreSwitch.ENABLED,
+    // KMK <--
 ) {
 
-    private var restoreAmount = 0
-    private var restoreProgress = 0
-    private val errors = mutableListOf<Pair<Date, String>>()
+    // The parts of a backup are restored side by side and all of them count and report here.
+    private val restoreAmount = AtomicInteger()
+    private val restoreProgress = AtomicInteger()
+    private val errors: MutableList<Pair<Date, String>> = Collections.synchronizedList(mutableListOf())
+    private var skippedExtensionsNote: String? = null
 
     /**
      * Mapping of source ID to source name from backup data
      */
     private var sourceMapping: Map<Long, String> = emptyMap()
+
+    // KMK -->
+    // Entries that were restored but need the reader's attention. Logged with the errors, not returned.
+    private val warnings: MutableSet<Pair<Date, String>> = Collections.synchronizedSet(mutableSetOf())
+    // KMK <--
 
     suspend fun restore(uri: Uri, options: RestoreOptions): List<Pair<Date, String>> {
         // KMK -->
@@ -94,7 +120,22 @@ class BackupRestorer(
     private suspend fun restoreWith(options: RestoreOptions, body: suspend () -> Unit): List<Pair<Date, String>> {
         val startTime = System.currentTimeMillis()
 
-        handler.holdingSubscriptions { body() }
+        // KMK -->
+        try {
+            handler.holdingSubscriptions { body() }
+        } finally {
+            // A restore stopped halfway keeps the titles it finished. Left marked as syncing, their next
+            // read chapters would not be stamped and a sync would miss them.
+            if (options.libraryEntries && !isSync) {
+                withContext(NonCancellable) {
+                    handler.await(inTransaction = true) {
+                        mangasQueries.resetIsSyncing()
+                        chaptersQueries.resetIsSyncing()
+                    }
+                }
+            }
+        }
+        // KMK <--
 
         val time = System.currentTimeMillis() - startTime
 
@@ -104,16 +145,17 @@ class BackupRestorer(
 
         val logFile = writeErrorLog()
 
-        notifier.showRestoreComplete(
+        notifier?.showRestoreComplete(
             time,
             errors.size,
             logFile.parent,
             logFile.name,
             isSync,
+            skippedExtensionsNote,
         )
 
         // KMK -->
-        return errors.toList()
+        return errors.filterNot { it in warnings }
         // KMK <--
     }
 
@@ -123,24 +165,24 @@ class BackupRestorer(
         sourceMapping = backupMaps.associate { it.sourceId to it.name }
 
         if (options.libraryEntries) {
-            restoreAmount += entryCount
+            restoreAmount.addAndGet(entryCount)
         }
         if (options.categories) {
-            restoreAmount += 1
+            restoreAmount.addAndGet(1)
         }
         // SY -->
         if (options.savedSearchesFeeds) {
-            restoreAmount += 1
+            restoreAmount.addAndGet(1)
         }
         // SY <--
         if (options.appSettings) {
-            restoreAmount += 1
+            restoreAmount.addAndGet(1)
         }
         if (options.extensionStores) {
-            restoreAmount += backup.backupExtensionStores.size
+            restoreAmount.addAndGet(backup.backupExtensionStores.size)
         }
         if (options.sourceSettings) {
-            restoreAmount += 1
+            restoreAmount.addAndGet(1)
         }
 
         coroutineScope {
@@ -176,19 +218,50 @@ class BackupRestorer(
         if (options.libraryEntries) {
             handler.await(inTransaction = true) {
                 mergedQueries.bindUnresolved()
-                if (!isSync) {
-                    mangasQueries.resetIsSyncing()
-                    chaptersQueries.resetIsSyncing()
-                }
             }
         }
 
         // KMK -->
+        val named = backup.wantedExtensions?.wanted.orEmpty().map { it.pkgName }
+        if (!isSync && !syncPreferences.syncExtensions().get() &&
+            named.isNotEmpty() && !installedPackages().containsAll(named)
+        ) {
+            // The switch is only listed once a sync service is set up.
+            val turnOn = if (syncPreferences.isSyncEnabled()) "Turn on" else "Set up sync and turn on"
+            skippedExtensionsNote = "The extensions in this backup were skipped. " +
+                "$turnOn “Sync extensions” in Settings > Backup & sync, then restore again."
+        }
         if (options.appSettings) {
             runCatching { ExtensionSync.reconcile(backup.wantedExtensions) }
-                .onFailure { logcat(LogPriority.WARN, it) { "Wanted-extension reconcile failed" } }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    logcat(LogPriority.WARN, it) { "Wanted-extension reconcile failed" }
+                }
         }
         // KMK <--
+    }
+
+    /** The records the ordinary restore takes, already migrated. */
+    private suspend fun restoreRecords(records: List<BackupManga>, backupCategories: List<BackupCategory>) {
+        mangaRestorer.sortByNew(records)
+            .forEach {
+                coroutineContext.ensureActive()
+
+                try {
+                    mangaRestorer.restore(it, backupCategories)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    val sourceName = sourceMapping[it.source] ?: it.source.toString()
+                    errors.add(Date() to "${it.title} [$sourceName]: ${e.message}")
+                }
+
+                val progress = restoreProgress.incrementAndGet()
+                notifier?.run {
+                    showRestoreProgress(it.title, progress, restoreAmount.get(), isSync)
+                        // KMK -->
+                        .show(Notifications.ID_RESTORE_PROGRESS)
+                }
+            }
     }
 
     context(scope: CoroutineScope)
@@ -196,12 +269,12 @@ class BackupRestorer(
         scope.ensureActive()
         categoriesRestorer(backupCategories)
 
-        restoreProgress += 1
-        with(notifier) {
+        val progress = restoreProgress.incrementAndGet()
+        notifier?.run {
             showRestoreProgress(
                 context.stringResource(MR.strings.categories),
-                restoreProgress,
-                restoreAmount,
+                progress,
+                restoreAmount.get(),
                 isSync,
             )
                 // KMK -->
@@ -223,12 +296,12 @@ class BackupRestorer(
         feedRestorer.restoreFeeds(backupFeeds)
         // KMK <--
 
-        restoreProgress += 1
-        with(notifier) {
+        val progress = restoreProgress.incrementAndGet()
+        notifier?.run {
             showRestoreProgress(
                 context.stringResource(KMR.strings.saved_searches_feeds),
-                restoreProgress,
-                restoreAmount,
+                progress,
+                restoreAmount.get(),
                 isSync,
             )
                 // KMK -->
@@ -248,7 +321,15 @@ class BackupRestorer(
         val sourceIdentities = (sources.getAll() + sources.getStubSources()).distinctBy { it.id }.map {
             NekoBackupMapper.SourceIdentity(it.id, it.name, it.lang, (it as? HttpSource)?.baseUrl)
         }
-        if (uri != null) {
+        if (uri != null && mergeStoreOn) {
+            // A title of several listings must be seen whole, with every record of its group: not in batches of a stream.
+            // What came with the metadata has no entries, so they are read here.
+            val entries = BackupDecoder(context).decodeEntries(
+                uri = uri,
+                onDamagedEntry = { e -> errors.add(Date() to "Damaged backup entry skipped: ${e.message}") },
+            ).toList()
+            restoreMangaBatch(entries, backupCategories, sourceIdentities)
+        } else if (uri != null) {
             BackupDecoder(context).decodeEntries(
                 uri = uri,
                 onDamagedEntry = { e -> errors.add(Date() to "Damaged backup entry skipped: ${e.message}") },
@@ -266,8 +347,20 @@ class BackupRestorer(
         sourceIdentities: List<NekoBackupMapper.SourceIdentity>,
     ) {
         val migration = NekoBackupMapper.migrate(batch, sourceIdentities)
-        errors.addAll(migration.warnings.map { Date() to it })
-        restoreAmount += migration.manga.size - batch.size
+        migration.warnings.map { Date() to it }.let {
+            errors.addAll(it)
+            warnings.addAll(it)
+        }
+        // Titles of several listings are written as they are; the rest goes on as before.
+        if (mergeStoreOn) {
+            val left = MergeBackup.forHandler(handler).restore(migration.manga, backupCategories, isSync) { title, e ->
+                errors.add(Date() to "$title: ${e.message}")
+            }
+            restoreAmount.addAndGet(left.size - batch.size)
+            restoreRecords(left, backupCategories)
+            return
+        }
+        restoreAmount.addAndGet(migration.manga.size - batch.size)
         mangaRestorer.sortByNew(migration.manga)
             .forEach {
                 coroutineContext.ensureActive()
@@ -280,9 +373,9 @@ class BackupRestorer(
                     errors.add(Date() to "${it.title} [$sourceName]: ${e.message}")
                 }
 
-                restoreProgress += 1
-                with(notifier) {
-                    showRestoreProgress(it.title, restoreProgress, restoreAmount, isSync)
+                val progress = restoreProgress.incrementAndGet()
+                notifier?.run {
+                    showRestoreProgress(it.title, progress, restoreAmount.get(), isSync)
                         // KMK -->
                         .show(Notifications.ID_RESTORE_PROGRESS)
                     // KMK <--
@@ -296,16 +389,16 @@ class BackupRestorer(
     ) = launch {
         ensureActive()
         preferenceRestorer.restoreApp(
-            preferences,
+            if (isSync) preferences.withoutTrackerLogins() else preferences,
             categories,
         )
 
-        restoreProgress += 1
-        with(notifier) {
+        val progress = restoreProgress.incrementAndGet()
+        notifier?.run {
             showRestoreProgress(
                 context.stringResource(MR.strings.app_settings),
-                restoreProgress,
-                restoreAmount,
+                progress,
+                restoreAmount.get(),
                 isSync,
             )
                 // KMK -->
@@ -318,12 +411,12 @@ class BackupRestorer(
         ensureActive()
         preferenceRestorer.restoreSource(preferences)
 
-        restoreProgress += 1
-        with(notifier) {
+        val progress = restoreProgress.incrementAndGet()
+        notifier?.run {
             showRestoreProgress(
                 context.stringResource(MR.strings.source_settings),
-                restoreProgress,
-                restoreAmount,
+                progress,
+                restoreAmount.get(),
                 isSync,
             )
                 // KMK -->
@@ -342,17 +435,23 @@ class BackupRestorer(
                 try {
                     extensionStoreRestorer(it)
                 } catch (e: Exception) {
-                    errors.add(Date() to "Error adding extension store: ${it.name} : ${e.message}")
+                    if (e is CancellationException) throw e
+                    // A sync error makes the next sync a full one, which cannot cure a rejected entry.
+                    if (isSync && e is ExtensionStoreRejectedException) {
+                        logcat(LogPriority.WARN) { "Skipped synced extension store: ${e.message}" }
+                    } else {
+                        errors.add(Date() to "Error adding extension store: ${it.name} : ${e.message}")
+                    }
                 }
 
-                restoreProgress += 1
+                val progress = restoreProgress.incrementAndGet()
                 // KMK -->
-                with(notifier) {
+                notifier?.run {
                     // KMK <--
                     showRestoreProgress(
                         context.stringResource(MR.strings.extensionStores),
-                        restoreProgress,
-                        restoreAmount,
+                        progress,
+                        restoreAmount.get(),
                         isSync,
                     )
                         // KMK -->

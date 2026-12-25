@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -15,22 +14,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.errnolink.tsuzuki.designsystem.Chip
 import dev.errnolink.tsuzuki.designsystem.ChipTone
-import dev.errnolink.tsuzuki.designsystem.GlassContext
-import dev.errnolink.tsuzuki.designsystem.GlassSurface
-import dev.errnolink.tsuzuki.designsystem.LiquidCard
-import dev.errnolink.tsuzuki.designsystem.Sun
-import dev.errnolink.tsuzuki.designsystem.ThemeAuto
+import dev.errnolink.tsuzuki.designsystem.MaterialSymbols
 import dev.errnolink.tsuzuki.designsystem.TsuzukiButton
 import dev.errnolink.tsuzuki.designsystem.TsuzukiButtonSize
 import dev.errnolink.tsuzuki.designsystem.TsuzukiButtonVariant
-import dev.errnolink.tsuzuki.designsystem.TsuzukiCorners
-import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
+import dev.errnolink.tsuzuki.ui.reader.stage.InStageCard
+import dev.errnolink.tsuzuki.ui.reader.stage.LocalCardInset
+import dev.errnolink.tsuzuki.ui.reader.stage.StageCard
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -39,46 +36,19 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
 /**
- * Floating Quick Lighting & Paper popover synced directly with [ReaderPreferences]:
+ * The card for light and colour, synced directly with [ReaderPreferences]:
  * - Brightness / Dim slider (`customBrightness` + `customBrightnessValue` in `-75..100`)
  * - Warmth slider (`colorFilter` + warm amber ARGB tint via [lightingWarmthColor])
  * - Quick toggle chips for Grayscale & Invert
- *
- * Presented inside Kasane [LiquidCard] pouring from the Lighting trigger when
- * [LocalReaderMorphSources] is provided.
  */
 @Composable
 internal fun ReaderLightingCard(
     visible: Boolean,
-    glass: GlassContext?,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
     preferences: ReaderPreferences = remember { Injekt.get() },
 ) {
-    val morphSources = LocalReaderMorphSources.current
-    if (morphSources != null) {
-        LiquidCard(
-            visible = visible,
-            source = morphSources.lighting,
-            onDismissRequest = onDismiss,
-            maxHeight = 360.dp,
-        ) {
-            ReaderLightingContent(
-                onDismiss = onDismiss,
-                preferences = preferences,
-            )
-        }
-    } else if (visible) {
-        GlassSurface(
-            context = glass,
-            modifier = modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(TsuzukiCorners.menu),
-        ) {
-            ReaderLightingContent(
-                onDismiss = onDismiss,
-                preferences = preferences,
-            )
-        }
+    InStageCard(StageCard.Light, visible, onDismiss) {
+        ReaderLightingContent(onDismiss, preferences)
     }
 }
 
@@ -111,7 +81,7 @@ private fun ReaderLightingContent(
         Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 14.dp + LocalCardInset.current),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
@@ -152,7 +122,7 @@ private fun ReaderLightingContent(
 
         // Brightness / Dim slider (-75 .. 100)
         LightingSliderRow(
-            icon = TsuzukiIcons.Sun,
+            icon = MaterialSymbols.LightMode,
             label = brightnessLabel,
             valueText = formatBrightnessLabel(effectiveBrightness, systemLabel),
             value = effectiveBrightness,
@@ -165,7 +135,7 @@ private fun ReaderLightingContent(
 
         // Warmth slider (0 .. 100%)
         LightingSliderRow(
-            icon = TsuzukiIcons.ThemeAuto,
+            icon = MaterialSymbols.Thermostat,
             label = warmthLabel,
             valueText = "$warmthPercent%",
             value = warmthPercent,
@@ -209,7 +179,7 @@ private fun ReaderLightingContent(
 
 @Composable
 private fun LightingSliderRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     valueText: String,
     value: Int,

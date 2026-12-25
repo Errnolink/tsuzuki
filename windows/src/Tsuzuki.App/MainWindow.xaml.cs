@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI;
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -17,6 +18,8 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<string, Func<FrameworkElement>> rootFactories = [];
     private Design.CommandPalette? palette;
     private (SyncChipState State, string Status) sync = (SyncChipState.Starting, "Starting sync");
+
+    private readonly Tsuzuki.Presentation.BackRoute route = new();
 
     public NavHost Nav { get; }
     public Next.Shell Shell { get; }
@@ -40,17 +43,29 @@ public sealed partial class MainWindow : Window
             AppWindow.SetIcon(icon);
         }
         SizeWindow();
+        ApplyStyle();
 
         Nav = new NavHost(PageHost);
-        Shell = new Next.Shell(this, AppTitleBar);
-        Grid.SetRow(Shell.Pane, 1);
-        Grid.SetColumn(Shell.Pane, 0);
-        Root.Children.Add(Shell.Pane);
+        Shell = new Next.Shell(this);
+        Grid.SetRowSpan(Shell.Pane, 2);
+        Root.Children.Insert(0, Shell.Pane);
         Nav.Changed += (_, _) =>
         {
-            AppTitleBar.IsBackButtonVisible = Nav.CanGoBack;
-            Shell.UpdateBreadcrumb(Nav);
+            if (Nav.CurrentRoot is { } root)
+            {
+                route.Visit(root);
+            }
+            Shell.Pane.Back.IsEnabled = Nav.CanGoBack || Nav.CurrentRoot != "home";
         };
+        Root.PreviewKeyDown += (_, e) => Reader.ReaderPage.TakeKey(e);
+        Root.KeyDown += (_, e) =>
+        {
+            if (e.Key == VirtualKey.Escape && !Ui.ReaderOpen)
+            {
+                e.Handled = StepBack();
+            }
+        };
+        Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnRootPointerPressed), true);
         Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         Root.KeyboardAccelerators.Add(Accelerator(VirtualKey.Left, VirtualKeyModifiers.Menu, () => _ = GoBackAsync()));
         Root.KeyboardAccelerators.Add(Accelerator(VirtualKey.F, VirtualKeyModifiers.Control, () =>
@@ -60,22 +75,27 @@ public sealed partial class MainWindow : Window
         }));
         Root.KeyboardAccelerators.Add(Accelerator(VirtualKey.K, VirtualKeyModifiers.Control, () =>
         {
-            palette ??= new Design.CommandPalette(this, PaletteHost);
-            if (!palette.IsOpen)
-            {
-                palette.Open(Shell.SearchText.Trim());
-                return;
-            }
-            palette.Toggle();
+            if (!Ui.ReaderOpen) OpenPalette(Shell.SearchText.Trim());
         }));
-        Root.SizeChanged += (_, e) => Shell.WindowWidthChanged(e.NewSize.Width);
-        InfoBarHost.SizeChanged += (_, _) => OffsetPagesForInfoBars();
-        ReaderHost.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
+        Root.SizeChanged += (_, e) =>
         {
-            var reading = ReaderHost.Visibility == Visibility.Visible;
-            InfoBarHost.Visibility = reading ? Visibility.Collapsed : Visibility.Visible;
-            Shell.Pane.Visibility = reading ? Visibility.Collapsed : Visibility.Visible;
-        });
+            Shell.WindowWidthChanged(e.NewSize.Width);
+            ApplyOverlays(e.NewSize.Width);
+        };
+        ContentLayer.SizeChanged += (_, e) => Shell.ContentWidthChanged(e.NewSize.Width);
+        InfoBarHost.SizeChanged += (_, _) => OffsetPagesForInfoBars();
+    }
+
+    private void ApplyStyle()
+    {
+        TitleRow.Height = new GridLength(0);
+        AppTitleBar.Height = Tz.Size.TitleBar;
+        InfoBarHost.Spacing = Tz.Space.Small;
+        SheetCard.MaxWidth = Tz.Measure.Sheet + 2 * Tz.Space.Section;
+        SheetCard.Padding = new Thickness(Tz.Space.Section);
+        SheetCard.CornerRadius = Tz.Radius("TzFloatingRadius");
+        ToastHost.Margin = new Thickness(0, 0, Tz.Space.Large, Tz.Space.Large);
+        ToastHost.Spacing = Tz.Space.Small;
     }
 
     public void OpenPalette(string text)
@@ -84,15 +104,11 @@ public sealed partial class MainWindow : Window
         palette.Open(text);
     }
 
-    public void RefreshTitle() => Shell.UpdateBreadcrumb(Nav);
-
     public void ShowBrowseSource(long sourceId) => Shell.Pane.SelectSource(sourceId);
 
     public SyncChipState SyncState => sync.State;
 
     public string SyncStatus => sync.Status;
-
-    public event EventHandler? SyncStatusChanged;
 
     internal void RaiseSearchChanged(string text) => SearchChanged?.Invoke(this, text);
 
@@ -121,14 +137,14 @@ public sealed partial class MainWindow : Window
         AppWindow.MoveAndResize(new RectInt32(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height));
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
-            presenter.PreferredMinimumWidth = (int)(940 * scale);
-            presenter.PreferredMinimumHeight = (int)(600 * scale);
+            presenter.PreferredMinimumWidth = (int)(640 * scale);
+            presenter.PreferredMinimumHeight = (int)(520 * scale);
         }
     }
 
     public void RestoreWindowBounds()
     {
-        if (Services.Settings.WindowWidth < 940 || Services.Settings.WindowHeight < 600)
+        if (Services.Settings.WindowWidth < 640 || Services.Settings.WindowHeight < 520)
         {
             return;
         }
@@ -174,16 +190,43 @@ public sealed partial class MainWindow : Window
 
     public Task GoBackAsync() => Nav.PopAsync();
 
-    private void OnTitleBarBack(TitleBar sender, object args) => _ = GoBackAsync();
+    public bool StepBack()
+    {
+        switch (route.Next(SheetOpen, Nav.CanGoBack))
+        {
+            case Tsuzuki.Presentation.BackStep.CloseSheet:
+                _ = CloseSheetAsync();
+                return true;
+            case Tsuzuki.Presentation.BackStep.CloseTitle:
+                _ = GoBackAsync();
+                return true;
+            case Tsuzuki.Presentation.BackStep.PreviousPage:
+                _ = NavigateRootAsync(route.Previous!);
+                return true;
+            default:
+                return false;
+        }
+    }
+
 
     private void OnRootPointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        var props = e.GetCurrentPoint(Root).Properties;
-        if (props.IsXButton1Pressed)
+        if (e.GetCurrentPoint(Root).Properties.PointerUpdateKind != PointerUpdateKind.XButton1Pressed)
         {
-            e.Handled = true;
-            _ = GoBackAsync();
+            return;
         }
+        // The reader closes itself on this press, and can already be gone from its layer when the press arrives here.
+        if (Ui.ReaderOpen || Controls.ItemsTree.FindAncestor<Reader.ReaderPage>(e.OriginalSource as DependencyObject) is not null)
+        {
+            return;
+        }
+        e.Handled = true;
+        if (palette is { IsOpen: true })
+        {
+            palette.Close(restore: true);
+            return;
+        }
+        StepBack();
     }
 
     public event EventHandler<string>? SearchChanged;
@@ -201,18 +244,30 @@ public sealed partial class MainWindow : Window
         PageHost.Margin = new Thickness(0, InfoBarHost.Children.Count == 0 ? 0 : InfoBarHost.ActualHeight + InfoBarHost.Margin.Top + 8, 0, 0);
     }
 
-    public void SetSyncState(SyncChipState state, string text, string description, string status)
+    private void ApplyOverlays(double windowWidth)
+    {
+        var narrow = Tsuzuki.Presentation.WindowClass.Classify(windowWidth) == Tsuzuki.Presentation.WidthClass.Narrow;
+        SheetCard.Margin = narrow ? new Thickness(Tz.Space.Large) : new Thickness(Tz.Space.Block);
+        var pad = Tz.Space.Page(Shell.ContentClass);
+        InfoBarHost.Margin = new Thickness(pad, Tz.Space.Large, pad, 0);
+    }
+
+    public void SetSyncState(SyncChipState state, string description, string status)
     {
         sync = (state, status);
-        SyncStatusChanged?.Invoke(this, EventArgs.Empty);
-        Shell.SetSync(state, text, description, status);
+        Shell.Pane.SetStatus(state, status, description);
     }
 
     public void SetTheme(ElementTheme theme)
     {
         Root.RequestedTheme = theme;
-        var dark = theme == ElementTheme.Dark || (theme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Dark);
+        SetCaptionContrast(theme == ElementTheme.Dark || (theme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Dark));
+    }
+
+    internal void SetCaptionContrast(bool dark)
+    {
         AppWindow.TitleBar.ButtonForegroundColor = dark ? Colors.White : Colors.Black;
+        AppWindow.TitleBar.ButtonInactiveForegroundColor = dark ? Colors.LightGray : Colors.DimGray;
         AppWindow.TitleBar.ButtonHoverBackgroundColor = dark ? Windows.UI.Color.FromArgb(24, 255, 255, 255) : Windows.UI.Color.FromArgb(18, 0, 0, 0);
     }
 
@@ -222,10 +277,14 @@ public sealed partial class MainWindow : Window
         SetTitleBar(dragArea);
     }
 
+    // Leaves the right end of the drag area free for a button a page shows there.
+    public void ReserveTitleBar(double right) => AppTitleBar.Margin = new Thickness(0, 0, right, 0);
+
     public void RestoreTitleBar()
     {
         AppTitleBar.Visibility = Visibility.Visible;
         SetTitleBar(AppTitleBar);
+        SetCaptionContrast(Root.ActualTheme == ElementTheme.Dark);
     }
 
     public void BringToFront()
@@ -238,11 +297,13 @@ public sealed partial class MainWindow : Window
         Activate();
     }
 
+    public bool PaletteOpen => palette is { IsOpen: true };
+
     public bool SheetOpen => SheetHost.Visibility == Visibility.Visible;
 
     public void ShowSheet(FrameworkElement content)
     {
-        SheetCard.Child = content;
+        SheetCard.Child = new ScrollViewer { Content = content, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, IsTabStop = false };
         SheetHost.Visibility = Visibility.Visible;
         SheetScrim.Tapped -= OnScrimTapped;
         SheetScrim.Tapped += OnScrimTapped;
@@ -253,13 +314,12 @@ public sealed partial class MainWindow : Window
         AppTitleBar.Opacity = 0.25;
         Motion.VisualOf(AppTitleBar).StartAnimation("Opacity", Motion.Scalar(c, 1f, 0.25f, Motion.Medium1, Curve.StandardDecelerate));
         SheetCard.UpdateLayout();
-        card.CenterPoint = new System.Numerics.Vector3((float)SheetCard.ActualWidth / 2, (float)SheetCard.ActualHeight / 2, 0);
         card.Properties.InsertVector3("Translation", System.Numerics.Vector3.Zero);
         scrim.StartAnimation("Opacity", Motion.Scalar(c, 0, 1, Motion.Medium1, Curve.StandardDecelerate));
-        card.StartAnimation("Opacity", Motion.Scalar(c, 0, 1, Motion.Short4, Curve.StandardDecelerate));
+        card.StartAnimation("Opacity", Motion.Scalar(c, 0, 1, Motion.Medium1, Curve.StandardDecelerate));
         if (!Motion.Reduced)
         {
-            card.StartAnimation("Scale", Motion.Vector3(c, new(0.94f, 0.94f, 1), System.Numerics.Vector3.One, Motion.Medium4, Curve.EmphasizedDecelerate));
+            card.StartAnimation("Translation", Motion.Vector3(c, new System.Numerics.Vector3(0, 24, 0), System.Numerics.Vector3.Zero, Motion.Medium1, Curve.EmphasizedDecelerate));
         }
         SheetCard.KeyDown -= OnSheetKey;
         SheetCard.KeyDown += OnSheetKey;
@@ -335,7 +395,7 @@ public sealed partial class MainWindow : Window
 
         if (shouldDismiss)
         {
-            _ = CloseSheetAsync();
+            _ = CloseSheetAsync((float)sheetCurrentOffset);
         }
         else
         {
@@ -357,7 +417,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    public async Task CloseSheetAsync()
+    public async Task CloseSheetAsync(float fromY = 0)
     {
         if (!SheetOpen)
         {
@@ -366,14 +426,15 @@ public sealed partial class MainWindow : Window
         var card = Motion.VisualOf(SheetCard);
         var scrim = Motion.VisualOf(SheetScrim);
         var c = card.Compositor;
+        var exit = Motion.Reduced ? Motion.Short2 : Motion.Medium0;
         await Motion.Run(c, _ =>
         {
-            scrim.StartAnimation("Opacity", Motion.Scalar(c, 1, 0, Motion.Short4, Curve.StandardAccelerate));
-            card.StartAnimation("Opacity", Motion.Scalar(c, 1, 0, Motion.Short3, Curve.StandardAccelerate));
-            Motion.VisualOf(AppTitleBar).StartAnimation("Opacity", Motion.Scalar(c, 0.25f, 1f, Motion.Short4, Curve.StandardAccelerate));
+            scrim.StartAnimation("Opacity", Motion.Scalar(c, (float)SheetScrim.Opacity, 0, exit, Curve.StandardAccelerate));
+            card.StartAnimation("Opacity", Motion.Scalar(c, 1, 0, exit, Curve.StandardAccelerate));
+            Motion.VisualOf(AppTitleBar).StartAnimation("Opacity", Motion.Scalar(c, 0.25f, 1f, exit, Curve.StandardAccelerate));
             if (!Motion.Reduced)
             {
-                card.StartAnimation("Scale", Motion.Vector3(c, System.Numerics.Vector3.One, new(0.97f, 0.97f, 1), Motion.Short4, Curve.EmphasizedAccelerate));
+                card.StartAnimation("Translation", Motion.Vector3(c, new System.Numerics.Vector3(0, fromY, 0), new System.Numerics.Vector3(0, fromY + 16, 0), exit, Curve.StandardAccelerate));
             }
         });
         SheetHost.Visibility = Visibility.Collapsed;

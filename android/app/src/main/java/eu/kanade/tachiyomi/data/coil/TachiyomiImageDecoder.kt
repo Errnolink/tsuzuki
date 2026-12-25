@@ -101,7 +101,15 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
         )
     }
 
-    class Factory : Decoder.Factory {
+    class Factory internal constructor(
+        private val detectImageType: (java.io.InputStream) -> ImageUtil.ImageType?,
+        private val detectCoverArchive: (java.io.InputStream) -> Boolean,
+    ) : Decoder.Factory {
+
+        constructor() : this(
+            detectImageType = ImageUtil::findImageType,
+            detectCoverArchive = CbzCrypto::detectCoverImageArchive,
+        )
 
         override fun create(result: SourceFetchResult, options: Options, imageLoader: ImageLoader): Decoder? {
             return if (options.customDecoder || isApplicable(result.source.source())) {
@@ -111,19 +119,21 @@ class TachiyomiImageDecoder(private val resources: ImageSource, private val opti
             }
         }
 
-        private fun isApplicable(source: BufferedSource): Boolean {
-            val type = source.peek().inputStream().buffered().use { stream ->
-                ImageUtil.findImageType(stream)
+        internal fun isApplicable(source: BufferedSource): Boolean {
+            val type = source.peek().inputStream().use { stream ->
+                detectImageType(stream)
+            }
+            if (type != null) {
+                return when (type) {
+                    ImageUtil.ImageType.AVIF, ImageUtil.ImageType.JXL, ImageUtil.ImageType.HEIF -> true
+                    else -> false
+                }
             }
             // SY -->
-            source.peek().inputStream().use { stream ->
-                if (CbzCrypto.detectCoverImageArchive(stream)) return true
+            return source.peek().inputStream().use { stream ->
+                detectCoverArchive(stream)
             }
             // SY <--
-            return when (type) {
-                ImageUtil.ImageType.AVIF, ImageUtil.ImageType.JXL, ImageUtil.ImageType.HEIF -> true
-                else -> false
-            }
         }
 
         override fun equals(other: Any?) = other is Factory

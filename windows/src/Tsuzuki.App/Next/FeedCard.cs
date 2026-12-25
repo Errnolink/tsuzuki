@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Tsuzuki.App.Controls;
+using Tsuzuki.App.Design;
 using Tsuzuki.App.Navigation;
 
 namespace Tsuzuki.App.Next;
@@ -20,6 +21,8 @@ public sealed record FeedCardItem(
     IReadOnlyList<long> UnreadChapterIds,
     bool Read)
 {
+    public long CoverSource { get; init; } = Source;
+
     public string Signature =>
         $"{MangaId}|{Title}|{ThumbnailUrl}|{Merged}|{UnreadCount}|{Read}|{string.Join(";", Chips.Select(c => c.Label + (c.Clickable ? "!" : "")))}|{string.Join(";", UnreadChapterIds)}";
 
@@ -30,44 +33,50 @@ public sealed partial class FeedCard : Button
 {
     private const long MangaDexSource = 2499283573021220255;
 
-    private static readonly FontFamily Symbols = (FontFamily)Application.Current.Resources["SymbolThemeFontFamily"];
+    private static readonly FontFamily Symbols = (FontFamily)Application.Current.Resources["TzIconFont"];
 
     private readonly CoverImage cover = new() { DecodeWidth = 96 };
     private readonly Border coverFrame;
     private readonly TextBlock title = new()
     {
-        Style = StyleOf("BodyStrongTextBlockStyle"),
-        FontSize = 14,
+        Style = StyleOf("TzBodyStrong"),
+        FontSize = Tz.Type.Body,
         TextTrimming = TextTrimming.CharacterEllipsis,
         MaxLines = 1,
     };
-    private readonly WrapPanel chips = new() { HorizontalSpacing = 6, VerticalSpacing = 6, Margin = new Thickness(0, 6, 0, 0) };
+    private readonly WrapPanel chips = new() { HorizontalSpacing = Tz.Space.Compact, VerticalSpacing = Tz.Space.Compact, Margin = new Thickness(0, Tz.Space.Compact, 0, 0) };
     private readonly Border badge = new()
     {
         Background = Brush("AccentFillColorDefaultBrush"),
-        CornerRadius = new CornerRadius(9),
-        Padding = new Thickness(7, 2, 7, 3),
+        CornerRadius = Design.Tz.Radius("TzPillRadius"),
+        Padding = new Thickness(Tz.Space.Compact, 0, Tz.Space.Compact, 0),
+        Height = Tz.Size.Badge,
+        MinWidth = Tz.Size.Badge,
         HorizontalAlignment = HorizontalAlignment.Right,
     };
     private readonly TextBlock badgeText = new()
     {
-        Style = StyleOf("CaptionTextBlockStyle"),
-        FontSize = 11,
+        Style = StyleOf("TzCaption"),
+        FontSize = Tz.Type.Micro,
         FontWeight = Microsoft.UI.Text.FontWeights.Bold,
         Foreground = Brush("TextOnAccentFillColorPrimaryBrush"),
+        LineHeight = 0,
+        LineStackingStrategy = LineStackingStrategy.MaxHeight,
         TextLineBounds = Microsoft.UI.Xaml.TextLineBounds.Tight,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
     };
     private readonly Border tag = new()
     {
-        Background = Brush("TzChipBackground"),
-        CornerRadius = new CornerRadius(4),
-        Padding = new Thickness(6, 1, 6, 2),
+        Background = Brush("TzTonalFill"),
+        CornerRadius = Design.Tz.Radius("TzControlRadius"),
+        Padding = new Thickness(Tz.Space.Compact, Tz.Space.Hairline, Tz.Space.Compact, Tz.Space.Tiny),
         HorizontalAlignment = HorizontalAlignment.Right,
     };
     private readonly TextBlock tagText = new()
     {
-        Style = StyleOf("CaptionTextBlockStyle"),
-        FontSize = 10,
+        Style = StyleOf("TzCaption"),
+        FontSize = Tz.Type.Micro,
         FontWeight = Microsoft.UI.Text.FontWeights.Bold,
         Foreground = Brush("TextFillColorSecondaryBrush"),
     };
@@ -75,31 +84,31 @@ public sealed partial class FeedCard : Button
 
     public FeedCard()
     {
-        CornerRadius = new CornerRadius(12);
-        Padding = new Thickness(12, 8, 12, 9);
+        CornerRadius = Design.Tz.Radius("TzCardRadius");
+        Padding = new Thickness(Tz.Space.Medium, Tz.Space.Small, Tz.Space.Medium, Tz.Space.Small);
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         HorizontalAlignment = HorizontalAlignment.Stretch;
-        Resources["ButtonBackground"] = Brush("CardBackgroundFillColorDefaultBrush");
+        Resources["ButtonBackground"] = Brush("TzCardBackground");
         Resources["ButtonBackgroundPointerOver"] = Brush("CardBackgroundFillColorSecondaryBrush");
         Resources["ButtonBackgroundPressed"] = Brush("CardBackgroundFillColorSecondaryBrush");
         Resources["ButtonBorderBrush"] = Brush("CardStrokeColorDefaultBrush");
         Resources["ButtonBorderBrushPointerOver"] = Brush("CardStrokeColorDefaultBrush");
         Resources["ButtonBorderBrushPressed"] = Brush("CardStrokeColorDefaultBrush");
-        BorderThickness = new Thickness(1);
+        BorderThickness = new Thickness(Tz.Space.Hairline);
 
         badge.Child = badgeText;
         tag.Child = tagText;
         coverFrame = new Border
         {
-            Width = 56,
-            Height = 80,
-            CornerRadius = new CornerRadius(6),
+            Width = Tz.Layout.RowCover,
+            Height = Tz.Layout.RowCoverHeight,
+            CornerRadius = Design.Tz.Radius("TzCoverRadius"),
             BorderBrush = Brush("CardStrokeColorDefaultBrush"),
-            BorderThickness = new Thickness(1),
-            Background = Brush("CardBackgroundFillColorDefaultBrush"),
+            BorderThickness = new Thickness(Tz.Space.Hairline),
+            Background = Brush("TzCardBackground"),
             Child = cover,
         };
-        cover.Stretch = Stretch.UniformToFill;
+        cover.Stretch = Stretch.Uniform;
 
         var main = new StackPanel();
         main.Children.Add(title);
@@ -108,12 +117,12 @@ public sealed partial class FeedCard : Button
         var right = new StackPanel
         {
             VerticalAlignment = VerticalAlignment.Center,
-            Spacing = 8,
+            Spacing = Tz.Space.Small,
         };
         right.Children.Add(badge);
         right.Children.Add(tag);
 
-        var grid = new Grid { ColumnSpacing = 14 };
+        var grid = new Grid { ColumnSpacing = Tz.Space.Medium };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -143,7 +152,7 @@ public sealed partial class FeedCard : Button
     public void Bind(FeedCardItem item)
     {
         Item = item;
-        cover.SourceId = item.Source;
+        cover.SourceId = item.CoverSource;
         if (cover.Url != item.ThumbnailUrl)
         {
             cover.Url = item.ThumbnailUrl;
@@ -156,7 +165,7 @@ public sealed partial class FeedCard : Button
         ToolTipService.SetToolTip(title, item.Title);
         Opacity = item.Read ? 0.5 : 1;
         badgeText.Text = item.UnreadCount > 999 ? "999+" : item.UnreadCount.ToString();
-        badge.Visibility = item.UnreadCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        badge.Visibility = item.UnreadCount > 1 ? Visibility.Visible : Visibility.Collapsed;
         tag.Visibility = item.Read || (!item.Merged && item.Source != MangaDexSource) ? Visibility.Collapsed : Visibility.Visible;
         tagText.Text = item.Merged ? "Merged" : "MD";
         AutomationProperties.SetName(this, item.AccessibleName);
@@ -175,16 +184,18 @@ public sealed partial class FeedCard : Button
             var label = new TextBlock
             {
                 Text = chip.Label,
-                Style = StyleOf("CaptionTextBlockStyle"),
-                FontSize = 12,
+                Style = StyleOf("TzCaption"),
+                FontSize = Tz.Type.Caption,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                LineHeight = 0,
+                LineStackingStrategy = LineStackingStrategy.MaxHeight,
                 TextLineBounds = Microsoft.UI.Xaml.TextLineBounds.Tight,
             };
             var button = new Button
             {
                 Content = label,
-                Padding = new Thickness(8, 2, 8, 4),
-                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(Tz.Space.Small, Tz.Space.Tiny, Tz.Space.Small, Tz.Space.XSmall),
+                CornerRadius = Design.Tz.Radius("TzPillRadius"),
                 MinWidth = 0,
                 MinHeight = 0,
             };
@@ -194,7 +205,7 @@ public sealed partial class FeedCard : Button
                 button.BorderBrush = Brush("TzAccentSoft");
                 button.Foreground = Brush("TzAccent");
                 var captured = chip;
-                button.Click += (_, _) => ChipInvoked?.Invoke(this, (item, captured, button));
+                button.Click += (_, _) => ChipInvoked?.Invoke(this, (item, captured, ChipSource(button)));
                 AutomationProperties.SetName(button, $"Read {chip.Label} of {item.Title}");
             }
             else
@@ -216,6 +227,8 @@ public sealed partial class FeedCard : Button
         OpenDetails?.Invoke(this, Item);
     }
 
+    private FrameworkElement ChipSource(FrameworkElement chip) => ContainerTransform.IsShown(coverFrame) ? coverFrame : chip;
+
     private void FillMenu(MenuFlyout menu)
     {
         menu.Items.Clear();
@@ -225,11 +238,11 @@ public sealed partial class FeedCard : Button
         }
         if (item.UnreadChapterIds.Count > 0)
         {
-            var mark = new MenuFlyoutItem { Text = "Mark read", Icon = new FontIcon { Glyph = "\uE73E", FontFamily = Symbols } };
+            var mark = new MenuFlyoutItem { Text = "Mark read", Icon = new FontIcon { Glyph = Icons.Check, FontFamily = Symbols } };
             mark.Click += (_, _) => MarkRead?.Invoke(this, item);
             menu.Items.Add(mark);
         }
-        var details = new MenuFlyoutItem { Text = "Open details", Icon = new FontIcon { Glyph = "\uE946", FontFamily = Symbols } };
+        var details = new MenuFlyoutItem { Text = "Open details", Icon = new FontIcon { Glyph = Icons.Info, FontFamily = Symbols } };
         details.Click += (_, _) => OpenDetails?.Invoke(this, item);
         menu.Items.Add(details);
     }

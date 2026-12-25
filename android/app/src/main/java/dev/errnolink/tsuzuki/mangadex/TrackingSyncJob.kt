@@ -3,7 +3,6 @@ package dev.errnolink.tsuzuki.mangadex
 
 import android.content.Context
 import android.content.pm.ServiceInfo
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -16,6 +15,8 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import dev.errnolink.tsuzuki.work.holdOnLowBattery
+import dev.errnolink.tsuzuki.work.isHeldByLowBattery
 import eu.kanade.domain.track.interactor.RefreshTracks
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.tachiyomi.R
@@ -40,6 +41,7 @@ class TrackingSyncJob(context: Context, params: WorkerParameters) : CoroutineWor
     private var failed = 0
 
     override suspend fun doWork(): Result {
+        if (isHeldByLowBattery()) return Result.retry()
         if (tags.contains(PERIODIC_NAME) && !Injekt.get<TrackPreferences>().autoRefreshTrackingMetadata().get()) {
             applicationContext.workManager.cancelUniqueWork(PERIODIC_NAME)
             return Result.success()
@@ -90,7 +92,7 @@ class TrackingSyncJob(context: Context, params: WorkerParameters) : CoroutineWor
             .setOnlyAlertOnce(true)
             .addAction(0, "Cancel", applicationContext.workManager.createCancelPendingIntent(id))
             .build(),
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
+        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
     )
 
     companion object {
@@ -125,15 +127,11 @@ class TrackingSyncJob(context: Context, params: WorkerParameters) : CoroutineWor
             }
             context.workManager.enqueueUniquePeriodicWork(
                 PERIODIC_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 PeriodicWorkRequestBuilder<TrackingSyncJob>(24, TimeUnit.HOURS)
                     .addTag(PERIODIC_NAME)
-                    .setConstraints(
-                        Constraints(
-                            requiredNetworkType = NetworkType.CONNECTED,
-                            requiresBatteryNotLow = true,
-                        ),
-                    )
+                    .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))
+                    .holdOnLowBattery()
                     .build(),
             )
         }

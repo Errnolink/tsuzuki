@@ -58,6 +58,9 @@ public sealed partial class ReaderPage : UserControl
     private DateTime lastWheelTurn;
     private double stripWheelTarget;
     private DateTimeOffset lastStripWheelAt;
+    private double stripZoom = 1;
+    private bool stripPlaced;
+    private int stripPlacing;
     private long lastTurnMs;
     private int pendingSaveIndex = -1;
     private long pendingSaveChapter = -1;
@@ -83,7 +86,7 @@ public sealed partial class ReaderPage : UserControl
         chromeTimer.IsRepeating = false;
         chromeTimer.Tick += (_, _) =>
         {
-            if (!DevHarness.Active && AutoHideEnabled && !pointerOverChrome && !ExplorerOpen && !ActiveSlider.FocusState.HasFlag(FocusState.Pointer))
+            if (!DevHarness.Active && AutoHideEnabled && !pointerOverChrome && !scrubbing && !ExplorerOpen && !ActiveSlider.FocusState.HasFlag(FocusState.Pointer))
             {
                 SetChrome(false);
             }
@@ -105,15 +108,15 @@ public sealed partial class ReaderPage : UserControl
         autoTimer.Tick += (_, _) => AutoScrollTick();
         autoMarker = new Border
         {
-            Width = 30,
-            Height = 30,
-            CornerRadius = new CornerRadius(15),
-            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(230, 0, 0, 0)),
-            BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(140, 255, 255, 255)),
-            BorderThickness = new Thickness(1),
+            Width = Tz.Size.ControlSmall,
+            Height = Tz.Size.ControlSmall,
+            CornerRadius = Tz.Radius("TzPillRadius"),
+            Background = Design.Theme.Brush("TzOnImageScrim"),
+            BorderBrush = Design.Theme.Brush("TzOnImageStroke"),
+            BorderThickness = new Thickness(Tz.Space.Hairline),
             Opacity = 0.85,
             IsHitTestVisible = false,
-            Child = new FontIcon { Glyph = "\uEC8F", FontSize = 14 },
+            Child = new FontIcon { Glyph = Icons.MoveVertical, FontFamily = (FontFamily)Application.Current.Resources["TzIconFont"], FontSize = Tz.Icon.Medium },
         };
         ToolTipService.SetToolTip(autoMarker, "Auto-scroll: move the mouse above or below to scroll; middle-click or Esc to stop");
         Root.Children.Add(autoMarker);
@@ -127,6 +130,10 @@ public sealed partial class ReaderPage : UserControl
         GoToInput.BeforeTextChanging += (_, e) => e.Cancel = e.NewText.Any(c => !char.IsAsciiDigit(c) && c != '/' && c != ' ');
 
         BuildNextChrome();
+        if (AutoHideEnabled)
+        {
+            StartWithoutControls();
+        }
         foreach (var bar in new FrameworkElement[] { ChromeTop, ChromeBottom })
         {
             bar.PointerEntered += (_, _) => pointerOverChrome = true;
@@ -137,8 +144,15 @@ public sealed partial class ReaderPage : UserControl
         Root.DoubleTapped += OnDoubleTapped;
         PagedScroll.AddHandler(PointerWheelChangedEvent, new PointerEventHandler(OnPagedWheel), true);
         StripScroll.ViewChanged += (_, _) => OnStripScrolled();
-        Root.SizeChanged += (_, _) => LayoutPaged();
+        StripScroll.ZoomCompleted += (_, _) => KeepStripZoom();
+        Root.SizeChanged += (_, _) =>
+        {
+            LayoutPaged();
+            StepStage(animate: false);
+        };
+        ChromeBottom.SizeChanged += (_, _) => StepStage(animate: false);
         KeyDown += OnKeyDown;
+        PreviewKeyDown += OnPreviewKeyDown;
         Root.PointerPressed += (_, e) =>
         {
             transition?.Cancel();
@@ -162,7 +176,10 @@ public sealed partial class ReaderPage : UserControl
         UpdateStripWheelOwnership();
     }
 
-    public static Task CloseCurrentAsync() => current?.CloseAsync(animate: false) ?? Task.CompletedTask;
+    private Control? cameFrom;
+    private FocusState cameWith;
+
+    public static Task CloseCurrentAsync(bool animate = false) => current?.CloseAsync(animate) ?? Task.CompletedTask;
 
     public static async Task OpenAsync(long mangaId, long chapterId, int page, TransitionOrigin from)
     {
@@ -172,21 +189,27 @@ public sealed partial class ReaderPage : UserControl
         }
         var window = App.MainWindow;
         var reader = new ReaderPage(mangaId) { origin = from };
+        if (FocusManager.GetFocusedElement(window.Content.XamlRoot) is Control { IsLoaded: true } focused)
+        {
+            reader.cameFrom = focused;
+            reader.cameWith = focused.FocusState;
+        }
         current = reader;
         window.ReaderLayer.Children.Clear();
         window.ReaderLayer.Children.Add(reader);
         window.ReaderLayer.Visibility = Visibility.Visible;
         reader.UpdateLayout();
         window.EnterReaderTitleBar(reader.ActiveDragArea);
+        window.SetCaptionContrast(reader.chromeVisible || Services.Settings.ReaderBackground != "white");
         reader.Focus(FocusState.Programmatic);
-        var reveal = reader.RevealAsync();
+        var reveal = reader.revealing = reader.RevealAsync();
         var load = reader.InitializeAsync(chapterId, page);
         await Task.WhenAll(reveal, load);
         reader.ShowHintOnce();
         reader.chromeTimer.Start();
     }
 
-    private static Task<ReaderProfiles> ProfilesAsync() =>
+    internal static Task<ReaderProfiles> ProfilesAsync() =>
         profilesLoad ??= Task.Run(() => ReaderProfiles.Load(Path.Combine(DevHarness.ResolvePaths().Root, "reader-profiles.json")));
 
     private static ReaderProfile DefaultProfile() => new(
@@ -213,6 +236,7 @@ public sealed partial class ReaderPage : UserControl
         rightToLeft = profile.RightToLeft;
         fit = profile.Fit;
         spreadOffset = profile.SpreadOffset;
+        stripZoom = Tsuzuki.Presentation.StripZoom.Usable(profile.StripZoom);
         spreadPlanner = null;
         UpdateStripWheelOwnership();
         ApplyNextState();
@@ -220,7 +244,7 @@ public sealed partial class ReaderPage : UserControl
 
     private void RememberProfile()
     {
-        var profile = new ReaderProfile(layout, rightToLeft, fit, spreadOffset);
+        var profile = new ReaderProfile(layout, rightToLeft, fit, spreadOffset, stripZoom);
         var id = mangaId;
         _ = Log.Guard("reader profile", async () =>
         {
@@ -242,8 +266,8 @@ public sealed partial class ReaderPage : UserControl
         Services.Settings.ReaderHintsShown = true;
         Services.Settings.Save();
         HintText.Text = layout == ReaderLayout.Strip
-            ? "Scroll to read · [ ] switch chapters · ? shows every shortcut"
-            : "← → or click the page edges to turn · scroll wheel pages · ? shows every shortcut";
+            ? "Scroll to read. Use [ and ] to switch chapters. Press ? for shortcuts."
+            : "← → or click the page edges to turn. Press ? for shortcuts.";
         HintBar.Visibility = Visibility.Visible;
         var visual = Motion.VisualOf(HintBar);
         var compositor = visual.Compositor;
@@ -284,7 +308,7 @@ public sealed partial class ReaderPage : UserControl
         await ContainerTransform.Fade(this, opening: true, BeginTransition());
     }
 
-    private HeroParts RevealParts() => new([], [ChromeTop, ChromeBottom, PagedScroll, StripScroll]);
+    private HeroParts RevealParts() => new([], chromeVisible ? [Ground, ChromeTop, ChromeBottom, PagedScroll, StripScroll] : [Ground, PagedScroll, StripScroll]);
 
     private async Task InitializeAsync(long chapterId, int page)
     {
@@ -308,12 +332,16 @@ public sealed partial class ReaderPage : UserControl
         }
         var saved = store.Get(mangaId);
         var profile = saved ?? DefaultProfile();
-        if (saved is null && !Services.Settings.ReaderModeChosen && manga is not null
-            && manga.Genres.Any(g => g.Equals("Long Strip", StringComparison.OrdinalIgnoreCase) || g.Equals("Web Comic", StringComparison.OrdinalIgnoreCase)))
+        if (saved is null && manga is not null && StripTitles.Matches(manga.Genres, engine.Sources.DisplayName(manga.Source)))
         {
             profile = profile with { Layout = ReaderLayout.Strip };
         }
-        if (DevHarness.Current is { Mode: { } forced, ReaderManga: { } harnessManga } && harnessManga == mangaId)
+        if (DevHarness.Current?.RenderOutput is not null)
+        {
+            // RenderRun selects the layout for each shot. Keep saved zoom and direction.
+            profile = profile with { Layout = LayoutOf(Services.Settings.ReaderMode) };
+        }
+        else if (DevHarness.Current is { Mode: { } forced, ReaderManga: { } harnessManga } && harnessManga == mangaId)
         {
             profile = profile with { Layout = LayoutOf(forced) };
         }
@@ -365,7 +393,7 @@ public sealed partial class ReaderPage : UserControl
     private async Task LoadChapterCoreAsync(Tsuzuki.Core.Engine engine, long chapterId, int page, int my, CancellationToken ct)
     {
         Message.Visibility = Visibility.Collapsed;
-        EndCard.Visibility = Visibility.Collapsed;
+        HideEndCard();
         pages = [];
         _ = SpinWhileAsync(() => my == generation && loadingChapter);
         chapter = await engine.Library.GetChapterAsync(chapterId);
@@ -399,7 +427,15 @@ public sealed partial class ReaderPage : UserControl
         if (source is null && downloaded is null)
         {
             ClearChapter();
-            ShowMessage("This chapter reads on your phone", $"{engine.Sources.DisplayName(chapter.Source)} isn't available on Windows yet.", null, null);
+            var missing = chapter.Source;
+            var (title, body) = MissingSource.Describe(engine, missing);
+            ShowMessage(title, body, MissingSource.CanOffer(missing) ? "Get extension" : null, () => _ = Log.Guard("reader-missing-source", async () =>
+            {
+                if (await MissingSource.OfferAsync(missing))
+                {
+                    RetryChapter(chapterId, page);
+                }
+            }));
             return;
         }
         IReadOnlyList<PageRef> list;
@@ -427,8 +463,8 @@ public sealed partial class ReaderPage : UserControl
             return;
         }
         pages = list;
-        ResetThumbnails();
         spreadPlanner = null;
+        ResetThumbnails();
         index = Math.Clamp(page, 0, pages.Count - 1);
         suppressSlider = true;
         ActiveSlider.Minimum = 1;
@@ -466,7 +502,7 @@ public sealed partial class ReaderPage : UserControl
     private static string ChapterTitle(ChapterRow c)
     {
         var number = c.ChapterNumber >= 0 ? "Chapter " + Format.ChapterNumber(c.ChapterNumber) : c.Name;
-        return c.Scanlator is null ? number : $"{number} · {c.Scanlator}";
+        return c.Scanlator is null ? number : $"{number}, {c.Scanlator}";
     }
 
     private async Task SpinWhileAsync(Func<bool> waiting)
@@ -526,7 +562,7 @@ public sealed partial class ReaderPage : UserControl
             }
             if (page.Landscape)
             {
-                landscapePages.Add(i);
+                NoticeLandscape(i);
             }
             if (!decoded.TryAdd(i, page))
             {
@@ -661,12 +697,12 @@ public sealed partial class ReaderPage : UserControl
 
     private void ClearSpread()
     {
+        ClearNeighbours();
         PageLeft.Source = null;
         PageRight.Source = null;
         PageLeft.Tag = null;
         PageRight.Tag = null;
         PageRight.Visibility = Visibility.Collapsed;
-        Spine.Visibility = Visibility.Collapsed;
     }
 
     private void ClearChapter()
@@ -682,6 +718,7 @@ public sealed partial class ReaderPage : UserControl
     private void ShowPaged()
     {
         StripScroll.Visibility = Visibility.Collapsed;
+        stripPlaced = false;
         PagedScroll.Visibility = Visibility.Visible;
     }
 
@@ -762,15 +799,14 @@ public sealed partial class ReaderPage : UserControl
             PageRight.Source = right.Slices[0].Source;
             PageRight.Tag = right;
             PageRight.Visibility = Visibility.Visible;
-            Spine.Visibility = Visibility.Visible;
         }
         else
         {
             PageRight.Source = null;
             PageRight.Tag = null;
             PageRight.Visibility = Visibility.Collapsed;
-            Spine.Visibility = Visibility.Collapsed;
         }
+        ClearNeighbours();
         DisposeRetired();
         LayoutPaged();
         PagedScroll.ZoomTo(1, null, new ScrollingZoomOptions(ScrollingAnimationMode.Disabled));
@@ -790,11 +826,12 @@ public sealed partial class ReaderPage : UserControl
         var shownLast = second ?? first;
         UpdatePageLabels(first, second);
         QueueProgress(shownLast);
-        EndCard.Visibility = Visibility.Collapsed;
+        HideEndCard();
 
         var keepFrom = first - 2;
         var keepTo = shownLast + 4;
         Evict(k => k >= keepFrom && k <= keepTo);
+        _ = Log.Guard("reader neighbours", ShowNeighboursAsync);
         engine.Pages.Prefetch(PageRequests(shownLast + 1, 3));
         for (var ahead = shownLast + 1; ahead <= Math.Min(pages.Count - 1, shownLast + 2); ahead++)
         {
@@ -809,6 +846,8 @@ public sealed partial class ReaderPage : UserControl
             PrefetchNextChapter();
         }
     }
+
+    private const double SeamTuck = 2;
 
     private void LayoutPaged()
     {
@@ -826,21 +865,26 @@ public sealed partial class ReaderPage : UserControl
             PageFit.Original => left.SourceHeight / (XamlRoot?.RasterizationScale ?? 1),
             _ => Math.Min(vh, vw / totalAspectWidth),
         };
+        var tuck = right is null ? 0 : SeamTuck / (XamlRoot?.RasterizationScale ?? 1);
         PageLeft.Height = height;
-        PageLeft.Width = height / left.Aspect;
+        PageLeft.Width = height / left.Aspect + tuck;
+        PageLeft.Margin = new Thickness(0, 0, -tuck, 0);
         if (right is not null)
         {
             PageRight.Height = height;
             PageRight.Width = height / right.Aspect;
         }
-        var contentWidth = PageLeft.Width + (right is null ? 0 : PageRight.Width);
+        var contentWidth = PageLeft.Width - tuck + (right is null ? 0 : PageRight.Width);
         PagedContent.Width = Math.Max(vw, contentWidth);
         PagedContent.Height = Math.Max(vh, height);
+        PlaceNeighbours();
     }
 
     private void UpdatePageLabels(int first, int? second)
     {
+        suppressSlider = true;
         ActiveSlider.Value = first + 1;
+        suppressSlider = false;
         UpdateThumbPosition(first, second);
     }
 
@@ -849,6 +893,16 @@ public sealed partial class ReaderPage : UserControl
         var position = CurrentGroupIndex();
         nextPrev!.IsEnabled = position > 0;
         nextNext!.IsEnabled = position >= 0 && position < session.Ascending.Count - 1;
+        DescribeChapterButton(nextPrev!, -1, "Previous chapter");
+        DescribeChapterButton(nextNext!, 1, "Next chapter");
+    }
+
+    private void DescribeChapterButton(Button button, int delta, string label)
+    {
+        var target = NeighbourChapter(delta);
+        var text = target is { } chapter ? $"{label}, {ChapterLabel(chapter)}" : label;
+        ToolTipService.SetToolTip(button, text);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, text);
     }
 
     private int CurrentGroupIndex()
@@ -961,22 +1015,30 @@ public sealed partial class ReaderPage : UserControl
     private void ReportRead(Tsuzuki.Core.Engine engine, ChapterRow finished) =>
         _ = Log.Guard("tracking-read", () => engine.Tracking.ChapterReadAsync(mangaId, finished.ChapterNumber));
 
+    private void HideEndCard()
+    {
+        if (EndCard.Visibility == Visibility.Collapsed)
+        {
+            return;
+        }
+        // Without this the focus of the card's button falls to a button of the bar, which keeps the arrow keys.
+        Focus(FocusState.Programmatic);
+        EndCard.Visibility = Visibility.Collapsed;
+    }
+
     private void ShowEndCard(ChapterRow? next)
     {
         next ??= NeighbourChapter(1);
         var finished = chapter is { } current ? ChapterLabel(current) : "Chapter";
         EndFinished.Text = $"{finished} finished";
-        EndSeries.Text = manga?.Title ?? string.Empty;
-        EndCover.SourceId = manga?.Source ?? 0;
+        EndCover.SourceId = manga?.CoverSource ?? 0;
         EndCover.Url = manga?.ThumbnailUrl;
         var position = CurrentGroupIndex();
         var total = session.Ascending.Count;
         var read = session.Ascending.Count(g => g.Read) + (position >= 0 && !session.Ascending[position].Read ? 1 : 0);
         EndProgress.Value = total == 0 ? 0 : Math.Min(1, read / (double)total);
-        var left = Math.Max(0, total - read);
-        EndProgressText.Text = total == 0 ? string.Empty : left == 0 ? $"All {total:N0} chapters read" : $"{read:N0} of {total:N0} chapters read · {left:N0} left";
-        var forward = rightToLeft && layout != ReaderLayout.Strip ? "←" : "→";
-        var back = rightToLeft && layout != ReaderLayout.Strip ? "→" : "←";
+        EndProgressText.Text = $"{read:N0} of {total:N0} read";
+        EndProgressPart.Visibility = next is null || total == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (next is null)
         {
             EndNextCard.Visibility = Visibility.Collapsed;
@@ -985,8 +1047,6 @@ public sealed partial class ReaderPage : UserControl
             EndRefresh.Visibility = Visibility.Visible;
             EndRefreshText.Text = "Check for new chapters";
             EndRefresh.IsEnabled = true;
-            EndCaughtUpBody.Text = $"{finished} is the latest chapter here. New chapters show up in Updates as soon as they're out.";
-            EndHint.Text = $"{back} back to the last page";
         }
         else
         {
@@ -1014,14 +1074,9 @@ public sealed partial class ReaderPage : UserControl
             {
                 meta.Add($"{count} pages");
             }
-            if (next.LastPageRead > 0 && !next.Read)
-            {
-                meta.Add($"resume on page {next.LastPageRead + 1}");
-            }
-            EndBody.Text = string.Join(" · ", meta);
-            EndNextText.Text = next.LastPageRead > 0 && !next.Read ? $"Resume {label}" : $"Read {label}";
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(EndNext, EndNextText.Text);
-            EndHint.Text = $"{forward} or Space to continue · {back} back to the last page";
+            EndBody.Text = string.Join(", ", meta);
+            EndNextText.Text = next.LastPageRead > 0 && !next.Read ? "Resume" : "Read";
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(EndNext, $"{EndNextText.Text} {label}");
         }
         EndCard.Visibility = Visibility.Visible;
         _ = Motion.FadeIn(EndCard, Motion.Short4, 0);
@@ -1112,7 +1167,7 @@ public sealed partial class ReaderPage : UserControl
                 ScrollStrip(-0.85);
                 break;
             case Tsuzuki.Presentation.ReaderStepKind.HideEndCard:
-                EndCard.Visibility = Visibility.Collapsed;
+                HideEndCard();
                 break;
             case Tsuzuki.Presentation.ReaderStepKind.PreviousChapter:
                 await LoadChapterAsync(step.Chapter!.ChapterId, int.MaxValue);
@@ -1153,7 +1208,16 @@ public sealed partial class ReaderPage : UserControl
         var read = current?.ChapterId == chapterId && pages.Count > 0 && page >= pages.Count - 1;
         pendingSaveIndex = -1;
         pendingSaveChapter = -1;
-        await engine.Library.SetChapterProgressAsync(chapterId, page, read);
+        try
+        {
+            await engine.Library.SetChapterProgressAsync(chapterId, page, read);
+        }
+        catch when (pendingSaveIndex < 0)
+        {
+            // Not saved: the next page turn or closing the reader tries again.
+            (pendingSaveIndex, pendingSaveChapter) = (page, chapterId);
+            throw;
+        }
         if (read && current is not null)
         {
             ReportRead(engine, current);
@@ -1280,7 +1344,7 @@ public sealed partial class ReaderPage : UserControl
         PillText.Text = text;
         var covered = Message.Visibility == Visibility.Visible || EndCard.Visibility == Visibility.Visible;
         Pill.VerticalAlignment = covered ? VerticalAlignment.Top : VerticalAlignment.Center;
-        Pill.Margin = covered ? new Thickness(0, 76, 0, 0) : new Thickness(0);
+        Pill.Margin = covered ? new Thickness(0, Tz.Size.ReaderTop + Tz.Space.Section, 0, 0) : new Thickness(0);
         var visual = Motion.VisualOf(Pill);
         visual.StopAnimation("Opacity");
         if (Pill.Visibility == Visibility.Visible || Motion.Reduced)
@@ -1317,15 +1381,15 @@ public sealed partial class ReaderPage : UserControl
 
     private void ShowShortcutSheet()
     {
-        ShortcutTitle.Text = layout == ReaderLayout.Strip ? "Shortcuts · long strip" : layout == ReaderLayout.Double ? "Shortcuts · two pages" : "Shortcuts · single page";
+        ShortcutTitle.Text = layout == ReaderLayout.Strip ? "Shortcuts: long strip" : layout == ReaderLayout.Double ? "Shortcuts: two pages" : "Shortcuts: single page";
         ShortcutRows.Children.Clear();
         ShortcutRows.RowDefinitions.Clear();
         var row = 0;
         foreach (var (keys, action) in ShortcutList())
         {
             ShortcutRows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var key = new TextBlock { Text = keys, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White), FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
-            var label = new TextBlock { Text = action, Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(200, 255, 255, 255)), FontSize = 13, TextWrapping = TextWrapping.Wrap };
+            var key = new TextBlock { Text = keys, Foreground = Design.Theme.Brush("TzOnImage"), FontSize = Tz.Type.Small, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+            var label = new TextBlock { Text = action, Foreground = Design.Theme.Brush("TzOnImageSecondary"), FontSize = Tz.Type.Small, TextWrapping = TextWrapping.Wrap };
             Grid.SetRow(key, row);
             Grid.SetRow(label, row);
             Grid.SetColumn(label, 1);
@@ -1347,25 +1411,26 @@ public sealed partial class ReaderPage : UserControl
         var list = new List<(string, string)>();
         if (layout == ReaderLayout.Strip)
         {
-            list.Add(("Wheel · ↑ ↓", "Scroll"));
-            list.Add(("Space · Shift+Space", "Scroll a screen down or up"));
-            list.Add(("Ctrl+wheel", "Zoom"));
+            list.Add(("Wheel / ↑ ↓", "Scroll"));
+            list.Add(("Space / Shift+Space", "Scroll a screen down or up"));
+            list.Add(("Ctrl+wheel / Ctrl+plus / Ctrl+minus", "Zoom, kept for this title"));
+            list.Add(("Ctrl+0", "Actual size"));
         }
         else
         {
-            list.Add((rightToLeft ? "← · →" : "→ · ←", rightToLeft ? "Next · previous page (right to left)" : "Next · previous page"));
-            list.Add(("Space · Shift+Space", "Next · previous page"));
+            list.Add((rightToLeft ? "← / →" : "→ / ←", rightToLeft ? "Next / previous page (right to left)" : "Next / previous page"));
+            list.Add(("Space / Shift+Space", "Next / previous page"));
             list.Add(("Wheel", "Turn pages"));
             list.Add(("Ctrl+wheel", "Zoom at the pointer"));
-            list.Add(("Double-click", "Actual size · fit"));
+            list.Add(("Double-click", "Actual size / fit"));
         }
-        list.Add(("Home · End", "First · last page"));
+        list.Add(("Home / End", "First / last page"));
         list.Add(("G", "Go to page"));
         list.Add(("T", "Page thumbnails"));
         list.Add(("S", "Filmstrip on or off"));
         list.Add(("Middle-click", "Auto-scroll (long strip): move the mouse above or below the marker; middle-click or Esc stops"));
-        list.Add(("[ · ]", "Previous · next chapter"));
-        list.Add(("1 · 2 · 3", "Single page · two pages · long strip"));
+        list.Add(("[ / ]", "Previous / next chapter"));
+        list.Add(("1 / 2 / 3", "Single page / two pages / long strip"));
         list.Add(("D", "Two pages on or off"));
         if (layout == ReaderLayout.Double)
         {
@@ -1374,7 +1439,7 @@ public sealed partial class ReaderPage : UserControl
         if (layout != ReaderLayout.Strip)
         {
             list.Add(("R", "Reading direction"));
-            list.Add(("F", "Fit to screen · width · original"));
+            list.Add(("F", "Fit to screen / width / original"));
         }
         list.Add(("F11", "Full screen"));
         list.Add(("Esc", "Close thumbnails, reset zoom, leave full screen, close"));
@@ -1435,14 +1500,14 @@ public sealed partial class ReaderPage : UserControl
         var window = App.MainWindow.AppWindow;
         var full = window.Presenter.Kind == AppWindowPresenterKind.FullScreen;
         window.SetPresenter(full ? AppWindowPresenterKind.Overlapped : AppWindowPresenterKind.FullScreen);
-        nextCaption.Width = new GridLength(full ? 140 : 0);
-        nextFullIcon!.Glyph = full ? "\uE740" : "\uE73F";
+        nextCaption!.Width = new GridLength(full ? Tz.Size.CaptionButtons + Tz.Space.Medium : 0);
+        nextFullIcon!.Glyph = full ? Icons.Maximize : Icons.Minimize;
     }
 
     private bool ResetZoom()
     {
-        var scroll = layout == ReaderLayout.Strip ? StripScroll : PagedScroll;
-        if (Math.Abs(scroll.ZoomFactor - 1) < 0.02f)
+        var scroll = PagedScroll;
+        if (layout == ReaderLayout.Strip || Math.Abs(scroll.ZoomFactor - 1) < 0.02f)
         {
             return false;
         }
@@ -1466,8 +1531,23 @@ public sealed partial class ReaderPage : UserControl
             return;
         }
         chromeVisible = visible;
+        if (!visible) CancelPreview();
+        LayoutRail();
+        App.MainWindow.SetCaptionContrast(visible || Services.Settings.ReaderBackground != "white");
+        StepStage(animate: true);
         SetCursorHidden(!visible && App.MainWindow.AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen);
-        if (Motion.FluentTimings && !Motion.Reduced)
+        if (Motion.Reduced)
+        {
+            foreach (var bar in new[] { ChromeTop, ChromeBottom })
+            {
+                var visual = Motion.VisualOf(bar);
+                visual.StopAnimation("Translation");
+                visual.StopAnimation("Opacity");
+                bar.Translation = Vector3.Zero;
+                visual.Opacity = visible ? 1 : 0;
+            }
+        }
+        else if (Motion.FluentTimings)
         {
             Motion.Spring(ChromeTop, "Translation", new Vector3(0, visible ? 0 : -TopShift, 0), damping: 0.78f, periodMs: 55);
             Motion.SpringScalar(ChromeTop, "Opacity", visible ? 1 : 0);
@@ -1519,7 +1599,9 @@ public sealed partial class ReaderPage : UserControl
             chromeTimer.Stop();
             chromeTimer.Start();
         }
-        if (y < 80 || y > Root.ActualHeight - BottomRevealZone)
+        var x = e.GetCurrentPoint(Root).Position.X;
+        var nearRail = layout == ReaderLayout.Strip && (Services.Settings.StripSliderLeft ? x : Root.ActualWidth - x) < 64;
+        if (nearRail || y < TopShift || y > Root.ActualHeight - BottomRevealZone)
         {
             SetChrome(true);
         }
@@ -1553,7 +1635,7 @@ public sealed partial class ReaderPage : UserControl
     }
     private bool IsOverChrome(DependencyObject? source) =>
         IsInside(source, ChromeTop) || IsInside(source, ChromeBottom) || IsInside(source, EndCard) || IsInside(source, Message)
-        || IsInside(source, GoToBox) || IsInside(source, ShortcutLayer)
+        || IsInside(source, rail) || IsInside(source, GoToBox) || IsInside(source, ShortcutLayer)
         || (explorer is not null && IsInside(source, explorer));
 
 
@@ -1652,6 +1734,7 @@ public sealed partial class ReaderPage : UserControl
         {
             return;
         }
+        if (IsInside(e.OriginalSource as DependencyObject, rail)) return;
         var point = e.GetCurrentPoint(StripScroll);
         var delta = point.Properties.MouseWheelDelta;
         if (delta == 0)
@@ -1661,8 +1744,7 @@ public sealed partial class ReaderPage : UserControl
         if (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control))
         {
             e.Handled = true;
-            var zoom = (float)Math.Clamp(StripScroll.ZoomFactor * Math.Pow(1.1, delta / 120.0), StripScroll.MinZoomFactor, StripScroll.MaxZoomFactor);
-            StripScroll.ZoomTo(zoom, new Vector2((float)point.Position.X, (float)point.Position.Y), new ScrollingZoomOptions(Motion.Reduced ? ScrollingAnimationMode.Disabled : ScrollingAnimationMode.Enabled));
+            ZoomStrip(delta / 120.0, new Vector2((float)point.Position.X, (float)point.Position.Y));
             stripWheelTarget = StripScroll.VerticalOffset;
             return;
         }
@@ -1679,7 +1761,23 @@ public sealed partial class ReaderPage : UserControl
         }
         e.Handled = true;
         stripWheelTarget = target;
-        StripScroll.ScrollTo(0, target, new ScrollingScrollOptions(Motion.Reduced ? ScrollingAnimationMode.Disabled : ScrollingAnimationMode.Enabled));
+        StripScroll.ScrollTo(StripScroll.HorizontalOffset, target, new ScrollingScrollOptions(Motion.Reduced ? ScrollingAnimationMode.Disabled : ScrollingAnimationMode.Enabled));
+    }
+
+    private void ZoomStrip(double steps, Vector2? at = null)
+    {
+        var target = Tsuzuki.Presentation.StripZoom.Next(StripScroll.ZoomFactor, steps);
+        StripScroll.ZoomTo((float)target, at, new ScrollingZoomOptions(Motion.Reduced ? ScrollingAnimationMode.Disabled : ScrollingAnimationMode.Enabled));
+    }
+
+    private void KeepStripZoom()
+    {
+        if (layout != ReaderLayout.Strip || !stripPlaced || Math.Abs(StripScroll.ZoomFactor - stripZoom) < 0.005)
+        {
+            return;
+        }
+        stripZoom = StripScroll.ZoomFactor;
+        RememberProfile();
     }
 
     private void UpdateStripWheelOwnership()
@@ -1733,8 +1831,38 @@ public sealed partial class ReaderPage : UserControl
         or VirtualKey.Control or VirtualKey.LeftControl or VirtualKey.RightControl
         or VirtualKey.Menu or VirtualKey.LeftMenu or VirtualKey.RightMenu or VirtualKey.LeftWindows or VirtualKey.RightWindows;
 
+    /// <summary>Page keys come first here: a list or button that a click left focused would keep them.</summary>
+    private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key is VirtualKey.Space && e.OriginalSource is DependencyObject source && IsInside(source, EndCard))
+        {
+            return;
+        }
+        if (e.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down or VirtualKey.Space
+            or VirtualKey.PageUp or VirtualKey.PageDown or VirtualKey.Home or VirtualKey.End)
+        {
+            OnKeyDown(sender, e);
+        }
+    }
+
+    /// <summary>The page behind the reader can still hold the focus. Its keys belong to the open reader.</summary>
+    public static void TakeKey(KeyRoutedEventArgs e)
+    {
+        if (current is not { } reader || App.MainWindow.SheetOpen || (e.OriginalSource is DependencyObject source && IsInside(source, reader)))
+        {
+            return;
+        }
+        reader.Focus(FocusState.Programmatic);
+        reader.OnKeyDown(reader, e);
+    }
+
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (e.OriginalSource is Control { FocusState: FocusState.Keyboard } control && (IsInside(control, rail) || IsInside(control, ChromeBottom))
+            && e.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down or VirtualKey.Space or VirtualKey.Enter)
+        {
+            return;
+        }
         if (e.OriginalSource is TextBox || IsModifier(e.Key))
         {
             return;
@@ -1858,6 +1986,12 @@ public sealed partial class ReaderPage : UserControl
             case (VirtualKey)221:
                 _ = NextChapterAsync();
                 break;
+            case VirtualKey.Add or (VirtualKey)187 when ctrl && layout == ReaderLayout.Strip:
+                ZoomStrip(1);
+                break;
+            case VirtualKey.Subtract or (VirtualKey)189 when ctrl && layout == ReaderLayout.Strip:
+                ZoomStrip(-1);
+                break;
             case VirtualKey.Number0 when ctrl:
                 PagedScroll.ZoomTo(1, null, new ScrollingZoomOptions(ScrollingAnimationMode.Enabled));
                 StripScroll.ZoomTo(1, null, new ScrollingZoomOptions(ScrollingAnimationMode.Enabled));
@@ -1875,6 +2009,7 @@ public sealed partial class ReaderPage : UserControl
             return;
         }
         closing = true;
+        CancelPreview();
         StopAutoScroll();
         try
         {
@@ -1885,17 +2020,23 @@ public sealed partial class ReaderPage : UserControl
             Log.Error("reader progress", e);
         }
         var window = App.MainWindow;
+        if (animate)
+        {
+            await revealing;
+        }
         if (window.AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
         {
             window.AppWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
+            await Motion.FramesPresented(2, 120);
         }
         window.RestoreTitleBar();
         if (animate)
         {
+            window.ContentRoot.UpdateLayout();
             var plan = ContainerTransform.PlanReturn([], origin, window.ReaderLayer);
-            if (plan.Target != Tsuzuki.Presentation.ReturnTarget.Fade && ActualWidth > 1 && ActualHeight > 1)
+            if (plan.Target != Tsuzuki.Presentation.ReturnTarget.Fade && ShownPage() is { } page)
             {
-                await ContainerTransform.Collapse(this, ContainerTransform.ToRect(plan.Anchor), new Rect(0, 0, ActualWidth, ActualHeight), ContainerTransform.RadiusOf(origin.Element), RevealParts(), BeginTransition());
+                await ContainerTransform.Collapse(this, ContainerTransform.ToRect(plan.Anchor), page, ContainerTransform.RadiusOf(origin.Element), DepartParts(), BeginTransition());
                 Finish();
                 return;
             }
@@ -1903,6 +2044,35 @@ public sealed partial class ReaderPage : UserControl
         }
         Finish();
     }
+
+    private Task revealing = Task.CompletedTask;
+
+    private Rect? ShownPage()
+    {
+        FrameworkElement page;
+        if (layout == ReaderLayout.Strip)
+        {
+            if (!stripPlaced)
+            {
+                return null;
+            }
+            page = Strip;
+        }
+        else
+        {
+            page = rightToLeft && PageRight.Visibility == Visibility.Visible ? PageRight : PageLeft;
+            if (page is Image { Source: null })
+            {
+                return null;
+            }
+        }
+        var shown = ContainerTransform.BoundsIn(page, this);
+        shown.Intersect(new Rect(0, 0, ActualWidth, ActualHeight));
+        return shown.IsEmpty || shown.Width < 1 || shown.Height < 1 ? null : shown;
+    }
+
+    private HeroParts DepartParts() =>
+        new([], chromeVisible ? [Ground, Beside, ChromeTop, ChromeBottom, rail] : [Ground, Beside], Dissolves: true);
 
     private CancellationTokenSource? transition;
 
@@ -1921,6 +2091,10 @@ public sealed partial class ReaderPage : UserControl
         ReleaseAll();
         SetCursorHidden(false);
         var window = App.MainWindow;
+        if (cameFrom is { IsLoaded: true } control && cameWith != FocusState.Unfocused)
+        {
+            control.Focus(cameWith);
+        }
         window.ReaderLayer.Children.Remove(this);
         if (window.ReaderLayer.Children.Count == 0)
         {
@@ -1932,7 +2106,7 @@ public sealed partial class ReaderPage : UserControl
         }
     }
 
-    private double StripWidth => Math.Min(Math.Max(Root.ActualWidth, 400), 900);
+    private double StripWidth => Math.Min(Math.Max(Root.ActualWidth, 400), Services.Settings.StripWidth);
 
     private void ShowStrip()
     {
@@ -1941,10 +2115,33 @@ public sealed partial class ReaderPage : UserControl
         LoadingRing.IsActive = false;
         stripFactory.Width = StripWidth;
         Strip.Width = StripWidth;
+        stripMap = null;
         Strip.ItemsSource = Enumerable.Range(0, pages.Count + 1).ToList();
         var start = index;
-        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => ScrollStripTo(start));
+        stripPlaced = false;
+        var placing = ++stripPlacing;
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => _ = Log.Guard("reader strip place", () => PlaceStripAsync(start, placing)));
         UpdatePageLabels(index, null);
+    }
+
+    private async Task PlaceStripAsync(int start, int placing)
+    {
+        if (Math.Abs(StripScroll.ZoomFactor - stripZoom) >= 0.005)
+        {
+            var zoomed = new TaskCompletionSource();
+            void Done(ScrollView sender, ScrollingZoomCompletedEventArgs e) => zoomed.TrySetResult();
+            StripScroll.ZoomCompleted += Done;
+            StripScroll.ZoomTo((float)stripZoom, null, new ScrollingZoomOptions(ScrollingAnimationMode.Disabled));
+            await Task.WhenAny(zoomed.Task, Task.Delay(500));
+            StripScroll.ZoomCompleted -= Done;
+        }
+        if (placing != stripPlacing)
+        {
+            return;
+        }
+        ScrollStripTo(start);
+        stripPlaced = true;
+        SyncRail();
     }
 
     private void ScrollStrip(double viewportFraction)
@@ -1965,15 +2162,18 @@ public sealed partial class ReaderPage : UserControl
         }
         var element = Strip.GetOrCreateElement(Math.Clamp(page, 0, pages.Count));
         element.UpdateLayout();
-        element.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0, AnimationDesired = false });
+        // Use the strip's own coordinates, independent of the controls' stage transform.
+        StripScroll.ScrollTo(StripScroll.HorizontalOffset, element.ActualOffset.Y * StripScroll.ZoomFactor,
+            new ScrollingScrollOptions(ScrollingAnimationMode.Disabled));
     }
 
     private void OnStripScrolled()
     {
-        if (layout != ReaderLayout.Strip || pages.Count == 0)
+        if (layout != ReaderLayout.Strip || pages.Count == 0 || !stripPlaced)
         {
             return;
         }
+        SyncRail();
         var center = StripScroll.VerticalOffset / Math.Max(StripScroll.ZoomFactor, 0.01) + StripScroll.ViewportHeight / 2 / Math.Max(StripScroll.ZoomFactor, 0.01);
         var best = stripFactory.PageAt(center);
         if (best is { } page && page != index && page < pages.Count)

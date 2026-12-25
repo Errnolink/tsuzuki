@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.data.download.model
 
+import dev.errnolink.tsuzuki.data.merge.use.asOriginManga
+import dev.errnolink.tsuzuki.data.merge.use.isMergeUseEnabled
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,6 +15,7 @@ import tachiyomi.domain.chapter.interactor.GetChapter
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.repository.MergeOriginRepository
 import tachiyomi.domain.source.service.SourceManager
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -21,6 +24,8 @@ data class Download(
     val source: HttpSource,
     val manga: Manga,
     val chapter: Chapter,
+    val sourceDirName: String? = null,
+    val titleDirName: String? = null,
 ) {
     @Transient
     private val pagesFlow = MutableStateFlow<List<Page>?>(null)
@@ -28,7 +33,14 @@ data class Download(
         get() = pagesFlow.value
         set(pages) {
             pagesFlow.value = pages
+            pagesExpired = false
         }
+
+    /** Tsuzuki: whether another try needs a new list. Links to pages can end, as those of MangaDex@Home do. */
+    @Transient
+    @Volatile
+    var pagesExpired = false
+        private set
 
     val totalProgress: Int
         get() = pages?.sumOf(Page::progress) ?: 0
@@ -44,6 +56,7 @@ data class Download(
     var status: State
         get() = _statusFlow.value
         set(status) {
+            if (status == State.ERROR) pagesExpired = true
             _statusFlow.value = status
         }
 
@@ -79,9 +92,25 @@ data class Download(
             getChapter: GetChapter = Injekt.get(),
             getManga: GetManga = Injekt.get(),
             sourceManager: SourceManager = Injekt.get(),
+            mergeOriginRepository: MergeOriginRepository? = null,
         ): Download? {
             val chapter = getChapter.await(chapterId) ?: return null
             val manga = getManga.await(chapter.mangaId) ?: return null
+            val originId = chapter.originId
+            if (isMergeUseEnabled() && originId != null) {
+                val repo = mergeOriginRepository ?: runCatching { Injekt.get<MergeOriginRepository>() }.getOrNull()
+                val origin = repo?.getOriginById(originId)
+                if (origin != null) {
+                    val source = sourceManager.get(origin.source) as? HttpSource ?: return null
+                    return Download(
+                        source = source,
+                        manga = origin.asOriginManga(manga),
+                        chapter = chapter,
+                        sourceDirName = origin.sourceDir,
+                        titleDirName = origin.titleDir,
+                    )
+                }
+            }
             val source = sourceManager.get(manga.source) as? HttpSource ?: return null
 
             return Download(source, manga, chapter)

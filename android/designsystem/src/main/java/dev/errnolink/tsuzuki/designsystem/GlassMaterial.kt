@@ -12,7 +12,6 @@ import dev.chrisbanes.haze.HazeTint
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 enum class GlassTintPreset(val label: String, val strength: Float) {
     Clear("Clear", 0f),
@@ -21,24 +20,8 @@ enum class GlassTintPreset(val label: String, val strength: Float) {
     Opaque("Opaque", 1f);
 
     companion object {
-        fun nearestIndex(strength: Float): Int = when {
-            strength < 0.23f -> 0
-            strength < 0.60f -> 1
-            strength < 0.88f -> 2
-            else -> 3
-        }
-
-        fun summaryLabel(strength: Float): String {
-            val s = strength.coerceIn(0f, 1f)
-            val pct = (s * 100f).roundToInt()
-            if (s >= 0.995f) return Opaque.label
-            val nearest = entries[nearestIndex(s)]
-            return if (abs(s - nearest.strength) <= 0.02f) {
-                "${nearest.label} · $pct%"
-            } else {
-                "Custom · $pct%"
-            }
-        }
+        /** The preset closest to a saved strength, which can stand between two of them. */
+        fun nearestIndex(strength: Float): Int = entries.indices.minBy { abs(entries[it].strength - strength) }
     }
 }
 
@@ -51,12 +34,15 @@ enum class GlassMaterial(
 ) {
     Regular(32.dp, 0.78f, 0.74f, 0.98f, 0f),
     Thick(96.dp, 0.86f, 0.82f, 0.99f, 0.25f),
+    /** For words over strong pictures: one even tone at every tint, with the light of glass along its edge. */
+    Dense(96.dp, 0.99f, 0.99f, 0.99f, 0.25f),
     Opaque(0.dp, 1f, 1f, 1f, 0f),
     ;
 
     internal fun tintAlpha(dark: Boolean, strength: Float): Float {
         if (this == Opaque) return 1f
         val base = if (dark) darkTint else lightTint
+        if (this == Dense) return base
         val floor = base - 0.4f
         val limit = if (dark) 0.87f else 0.90f
         return floor + (limit - floor) * strength
@@ -70,6 +56,7 @@ enum class GlassMaterial(
      */
     internal fun kasaneTintAlpha(dark: Boolean, strength: Float): Float = when {
         this == Opaque -> 1f
+        this == Dense -> tintAlpha(dark, strength)
         strength >= ChromeOverContentMinStrength -> tintAlpha(dark, strength)
         this == Regular -> (if (dark) 0.14f else 0.20f) + 0.38f * strength
         else -> (if (dark) 0.28f else 0.36f) + 0.44f * strength

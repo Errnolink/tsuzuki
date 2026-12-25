@@ -3,9 +3,7 @@ package eu.kanade.tachiyomi.data.download
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.ServiceInfo
-import android.graphics.BitmapFactory
 import android.os.Build
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.asFlow
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -14,12 +12,13 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import dev.errnolink.tsuzuki.data.download.DownloadOwner
+import dev.errnolink.tsuzuki.data.download.DownloadTransferJob
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.util.system.NetworkState
 import eu.kanade.tachiyomi.util.system.activeNetworkState
 import eu.kanade.tachiyomi.util.system.networkStateFlow
-import eu.kanade.tachiyomi.util.system.notificationBuilder
 import eu.kanade.tachiyomi.util.system.setForegroundSafely
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
@@ -43,15 +42,10 @@ class DownloadJob(private val context: Context, workerParams: WorkerParameters) 
     private val downloadPreferences: DownloadPreferences = Injekt.get()
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
-        val notification = applicationContext.notificationBuilder(Notifications.CHANNEL_DOWNLOADER_PROGRESS) {
-            setContentTitle(applicationContext.getString(R.string.download_notifier_downloader_title))
-            setSmallIcon(android.R.drawable.stat_sys_download)
-            setColor(ContextCompat.getColor(applicationContext, R.color.ic_launcher))
-            setLargeIcon(BitmapFactory.decodeResource(context.resources, R.drawable.tsuzuki))
-        }.build()
         return ForegroundInfo(
             Notifications.ID_DOWNLOAD_CHAPTER_PROGRESS,
-            notification,
+            // Tsuzuki: the one the downloader updates, so there is never a second
+            downloadManager.progressNotification(),
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
             } else {
@@ -60,7 +54,20 @@ class DownloadJob(private val context: Context, workerParams: WorkerParameters) 
         )
     }
 
+    // Tsuzuki -->
     override suspend fun doWork(): Result {
+        val owner = DownloadOwner(transfer = false)
+        // A transfer has the queue and does the same work
+        if (!owner.take()) return Result.success()
+        return try {
+            download(owner)
+        } finally {
+            owner.release()
+        }
+    }
+    // Tsuzuki <--
+
+    private suspend fun download(owner: DownloadOwner): Result {
         val networkCheck = checkNetworkState(
             applicationContext.activeNetworkState(),
             downloadPreferences.downloadOnlyOverWifi().get(),
@@ -68,6 +75,8 @@ class DownloadJob(private val context: Context, workerParams: WorkerParameters) 
         if (!networkCheck) {
             return Result.failure()
         }
+        // Tsuzuki: after a restart the queue comes back a moment after the app
+        downloadManager.awaitRestored()
         val active = downloadManager.isRunning || downloadManager.downloaderStart()
 
         if (!active) {
@@ -81,22 +90,22 @@ class DownloadJob(private val context: Context, workerParams: WorkerParameters) 
                 val networkWatcher = combine(
                     applicationContext.networkStateFlow(),
                     downloadPreferences.downloadOnlyOverWifi().changes(),
-                ) { state, requireWifi -> checkNetworkState(state, requireWifi) }
+                ) { state, requireWifi -> if (owner.holds()) checkNetworkState(state, requireWifi) }
                     .launchIn(this)
 
-                while (!isStopped && downloadManager.isRunning) {
+                while (!isStopped && owner.holds() && downloadManager.isRunning) {
                     delay(1.seconds)
                 }
                 networkWatcher.cancel()
             }
         } catch (e: Exception) {
-            if (e !is CancellationException && downloadManager.isRunning) {
+            if (e !is CancellationException && owner.holds() && downloadManager.isRunning) {
                 downloadManager.pauseDownloads()
             }
             throw e
         } finally {
-            if (stoppedBySystem() && downloadManager.isRunning) {
-                downloadManager.pauseDownloads()
+            if (stoppedBySystem() && owner.holds() && downloadManager.isRunning) {
+                if (stoppedByUser()) downloadManager.pauseDownloads() else downloadManager.interruptDownloads()
             }
         }
 
@@ -105,6 +114,10 @@ class DownloadJob(private val context: Context, workerParams: WorkerParameters) 
 
     @SuppressLint("NewApi")
     private fun stoppedBySystem() = isStopped && stopReason != WorkInfo.STOP_REASON_CANCELLED_BY_APP
+
+    /** The user stopped the app's work in the system's list of active apps, so it must not come back by itself. */
+    @SuppressLint("NewApi")
+    private fun stoppedByUser() = stopReason == WorkInfo.STOP_REASON_USER
 
     private fun checkNetworkState(state: NetworkState, requireWifi: Boolean): Boolean {
         return if (state.isOnline) {
@@ -124,7 +137,13 @@ class DownloadJob(private val context: Context, workerParams: WorkerParameters) 
     companion object {
         private const val TAG = "Downloader"
 
-        fun start(context: Context) {
+        // Tsuzuki -->
+        /** @param transfer whether a reader waits for a long queue, which runs as a [DownloadTransferJob] if it can. */
+        fun start(context: Context, transfer: Boolean = false) {
+            if (transfer && DownloadTransferJob.schedule(context)) return
+            if (DownloadTransferJob.comesBack(context)) return
+            DownloadTransferJob.cancel(context)
+            // Tsuzuki <--
             val request = OneTimeWorkRequestBuilder<DownloadJob>()
                 .addTag(TAG)
                 .build()
@@ -132,12 +151,26 @@ class DownloadJob(private val context: Context, workerParams: WorkerParameters) 
                 .enqueueUniqueWork(TAG, ExistingWorkPolicy.REPLACE, request)
         }
 
+        // Tsuzuki -->
+        /** Turns the running worker into a transfer. The worker goes on when that can't be. */
+        fun protect(context: Context) {
+            if (!DownloadOwner.isTransfer) DownloadTransferJob.schedule(context)
+        }
+
         fun stop(context: Context) {
+            DownloadTransferJob.cancel(context)
+            stopWorker(context)
+        }
+        // Tsuzuki <--
+
+        internal fun stopWorker(context: Context) {
             WorkManager.getInstance(context)
                 .cancelUniqueWork(TAG)
         }
 
         fun isRunning(context: Context): Boolean {
+            // Tsuzuki: either kind
+            if (DownloadOwner.isTransfer) return true
             return WorkManager.getInstance(context)
                 .getWorkInfosForUniqueWork(TAG)
                 .get()
@@ -149,6 +182,7 @@ class DownloadJob(private val context: Context, workerParams: WorkerParameters) 
                 .getWorkInfosForUniqueWorkLiveData(TAG)
                 .asFlow()
                 .map { list -> list.count { it.state == WorkInfo.State.RUNNING } == 1 }
+                .combine(DownloadOwner.isTransferFlow) { worker, transfer -> worker || transfer }
         }
     }
 }

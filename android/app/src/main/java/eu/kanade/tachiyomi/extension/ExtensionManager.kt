@@ -8,26 +8,37 @@ import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.extension.api.ExtensionApi
 import eu.kanade.tachiyomi.extension.api.ExtensionUpdateNotifier
+import eu.kanade.tachiyomi.extension.model.AvailableExtensionVersionComparator
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
 import eu.kanade.tachiyomi.extension.model.LoadResult
+import eu.kanade.tachiyomi.extension.model.findAvailable
+import eu.kanade.tachiyomi.extension.model.identityKey
+import eu.kanade.tachiyomi.extension.model.isOutdatedComparedTo
 import eu.kanade.tachiyomi.extension.util.ExtensionInstallReceiver
 import eu.kanade.tachiyomi.extension.util.ExtensionInstaller
 import eu.kanade.tachiyomi.extension.util.ExtensionLoader
 import eu.kanade.tachiyomi.util.system.toast
 import exh.log.xLogD
 import exh.source.BlacklistedSources
+import exh.source.EHENTAI_EXT_SOURCES
+import exh.source.EXHENTAI_EXT_SOURCES
+import exh.source.ExhPreferences
 import exh.source.MERGED_SOURCE_ID
+import dev.errnolink.tsuzuki.extension.SourceRegistration
 import dev.errnolink.tsuzuki.sync.ExtensionSync
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import logcat.LogPriority
 import tachiyomi.core.common.util.lang.withUIContext
@@ -69,7 +80,7 @@ class ExtensionManager(
     private val iconMap = mutableMapOf<String, Drawable>()
 
     private val installedExtensionMapFlow = MutableStateFlow(emptyMap<String, Extension.Installed>())
-    val installedExtensionsFlow = installedExtensionMapFlow.mapExtensions(scope)
+    private val exhPreferences: ExhPreferences = Injekt.get()
 
     private val availableExtensionMapFlow = MutableStateFlow(emptyMap<String, Extension.Available>())
 
@@ -85,6 +96,28 @@ class ExtensionManager(
         initExtensions()
         ExtensionInstallReceiver(InstallationListener()).register(context)
     }
+
+    // Always project from the original trusted packages. Toggling a gate must restore the
+    // actual loaded source, not a stub or a re-created extension instance.
+    internal val sourceRegistrations = combine(
+        installedExtensionMapFlow,
+        exhPreferences.isHentaiEnabled().changes(),
+        exhPreferences.enableExhentai().changes(),
+        preferences.showNsfwSource().changes(),
+    ) { installed, integrated, loggedIn, showNsfw ->
+        SourceRegistration(installed.values, integrated, loggedIn, showNsfw)
+    }.shareIn(scope, SharingStarted.Lazily, replay = 1)
+
+    /** Tsuzuki: what [sourceRegistrations] is about to say, for a lookup that comes before it has said anything. */
+    internal fun currentRegistration() = SourceRegistration(
+        installedExtensionMapFlow.value.values,
+        exhPreferences.isHentaiEnabled().get(),
+        exhPreferences.enableExhentai().get(),
+        preferences.showNsfwSource().get(),
+    )
+
+    val installedExtensionsFlow = sourceRegistrations.map { it.extensions }
+        .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     private var subLanguagesEnabledOnFirstRun = preferences.enabledLanguages().isSet()
 
@@ -107,15 +140,20 @@ class ExtensionManager(
     fun getAppIconForSource(sourceId: Long): Drawable? {
         val pkgName = getExtensionPackage(sourceId)
         if (pkgName != null) {
-            return iconMap[pkgName] ?: iconMap.getOrPut(pkgName) {
-                ExtensionLoader.getExtensionPackageInfoFromPkgName(context, pkgName)!!.applicationInfo!!
-                    .loadIcon(context.packageManager)
-            }
+            // Null when the package is gone or has no icon of its own, where Android would draw its robot.
+            return iconMap[pkgName] ?: ExtensionLoader.getExtensionPackageInfoFromPkgName(context, pkgName)?.applicationInfo
+                ?.takeIf { it.icon != 0 }
+                ?.loadIcon(context.packageManager)
+                ?.also { iconMap[pkgName] = it }
         }
 
         // SY -->
         return when (sourceId) {
             MERGED_SOURCE_ID -> ContextCompat.getDrawable(context, R.mipmap.ic_merged_source)
+            // KMK -->
+            in EHENTAI_EXT_SOURCES -> ContextCompat.getDrawable(context, R.mipmap.ic_ehentai_source)
+            in EXHENTAI_EXT_SOURCES -> ContextCompat.getDrawable(context, R.mipmap.ic_exhentai_source)
+            // KMK <--
             else -> null
         }
         // SY <--
@@ -165,10 +203,7 @@ class ExtensionManager(
 
     private fun Extension.isBlacklisted(
         blacklistEnabled: Boolean = preferences.enableSourceBlacklist().get(),
-    ): Boolean {
-        return pkgName in BlacklistedSources.BLACKLISTED_EXTENSIONS &&
-            blacklistEnabled
-    }
+    ): Boolean = BlacklistedSources.isBlacklisted(this, blacklistEnabled, exhPreferences.isHentaiEnabled().get())
     // EXH <--
 
     private var lastIndexFetch = 0L
@@ -177,13 +212,18 @@ class ExtensionManager(
     /**
      * Finds the available extensions in the [api] and updates [availableExtensionMapFlow].
      */
-    suspend fun findAvailableExtensions(force: Boolean = false) {
+    /** With [onFailure] the caller tells the reader when no store answers, and what was there stays. */
+    suspend fun findAvailableExtensions(force: Boolean = false, onFailure: ((Throwable) -> Unit)? = null) {
         val now = System.currentTimeMillis()
         if (!force && availableExtensionMapFlow.value.isNotEmpty() && now - lastIndexFetch < INDEX_KEEP_MILLIS) return
         val extensions: List<Extension.Available> = try {
-            api.findExtensions()
+            var fault: Throwable? = null
+            api.findExtensions { fault = it }.also { fault?.let { if (onFailure != null) return onFailure(it) } }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e)
+            if (onFailure != null) return onFailure(e)
             withUIContext { context.toast(MR.strings.extension_api_error) }
             return
         }
@@ -191,12 +231,13 @@ class ExtensionManager(
 
         enableAdditionalSubLanguages(extensions)
 
-        availableExtensionMapFlow.value = extensions.associateBy {
-            it.pkgName +
-                // KMK -->
-                "_${it.signatureHash}"
-            // KMK <--
-        }
+        // KMK -->
+        // Several stores can list the same package signed by the same key: keep the newest one, which is
+        // also the one updatedInstalledExtensionsStatuses picks as the update.
+        availableExtensionMapFlow.value = extensions
+            .groupBy { it.identityKey }
+            .mapValues { (_, sameExtensions) -> sameExtensions.maxWith(AvailableExtensionVersionComparator) }
+        // KMK <--
         updatedInstalledExtensionsStatuses(extensions)
         setupAvailableExtensionsSourcesDataMap(extensions)
     }
@@ -240,12 +281,9 @@ class ExtensionManager(
         val installedExtensionsMap = installedExtensionMapFlow.value.toMutableMap()
         var changed = false
         for ((pkgName, extension) in installedExtensionsMap) {
-            val availableExt = availableExtensions.find {
-                // KMK -->
-                it.signatureHash == extension.signatureHash &&
-                    // KMK <--
-                    it.pkgName == pkgName
-            }
+            // KMK -->
+            val availableExt = extension.findAvailable(availableExtensions)
+            // KMK <--
 
             if (availableExt == null &&
                 (!extension.isObsolete || /* KMK --> */ extension.hasUpdate /* KMK <-- */)
@@ -303,22 +341,16 @@ class ExtensionManager(
      * @param extension The extension to be updated.
      */
     fun updateExtension(extension: Extension.Installed): Flow<InstallStep> {
-        val availableExt = availableExtensionMapFlow.value[
-            extension.pkgName +
-                // KMK -->
-                "_${extension.signatureHash}",
-            // KMK <--
-        ] ?: return emptyFlow()
+        // KMK -->
+        val availableExt = availableExtensionMapFlow.value[extension.identityKey] ?: return emptyFlow()
+        // KMK <--
         return installExtension(availableExt)
     }
 
     fun cancelInstallUpdateExtension(extension: Extension) {
-        installer.cancelInstall(
-            extension.pkgName +
-                // KMK -->
-                "_${extension.signatureHash}",
-            // KMK <--
-        )
+        // KMK -->
+        installer.cancelInstall(extension.identityKey)
+        // KMK <--
     }
 
     /**
@@ -422,7 +454,7 @@ class ExtensionManager(
         override fun onExtensionUpdated(extension: Extension.Installed) {
             registerUpdatedExtension(extension.withUpdateCheck())
             // KMK -->
-            ExtensionSync.recordInstall(extension.pkgName)
+            ExtensionSync.recordUpdate(extension.pkgName)
             dev.errnolink.tsuzuki.mangadex.backup.NekoMergeReconciler.enqueueAfterExtensionChange()
             // KMK <--
             updatePendingUpdatesCount()
@@ -462,10 +494,14 @@ class ExtensionManager(
 
     private fun Extension.Installed.updateExists(availableExtension: Extension.Available? = null): Boolean {
         val availableExt = availableExtension
-            ?: availableExtensionMapFlow.value[pkgName]
+            // KMK -->
+            ?: availableExtensionMapFlow.value[identityKey]
+            // KMK <--
             ?: return false
 
-        return (availableExt.versionCode > versionCode || availableExt.libVersion > libVersion)
+        // KMK -->
+        return isOutdatedComparedTo(availableExt)
+        // KMK <--
     }
 
     private fun updatePendingUpdatesCount() {

@@ -37,6 +37,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.max
+import kotlin.math.roundToInt
+import androidx.compose.ui.layout.layout
 
 @Composable
 fun largeTitlesEnabled(): Boolean =
@@ -73,6 +75,19 @@ fun rememberLargeTitleCollapse(state: LazyListState, enabled: Boolean): State<Fl
     }
 }
 
+/** What stands between the top row and a page and moves the page down by [height], which only layout reads. */
+@androidx.compose.runtime.Immutable
+class TopRoom(val height: () -> Dp) {
+    /** [padding] with this room on top of it. */
+    fun under(padding: PaddingValues): PaddingValues = Padding(padding, height)
+
+    private data class Padding(val page: PaddingValues, val height: () -> Dp) : PaddingValues by page {
+        override fun calculateTopPadding(): Dp = page.calculateTopPadding() + height()
+    }
+}
+
+val LocalTopRoom = androidx.compose.runtime.staticCompositionLocalOf { TopRoom { 0.dp } }
+
 private const val LargeTitleKey = "tsuzuki-large-title"
 
 private val LargeTitleBlur = 10.dp
@@ -90,11 +105,14 @@ fun LargeTitleScaffold(
     bottomPadding: Dp = 0.dp,
     itemSpacing: Dp = TsuzukiSpacing.section,
     capContent: Boolean = true,
+    /** How far something else has taken the large title's place, as a search field does: at 1 the rows stand where it stood. Read in layout. */
+    titleAway: () -> Float = { 0f },
     content: LazyListScope.() -> Unit,
 ) {
     val colors = TsuzukiTheme.colors
     val density = LocalDensity.current
     val reduced = TsuzukiTheme.motion.reduced
+    val moving = LocalNavigationMotion.current
     var bottomHeight by remember { mutableIntStateOf(0) }
     val topBodyDp = remember { mutableFloatStateOf(TsuzukiTopBar.bodyHeightDp) }
     if (TsuzukiTopBar.bodyHeightDp > topBodyDp.floatValue) {
@@ -122,11 +140,13 @@ fun LargeTitleScaffold(
             modifier = Modifier.fillMaxSize().floatingNavigationScroll(glassContext).glassSource(glassContext),
             verticalArrangement = Arrangement.spacedBy(itemSpacing),
             flingBehavior = tsuzukiFlingBehavior(),
-            contentPadding = PaddingValues(
-                start = capInset,
-                end = capInset,
-                top = statusTop + topBodyDp.floatValue.dp,
-                bottom = max(with(density) { bottomHeight.toDp().value }, bottomPadding.value).dp + TsuzukiSpacing.section,
+            contentPadding = LocalTopRoom.current.under(
+                PaddingValues(
+                    start = capInset,
+                    end = capInset,
+                    top = statusTop + topBodyDp.floatValue.dp,
+                    bottom = max(with(density) { bottomHeight.toDp().value }, bottomPadding.value).dp + TsuzukiSpacing.section,
+                ),
             ),
         ) {
             if (largeTitles) {
@@ -134,16 +154,21 @@ fun LargeTitleScaffold(
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = TsuzukiSpacing.gutter, vertical = TsuzukiSpacing.small)
+                            .layout { measurable, constraints ->
+                                val placeable = measurable.measure(constraints)
+                                val left = 1f - titleAway().coerceIn(0f, 1f)
+                                layout(placeable.width, (placeable.height * left).roundToInt()) { placeable.place(0, 0) }
+                            }
+                            .padding(horizontal = TsuzukiSpacing.gutter)
                             .graphicsLayer {
                                 // TOP-02: the collapse is read here in the layer block, so the
                                 // scroll drives the title without recomposing the scaffold.
                                 val collapseProgress = collapse.value
                                 val fade = M3Motion.fadeThroughOut(collapseProgress)
-                                alpha = fade
+                                alpha = fade * M3Motion.fadeThroughOut(titleAway().coerceIn(0f, 1f))
                                 translationY = -8.dp.toPx() * collapseProgress
                                 val hold = LargeTitleBlur.toPx() * (1f - fade)
-                                renderEffect = if (!reduced && hold > 0.25f && Build.VERSION.SDK_INT >= 31) {
+                                renderEffect = if (!reduced && !moving && hold > 0.25f && Build.VERSION.SDK_INT >= 31) {
                                     androidx.compose.ui.graphics.BlurEffect(hold, hold)
                                 } else {
                                     null
@@ -152,7 +177,7 @@ fun LargeTitleScaffold(
                     ) {
                         TsuzukiText(
                             text = title,
-                            style = TsuzukiTheme.typography.largeTitle,
+                            style = TsuzukiTheme.typography.title1,
                             color = colors.text,
                         )
                     }

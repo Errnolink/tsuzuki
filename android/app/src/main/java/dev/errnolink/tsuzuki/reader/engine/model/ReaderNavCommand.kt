@@ -12,6 +12,7 @@ sealed interface ReaderNavCommand {
     data class SnapToPage(
         val pageIndex: Int,
         val chapterId: Long? = null,
+        val inPageFraction: Float = 0f,
     ) : ReaderNavCommand
 
     data class ScrollToItem(

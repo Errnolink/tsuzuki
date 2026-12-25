@@ -1,7 +1,9 @@
 package eu.kanade.tachiyomi.data.sync.service
 
 import android.content.Context
+import dev.errnolink.tsuzuki.sync.NekoMergeExchange
 import dev.errnolink.tsuzuki.sync.SyncFailurePolicy
+import dev.errnolink.tsuzuki.sync.SyncRefused
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.tachiyomi.data.backup.models.Backup
 import eu.kanade.tachiyomi.data.sync.SyncNotifier
@@ -25,6 +27,7 @@ import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
 import logcat.logcat
 import tachiyomi.core.common.util.system.logcat
+import okhttp3.ConnectionPool
 import okhttp3.Headers
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -33,6 +36,7 @@ import org.apache.http.HttpStatus
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 
 class SyncYomiSyncService(
     context: Context,
@@ -42,11 +46,12 @@ class SyncYomiSyncService(
 
     private val protoBuf: ProtoBuf = Injekt.get(),
     private val probeTimeoutMs: Long = PROBE_TIMEOUT_MS,
+    hubSockets: SocketFactory? = null,
 ) : SyncService(context, json, syncPreferences) {
 
     // KMK -->
     companion object {
-        private val client by lazy {
+        private val defaultClient by lazy {
             OkHttpClient.Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(120, TimeUnit.SECONDS)
@@ -55,11 +60,23 @@ class SyncYomiSyncService(
         }
 
         // KMK -->
+        private val hubClient by lazy {
+            defaultClient.newBuilder().followRedirects(false).retryOnConnectionFailure(false).build()
+        }
         internal const val PROBE_TIMEOUT_MS = 5_000L
         internal val FULL_SYNC_INTERVAL_MS = TimeUnit.HOURS.toMillis(24)
         // KMK <--
     }
     // KMK <--
+
+    private val automaticHub = hubSockets != null
+    // A paired PC gets new connections for every sync: a kept one may lead to a PC that has restarted since.
+    private val client = when {
+        hubSockets != null -> hubClient.newBuilder().socketFactory(hubSockets).proxy(java.net.Proxy.NO_PROXY)
+            .connectionPool(ConnectionPool()).build()
+        syncPreferences.isPairedHub() -> hubClient.newBuilder().connectionPool(ConnectionPool()).build()
+        else -> defaultClient
+    }
 
     private class SyncYomiException(message: String?) : Exception(message)
 
@@ -113,7 +130,12 @@ class SyncYomiSyncService(
                 )
                 client.newCall(request).await().use { response ->
                     if (!response.isSuccessful) return@withTimeoutOrNull null
-                    json.decodeFromString(HubVersion.serializer(), response.body.string()).seq.takeIf { it >= 0 }
+                    val seq = json.decodeFromString(HubVersion.serializer(), response.body.string()).seq
+                    if (seq < 0) return@withTimeoutOrNull null
+                    response.header("X-Tsuzuki-Hub")?.let { id ->
+                        syncPreferences.rememberHub(id, request.url.toString().removeSuffix("/api/sync/v2/version"))
+                    }
+                    seq
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -144,8 +166,9 @@ class SyncYomiSyncService(
             val cursor = syncPreferences.syncCursor().get()
             val fullUpload = syncData.fullUpload
             val deletedCategories = syncPreferences.categoryState.deleted()
+            val native = NekoMergeExchange.asked(syncPreferences.syncCaps().get(), exchangeOn)
 
-            val payload: Backup
+            var payload: Backup
             val sectionDigests: Set<String>
             if (fullUpload) {
                 payload = backup
@@ -156,10 +179,17 @@ class SyncYomiSyncService(
                 payload = sections.backup
                 sectionDigests = sections.digests
             }
+            // Tsuzuki: to a hub that knows the contract the merged titles go in the native form.
+            if (native) payload = toNative(syncData, payload)
 
             val host = clientHost()
             // KMK -->
             val chapterDelta = chapterDeltaCapEnabled(syncPreferences.syncCaps().get())
+            // What carries a later stamp was changed here; a full upload doesn't show that otherwise.
+            // After the clock was set back the stamps can't tell, so everything counts as changed here:
+            // of a chapter read on both sides the further place then stays.
+            val since = syncPreferences.lastPushedAt().get().takeIf { it <= syncData.snapshotStartedAt } ?: 0
+            val requestId = NekoMergeExchange.requestId(syncData.deviceId, syncData.snapshotStartedAt)
             // KMK <--
             val headers = Headers.Builder()
                 .add("X-API-Token", syncPreferences.clientAPIKey().get())
@@ -168,12 +198,17 @@ class SyncYomiSyncService(
                 .add("X-Sync-Cursor", cursor.toString())
                 .add("X-Sync-Full", fullUpload.toString())
                 .apply {
+                    // KMK -->
+                    add("X-Sync-Since", since.toString())
+                    // KMK <--
                     if (deletedCategories.isNotEmpty()) {
                         add("X-Sync-Deleted-Categories", deletedCategories.joinToString(","))
                     }
                     // KMK -->
-                    if (chapterDelta) {
-                        add("X-Sync-Caps", "chapter-delta")
+                    // Tsuzuki: EXCHANGE.md 2.1 and 2.2. With the switch off both stay as they were.
+                    NekoMergeExchange.capsHeader(native, chapterDelta)?.let { add(NekoMergeExchange.HEADER_CAPS, it) }
+                    if (native) {
+                        add(NekoMergeExchange.HEADER_REQUEST_ID, requestId)
                     }
                     // KMK <--
                 }
@@ -197,7 +232,7 @@ class SyncYomiSyncService(
                     client.newCall(request).await()
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
-                    if (attempt < 2 && (e is java.io.IOException || e is java.net.SocketTimeoutException)) {
+                    if (!automaticHub && attempt < 2 && e is java.io.IOException) {
                         logcat(LogPriority.WARN, e) { "Sync merge transient network error, retrying" }
                         kotlinx.coroutines.delay(1500L + kotlin.random.Random.nextLong(1500))
                         continue
@@ -206,10 +241,10 @@ class SyncYomiSyncService(
                 }
 
                 val shouldRetry = responseResult.use { response ->
-                    if (response.code == HttpStatus.SC_UNAUTHORIZED) {
-                        throw SyncYomiException("SyncYomi authentication failed (401): check the API key")
+                    if (response.code == HttpStatus.SC_UNAUTHORIZED || response.code == HttpStatus.SC_FORBIDDEN) {
+                        throw SyncRefused("SyncYomi authentication failed (${response.code}): check the API key")
                     }
-                    if (response.code in 500..599 && attempt < 2) {
+                    if (!automaticHub && response.code in 500..599 && attempt < 2) {
                         logcat(LogPriority.WARN) { "Sync merge server error (${response.code}), retrying" }
                         return@use true
                     }
@@ -225,12 +260,27 @@ class SyncYomiSyncService(
                     changed = response.headers["X-Sync-Changed"]?.equals("true", ignoreCase = true) == true
                     fullRequested = response.headers["X-Sync-Full-Requested"]?.equals("true", ignoreCase = true) == true
 
+                    // Tsuzuki: EXCHANGE.md 2.2. An answer to another request, or built on another cursor, is dropped whole.
+                    val namedForm = response.header(NekoMergeExchange.HEADER_FORM)
+                    if (native && namedForm == null) {
+                        // The hub went back to an older version since it was asked: it took the native form for plain titles.
+                        // It is asked again, and gets everything once more in the form it reads.
+                        syncPreferences.capabilitiesProbedAt().set(0L)
+                        fullRequested = true
+                    } else if (native) {
+                        val answerId = response.header(NekoMergeExchange.HEADER_REQUEST_ID)
+                        val base = response.header(NekoMergeExchange.HEADER_BASE)?.toLongOrNull()
+                        if (answerId != requestId || base != cursor) {
+                            logcat(LogPriority.WARN) { "A held or replayed sync answer was dropped" }
+                            throw SyncYomiException("The hub answered another sync request; nothing was applied")
+                        }
+                    }
                     val bytes = response.body.byteStream().use { it.readBytes() }
                     responseBackup = if (bytes.isEmpty()) {
                         Backup()
                     } else {
                         try {
-                            protoBuf.decodeFromByteArray(Backup.serializer(), bytes)
+                            stage(protoBuf.decodeFromByteArray(Backup.serializer(), bytes), syncData, since)
                         } catch (e: SerializationException) {
                             logcat(LogPriority.ERROR, throwable = e) { "Bad content responded from server" }
                             throw SyncYomiException("SyncYomi returned an undecodable backup")
@@ -321,6 +371,9 @@ class SyncYomiSyncService(
         )
 
         client.newCall(request).await().use { response ->
+            if (response.code == HttpStatus.SC_UNAUTHORIZED || response.code == HttpStatus.SC_FORBIDDEN) {
+                throw SyncRefused("SyncYomi authentication failed (${response.code}): check the API key")
+            }
             if (!response.isSuccessful) {
                 throw SyncYomiException("SyncYomi v2 capabilities probe failed (HTTP ${response.code})")
             }
@@ -337,6 +390,7 @@ class SyncYomiSyncService(
     }
 
     private suspend fun reportSyncEvent(event: SyncEventStatus, message: String? = null) {
+        if (automaticHub) return
         withContext(NonCancellable) {
             try {
                 val headers = Headers.Builder()

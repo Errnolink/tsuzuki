@@ -42,6 +42,7 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
     private HashSet<string> inLibrary = [];
     private readonly HashSet<string> adding = [];
     private bool marksDirty = true;
+    private bool attached;
     private ISource? source;
     private readonly Flyout filterFlyout = CreateFilterFlyout();
     private Dictionary<string, IReadOnlyList<string>> draft = [];
@@ -50,7 +51,9 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
     public BrowsePage()
     {
         InitializeComponent();
-        TileGrid.Padding = new Thickness(36, 28, 36, 48);
+        App.MainWindow.Shell.ContentClassChanged += (_, _) => ApplyWidthClass();
+        Loaded += (_, _) => ApplyWidthClass();
+        ApplyWidthClass();
         TileGrid.ItemTemplate = TileTemplate;
         TileGrid.ItemsPanel = (ItemsPanelTemplate)XamlReader.Load(
             """<ItemsPanelTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><ItemsWrapGrid Orientation="Horizontal"/></ItemsPanelTemplate>""");
@@ -83,27 +86,52 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
                 SubmitSearch(string.Empty);
             }
         };
-        if (Services.Engine is { } engine)
-        {
-            engine.Library.Changed += (_, _) => marksDirty = true;
-        }
+        Unloaded += (_, _) => Detach();
+        Loaded += (_, _) => Attach();
         AppHost.EngineReady += OnEngineReady;
         source = PickSource();
         BuildSources();
         BuildModes();
     }
 
+    private void Attach()
+    {
+        if (attached || Services.Engine is not { } engine)
+        {
+            return;
+        }
+        attached = true;
+        engine.Library.Changed += OnLibraryChanged;
+        engine.Extensions.Changed += OnExtensionsChanged;
+    }
+
+    private void Detach()
+    {
+        if (attached && Services.Engine is { } engine)
+        {
+            engine.Library.Changed -= OnLibraryChanged;
+            engine.Extensions.Changed -= OnExtensionsChanged;
+        }
+        attached = false;
+    }
+
+    private void OnLibraryChanged(object? sender, EventArgs e) => marksDirty = true;
+
+    private void OnExtensionsChanged(object? sender, EventArgs e) => Ui.Enqueue(DispatcherQueue, OnSourcesChanged, "browse-sources");
+
     private void OnEngineReady(object? sender, EventArgs e)
     {
         Ui.Enqueue(DispatcherQueue, () =>
         {
+            if (IsLoaded)
+            {
+                Attach();
+            }
             if (source is not null || PickSource() is not { } picked)
             {
                 return;
             }
             source = picked;
-            Services.Engine!.Library.Changed += (_, _) => marksDirty = true;
-            Services.Engine.Extensions.Changed += (_, _) => Ui.Enqueue(DispatcherQueue, OnSourcesChanged, "browse-sources");
             BuildSources();
             BuildModes();
             if (items.Count == 0 && paging?.Loading != true)
@@ -119,13 +147,16 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
         {
             return;
         }
-        if (source is not null && engine.Sources.Get(source.Id) is null && PickSource() is { } fallback)
+        var current = source is null ? null : engine.Sources.Get(source.Id);
+        if (current is null && PickSource() is { } fallback)
         {
             ChangeSource(fallback);
             BuildModes();
             Reload();
             return;
         }
+        // An updated extension registers new instances of its sources.
+        source = current ?? source;
         BuildSources();
     }
 
@@ -137,7 +168,7 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
         }
         return Services.Settings.BrowseSource is { } remembered && engine.Sources.Get(remembered) is { } chosen
             ? chosen
-            : engine.Sources.All.FirstOrDefault();
+            : AppHost.ListedSources().FirstOrDefault();
     }
 
     public static string SourceLabel(ISource candidate, IReadOnlyList<ISource> all) =>
@@ -224,7 +255,7 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
     private static Style MakeContainerStyle()
     {
         var style = new Style(typeof(GridViewItem));
-        style.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(0, 0, 20, 28)));
+        style.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(0, 0, Tz.Layout.GridGap, Tz.Layout.GridRowGap)));
         style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
         style.Setters.Add(new Setter(Control.IsTabStopProperty, false));
         style.Setters.Add(new Setter(GridViewItem.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
@@ -234,13 +265,27 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
 
     private void BuildSources()
     {
-        var all = Services.Engine?.Sources.All ?? [];
+        var all = AppHost.ListedSources();
         var menu = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
         foreach (var candidate in all)
         {
             var item = new RadioMenuFlyoutItem { Text = SourceLabel(candidate, all), GroupName = "BrowseSource", IsChecked = candidate == source };
             item.Click += (_, _) => SelectSource(candidate);
             menu.Items.Add(item);
+        }
+        if (source is Tsuzuki.Core.Extensions.JvmSource { Configurable: true } configurable)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            var settings = new MenuFlyoutItem { Text = $"{configurable.Name} settings" };
+            settings.Click += (_, _) => _ = Log.Guard("source-settings", async () =>
+            {
+                if (await SourceSettingsDialog.ShowAsync(configurable) && source == configurable)
+                {
+                    SessionSpecs.Remove(configurable.Id);
+                    ForceReload();
+                }
+            });
+            menu.Items.Add(settings);
         }
         SourcePicker.Flyout = menu;
         SourcePicker.IsEnabled = all.Count > 0;
@@ -300,7 +345,7 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
         var refresh = new Button
         {
             Style = (Style)Application.Current.Resources["TzIconButton"],
-            Content = new FontIcon { FontFamily = (Microsoft.UI.Xaml.Media.FontFamily)Application.Current.Resources["TzIconFont"], Glyph = Icons.Refresh, FontSize = 14 },
+            Content = new FontIcon { FontFamily = (Microsoft.UI.Xaml.Media.FontFamily)Application.Current.Resources["TzIconFont"], Glyph = Icons.Refresh, FontSize = Tz.Icon.Medium },
             VerticalAlignment = VerticalAlignment.Center,
         };
         ToolTipService.SetToolTip(refresh, "Reload from the source (F5)");
@@ -319,25 +364,12 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
 
     private void UpdateSummary()
     {
-        if (source is not { } current)
+        if (source is null)
         {
             Summary.Text = "No sources available";
             return;
         }
-        var filters = ActiveFilters;
-        var suffix = filters switch
-        {
-            0 => string.Empty,
-            1 => " · 1 filter",
-            _ => $" · {filters} filters",
-        };
-        Summary.Text = mode switch
-        {
-            Mode.Latest => $"Latest updates on {current.Name}",
-            Mode.Search when query.Length > 0 => $"Results for “{query}” on {current.Name}{suffix}",
-            Mode.Search => $"Filtered titles on {current.Name}{suffix}",
-            _ => $"Popular on {current.Name}",
-        };
+        Summary.Text = string.Empty;
     }
 
     private static ToggleButton Chip(string label, bool isChecked)
@@ -350,6 +382,10 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
     private void AddMode(string label, Mode target)
     {
         var chip = Chip(label, mode == target);
+        chip.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        chip.CornerRadius = Design.Tz.Radius("TzControlRadius");
+        chip.Resources["TzAccentSoft"] = Design.Theme.Brush("TzTonalFill");
+        chip.Resources["TzAccent"] = Design.Theme.Brush("TzText");
         chip.Click += (_, _) =>
         {
             if (mode == target)
@@ -405,7 +441,7 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
                 var marked = inLibrary.Contains(Key(item));
                 if (items[i].InLibrary != marked)
                 {
-                    ReplaceQuietly(item, d => d with { InLibrary = marked, Caption = marked ? "In library" : StatusText(item.Manga.Status) });
+                    ReplaceQuietly(item, d => d with { InLibrary = marked });
                 }
             }
         }
@@ -490,7 +526,7 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
         {
             var item = new BrowseItem(current, manga);
             var marked = inLibrary.Contains(Key(item));
-            items.Add(new TileData(0, manga.Title, manga.ThumbnailUrl, marked ? "In library" : StatusText(manga.Status), 0, false, false, item, marked, AddToLibrary, current.Id));
+            items.Add(new TileData(0, manga.Title, manga.ThumbnailUrl, StatusText(manga.Status), 0, false, false, item, marked, AddToLibrary, current.Id));
         }
         if (items.Count == 0)
         {
@@ -577,7 +613,8 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
         }
         catch (Exception e) when (e is not OperationCanceledException || e is TaskCanceledException)
         {
-            OfflineToast(manga);
+            Log.Error("browse add", e);
+            Toasts.Show("Couldn't add to library", manga.Title, Icons.Alert);
             return;
         }
         finally
@@ -586,7 +623,7 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
         }
         inLibrary.Add(key);
         resolved[key] = id;
-        ReplaceQuietly(item, d => d with { MangaId = id, InLibrary = true, Caption = "In library" });
+        ReplaceQuietly(item, d => d with { MangaId = id, InLibrary = true });
         AnnounceAdded(id, manga);
         _ = RefreshChaptersInBackgroundAsync(id, manga);
     }
@@ -637,7 +674,7 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
 
     private static Flyout CreateFilterFlyout()
     {
-        var style = new Style(typeof(FlyoutPresenter));
+        var style = new Style(typeof(FlyoutPresenter)) { BasedOn = (Style)Application.Current.Resources["DefaultFlyoutPresenterStyle"] };
         style.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, 560d));
         style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
         style.Setters.Add(new Setter(ScrollViewer.VerticalScrollModeProperty, ScrollMode.Disabled));
@@ -694,10 +731,10 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
 
     private FrameworkElement FilterStatus(ISource current, bool failed)
     {
-        var panel = new StackPanel { Width = 360, Padding = new Thickness(20), Spacing = 10 };
+        var panel = new StackPanel { Width = Tz.Measure.Panel, Padding = new Thickness(Tz.Space.Large), Spacing = Tz.Space.Small };
         if (!failed)
         {
-            var ring = new ProgressRing { IsActive = true, Width = 24, Height = 24, HorizontalAlignment = HorizontalAlignment.Center };
+            var ring = new ProgressRing { IsActive = true, Width = Tz.Size.Chip, Height = Tz.Size.Chip, HorizontalAlignment = HorizontalAlignment.Center };
             A11y.Name(ring, $"Loading {current.Name} filters");
             panel.Children.Add(ring);
             panel.Children.Add(new TextBlock { Text = $"Loading {current.Name} filters…", Style = Res("TzSecondary"), HorizontalAlignment = HorizontalAlignment.Center });
@@ -714,6 +751,13 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
 
     private void ShowFilterPanel(ISource current, IReadOnlyList<FilterSpec> specs)
     {
+        if (specs.Count == 0)
+        {
+            var none = new StackPanel { Width = Tz.Measure.Panel, Padding = new Thickness(Tz.Space.Large) };
+            none.Children.Add(new TextBlock { Text = $"{current.Name} has no filters", Style = Res("TzSecondary"), TextWrapping = TextWrapping.Wrap });
+            filterFlyout.Content = none;
+            return;
+        }
         draft = new Dictionary<string, IReadOnlyList<string>>(Applied);
         filterFlyout.Content = BuildFilterPanel(current, specs);
     }
@@ -732,8 +776,8 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
             };
         }
 
-        var body = new StackPanel { Spacing = 22 };
-        var fields = new Grid { ColumnSpacing = 12, RowSpacing = 14 };
+        var body = new StackPanel { Spacing = Tz.Space.Section };
+        var fields = new Grid { ColumnSpacing = Tz.Space.Medium, RowSpacing = Tz.Space.Medium };
         fields.ColumnDefinitions.Add(new ColumnDefinition());
         fields.ColumnDefinitions.Add(new ColumnDefinition());
         foreach (var spec in specs.Where(s => s.Kind is FilterKind.Select or FilterKind.Text))
@@ -762,15 +806,15 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
         }
         Changed();
 
-        var header = new StackPanel { Padding = new Thickness(20, 16, 20, 10), Spacing = 2 };
+        var header = new StackPanel { Padding = new Thickness(Tz.Space.Large, Tz.Space.Large, Tz.Space.Large, Tz.Space.Small), Spacing = Tz.Space.Tiny };
         header.Children.Add(new TextBlock { Text = "Filters", Style = Res("TzSubtitle") });
         header.Children.Add(new TextBlock { Text = current.Name, Style = Res("TzCaption") });
 
         var scroll = new ScrollViewer
         {
             Content = body,
-            MaxHeight = 460,
-            Padding = new Thickness(20, 4, 20, 20),
+            MaxHeight = Tz.Measure.Message,
+            Padding = new Thickness(Tz.Space.Large, Tz.Space.XSmall, Tz.Space.Large, Tz.Space.Large),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
@@ -784,14 +828,12 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
             draft = [];
             filterFlyout.Content = BuildFilterPanel(current, specs);
         };
-        var apply = new Button { Content = "Apply", Style = Res("AccentButtonStyle") };
+        var apply = new Button { Content = "Apply", Style = Res("TzAccentButton") };
         A11y.Name(apply, "Apply filters");
         apply.Click += (_, _) => ApplyFilters(current, specs);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        buttons.Children.Add(reset);
-        buttons.Children.Add(apply);
+        var buttons = new ButtonRow(ControlSize.List(reset), ControlSize.List(apply));
         Grid.SetColumn(buttons, 1);
-        var footerRow = new Grid { ColumnSpacing = 12 };
+        var footerRow = new Grid { ColumnSpacing = Tz.Space.Medium };
         footerRow.ColumnDefinitions.Add(new ColumnDefinition());
         footerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         footerRow.Children.Add(count);
@@ -800,12 +842,12 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
         {
             Child = footerRow,
             BorderBrush = Theme.Brush("TzStroke"),
-            BorderThickness = new Thickness(0, 1, 0, 0),
-            Padding = new Thickness(20, 12, 20, 12),
+            BorderThickness = new Thickness(0, Tz.Space.Hairline, 0, 0),
+            Padding = new Thickness(Tz.Space.Large, Tz.Space.Medium, Tz.Space.Large, Tz.Space.Medium),
         };
         Grid.SetRow(footer, 2);
 
-        var root = new Grid { Width = 500 };
+        var root = new Grid { Width = Tz.Measure.Message };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -856,8 +898,8 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
 
     private static StackPanel Section(string label, string? hint, UIElement content)
     {
-        var section = new StackPanel { Spacing = 10 };
-        var head = new StackPanel { Spacing = 2 };
+        var section = new StackPanel { Spacing = Tz.Space.Small };
+        var head = new StackPanel { Spacing = Tz.Space.Tiny };
         head.Children.Add(new TextBlock { Text = label, Style = Res("TzBodyStrong") });
         if (hint is not null)
         {
@@ -873,9 +915,9 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
         Style = Res("TzChip"),
         Content = label,
         IsChecked = isChecked,
-        MinHeight = 30,
-        Padding = new Thickness(12, 0, 12, 0),
-        FontSize = 12,
+        MinHeight = Tz.Size.ControlSmall,
+        Padding = new Thickness(Tz.Space.Medium, 0, Tz.Space.Medium, 0),
+        FontSize = Tz.Type.Caption,
     };
 
     private static IReadOnlyList<string> Ordered(FilterSpec spec, ICollection<string> values) =>
@@ -883,7 +925,7 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
 
     private WrapPanel MultiChips(FilterSpec spec, Action changed)
     {
-        var wrap = new WrapPanel { HorizontalSpacing = 8, VerticalSpacing = 8 };
+        var wrap = new WrapPanel { HorizontalSpacing = Tz.Space.Small, VerticalSpacing = Tz.Space.Small };
         var selected = new SearchQuery(query, draft).Get(spec);
         foreach (var option in spec.Options)
         {
@@ -911,10 +953,10 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
 
     private StackPanel TriStateGroups(FilterSpec spec, Action changed)
     {
-        var groups = new StackPanel { Spacing = 14 };
+        var groups = new StackPanel { Spacing = Tz.Space.Medium };
         foreach (var group in spec.Options.GroupBy(o => o.Group))
         {
-            var wrap = new WrapPanel { HorizontalSpacing = 8, VerticalSpacing = 8 };
+            var wrap = new WrapPanel { HorizontalSpacing = Tz.Space.Small, VerticalSpacing = Tz.Space.Small };
             foreach (var option in group)
             {
                 wrap.Children.Add(TriStateChip(spec, option, changed));
@@ -924,7 +966,7 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
                 groups.Children.Add(wrap);
                 continue;
             }
-            var labelled = new StackPanel { Spacing = 8 };
+            var labelled = new StackPanel { Spacing = Tz.Space.Small };
             labelled.Children.Add(new TextBlock { Text = name.ToUpperInvariant(), Style = Res("TzKicker") });
             labelled.Children.Add(wrap);
             groups.Children.Add(labelled);
@@ -983,12 +1025,12 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
 
     private static StackPanel TriStateContent(string label, bool excluded)
     {
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tz.Space.Compact };
         content.Children.Add(new FontIcon
         {
             Glyph = excluded ? Icons.Close : Icons.Check,
             FontFamily = (FontFamily)Application.Current.Resources["TzIconFont"],
-            FontSize = 12,
+            FontSize = Tz.Icon.Small,
         });
         content.Children.Add(new TextBlock
         {
@@ -1048,6 +1090,20 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
             .Select(tile => tile.CoverElement)
             .ToList();
 
+    private void ApplyWidthClass()
+    {
+        var pad = Tz.Space.Page(App.MainWindow.Shell.ContentClass);
+        TileGrid.Padding = new Thickness(pad, Tz.Space.PageTop, pad, Tz.Space.ListEnd);
+        var narrow = App.MainWindow.Shell.Tight;
+        Summary.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        Grid.SetColumnSpan(TitleBlock, narrow ? 3 : 1);
+        Grid.SetRow(Tools, narrow ? 1 : 0);
+        Grid.SetColumn(Tools, narrow ? 0 : 2);
+        Grid.SetColumnSpan(Tools, narrow ? 3 : 1);
+        Tools.Margin = narrow ? new Thickness(0) : new Thickness(0, -Tz.Space.XSmall, Math.Max(0, Tz.Size.CaptionButtons - pad), -Tz.Space.XSmall);
+        SourceSearch.Width = Tz.Measure.Menu;
+    }
+
     private void Relayout()
     {
         if (!EnsureTileMetrics())
@@ -1068,7 +1124,7 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
         {
             return false;
         }
-        const double spacing = 20;
+        var spacing = Tz.Layout.GridGap;
         var columns = Math.Max(2, (int)Math.Floor((available + spacing) / (Services.Settings.TileWidth + spacing)));
         var width = Math.Floor((available - 1) / columns) - spacing;
         if (Math.Abs(width - tileWidth) < 0.5 && !double.IsNaN(panel.ItemWidth))
@@ -1077,7 +1133,7 @@ public sealed partial class BrowsePage : TzPage, ITzPage, ICoverHost
         }
         tileWidth = width;
         panel.ItemWidth = width + spacing;
-        panel.ItemHeight = width * 1.5 + 65 + 28;
+        panel.ItemHeight = width * 1.5 + TileLayout.TextBlockHeight + Tz.Layout.GridRowGap;
         return true;
     }
 

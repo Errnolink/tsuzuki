@@ -17,7 +17,9 @@ object ExtensionSyncRules {
     const val REASON_UNTRUSTED_REPO = "UNTRUSTED_REPO"
     const val REASON_FINGERPRINT_MISMATCH = "FINGERPRINT_MISMATCH"
     const val REASON_NOT_IN_REPO = "NOT_IN_REPO"
+    const val REASON_CONSENT_REQUIRED = "CONSENT_REQUIRED"
     const val REASON_UNINSTALLS_DISABLED = "UNINSTALLS_DISABLED"
+    const val REASON_UNINSTALL_ALREADY_ASKED = "UNINSTALL_ALREADY_ASKED"
     const val REASON_INSTALL_FAILED = "INSTALL_FAILED"
 
     sealed interface PkgResolution {
@@ -74,18 +76,44 @@ object ExtensionSyncRules {
             ),
         )
 
+    /** `REASON:package` for each wanted extension that is still missing after [changes]. */
+    fun notInstalled(resolved: Map<String, PkgResolution>, changes: List<Change>): Set<String> =
+        changes
+            .filter { resolved[it.pkgName] is PkgResolution.Wanted && it.action != Action.INSTALLED }
+            .map { "${if (it.action == Action.FAILED) REASON_INSTALL_FAILED else it.reason}:${it.pkgName}" }
+            .toSet()
+
+    /** One sentence per reason in [notInstalled], for the sync settings. */
+    fun explainNotInstalled(notInstalled: Set<String>): List<String> {
+        val counts = notInstalled.groupingBy { it.substringBefore(':') }.eachCount()
+        return listOf(
+            REASON_CONSENT_REQUIRED to "not installed. Turn on “Allow synced extension installs” to install",
+            REASON_UNTRUSTED_REPO to "not installed: no approved repository on this device for",
+            REASON_NOT_IN_REPO to "not installed: the repository doesn't list",
+            REASON_FINGERPRINT_MISMATCH to "not installed: the signing key doesn't match the approved repository for",
+            REASON_INSTALL_FAILED to "not installed: the download or install failed for",
+        ).mapNotNull { (reason, text) ->
+            counts[reason]?.let { if (it == 1) "1 synced extension $text it." else "$it synced extensions $text them." }
+        }
+    }
+
     fun planChanges(
         resolved: Map<String, PkgResolution>,
         installed: Map<String, InstalledExtension>,
         catalog: Map<String, CatalogEntry>,
         trustedRepos: Map<String, String>,
         syncUninstalls: Boolean,
+        allowInstalls: Boolean = true,
     ): List<Change> {
         val changes = mutableListOf<Change>()
         resolved.forEach { (pkg, state) ->
             when (state) {
                 is PkgResolution.Wanted -> {
                     if (installed.containsKey(pkg) || isBuiltIn(pkg)) return@forEach
+                    if (!allowInstalls) {
+                        changes.add(Change(pkg, Action.SKIPPED, REASON_CONSENT_REQUIRED))
+                        return@forEach
+                    }
                     val trustedKey = trustedRepos[state.entry.repoIndexUrl.lowercase()]
                     val catalogEntry = catalog[pkg]
                     when {

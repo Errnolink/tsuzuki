@@ -9,7 +9,10 @@ import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import eu.kanade.domain.track.store.DelayedTrackingStore
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.data.BackupRestoreStatus
+import dev.errnolink.tsuzuki.data.library.RecentFinds
 import eu.kanade.tachiyomi.data.LibraryUpdateStatus
+import tachiyomi.domain.manga.interactor.GetFavorites
+import tachiyomi.domain.manga.repository.MangaRepository
 import eu.kanade.tachiyomi.data.SyncStatus
 import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.cache.CoverCache
@@ -151,12 +154,15 @@ class AppModule(val app: Application) : InjektModule {
 
         addSingletonFactory { ChapterCache(app, get(), get()) }
         addSingletonFactory { CoverCache(app) }
+        // SY -->
+        addSingletonFactory { exh.eh.EHentaiUpdateHelper(app) }
+        // SY <--
         addSingletonFactory { dev.errnolink.tsuzuki.data.listing.ListingCache(java.io.File(app.cacheDir, "listings")) }
 
         addSingletonFactory { NetworkHelper(app, get(), get()) }
         addSingletonFactory { JavaScriptEngine(app) }
 
-        addSingletonFactory<SourceManager> { AndroidSourceManager(app, get(), get()) }
+        addSingletonFactory<SourceManager> { AndroidSourceManager(app, lazy { get() }, get()) }
         addSingletonFactory { ExtensionManager(app) }
 
         addSingletonFactory { DownloadProvider(app) }
@@ -177,7 +183,15 @@ class AppModule(val app: Application) : InjektModule {
         // KMK -->
         addSingletonFactory { BackupRestoreStatus() }
         addSingletonFactory { SyncStatus() }
-        addSingletonFactory { LibraryUpdateStatus() }
+        addSingletonFactory {
+            LibraryUpdateStatus(
+                RecentFinds(
+                    store = get(),
+                    library = { get<GetFavorites>().await() },
+                    libraryByIds = { ids -> get<MangaRepository>().getFavoritesByIds(ids) },
+                ),
+            )
+        }
         // KMK <--
 
         addSingletonFactory { GoogleDriveService(app) }

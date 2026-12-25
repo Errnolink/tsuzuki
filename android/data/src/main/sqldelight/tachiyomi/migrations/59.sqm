@@ -1,0 +1,14 @@
+-- The name of the icon somebody chose for a category. NULL is the tag, the icon every category starts with.
+ALTER TABLE categories ADD COLUMN icon TEXT;
+
+-- Made again so that a change of the icon alone counts as a change and is synced.
+DROP TRIGGER category_sync_version;
+CREATE TRIGGER category_sync_version AFTER UPDATE ON categories
+WHEN new._id > 0 AND new.is_syncing = 0 AND (
+    new.name != old.name OR new.sort != old.sort OR new.flags != old.flags OR new.hidden != old.hidden
+    OR new.icon IS NOT old.icon
+)
+BEGIN
+    UPDATE categories SET version = old.version + 1,
+        last_modified_at = strftime('%s', 'now') WHERE _id = new._id;
+END;

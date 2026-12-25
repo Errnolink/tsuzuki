@@ -82,6 +82,8 @@ internal sealed class SqliteRow
         set => _values[column] = value;
     }
 
+    public IReadOnlyCollection<string> Names => _values.Keys;
+
     public long Long(string column) => _values[column] is null ? 0 : Convert.ToInt64(_values[column]);
     public long? LongOrNull(string column) => _values[column] is null ? null : Convert.ToInt64(_values[column]);
     public double Double(string column) => _values[column] is null ? 0 : Convert.ToDouble(_values[column]);

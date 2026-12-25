@@ -58,13 +58,17 @@ internal suspend fun pushReadingStatuses(
     remoteStatuses: Map<String, String?>,
     status: FollowStatus = FollowStatus.READING,
     push: suspend (String, FollowStatus) -> Boolean,
+    savePushed: suspend (Long, FollowStatus) -> Unit,
     onProgress: suspend (String, Int, Int) -> Unit = { _, _, _ -> },
 ): Int {
     val changed = library.filter { remoteStatuses[it.uuid] == null }.distinctBy { it.uuid }
     var pushed = 0
 
     changed.forEachIndexed { index, title ->
-        if (push(title.uuid, status)) pushed++
+        if (push(title.uuid, status)) {
+            savePushed(title.id, status)
+            pushed++
+        }
         onProgress(title.title, index + 1, changed.size)
     }
 

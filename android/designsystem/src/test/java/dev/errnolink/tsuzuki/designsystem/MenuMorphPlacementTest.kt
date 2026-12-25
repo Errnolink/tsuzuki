@@ -219,4 +219,15 @@ class LiquidMorphTest {
         assertTrue(frame(1.02f).layerScale > 1f)
         assertEquals(1f, frame(1f).layerScale, 1e-4f)
     }
+
+    @Test
+    fun aTriggerHalfOutOfTheWindowKeepsItsMenuInside() {
+        val window = IntSize(892, 412)
+        val menu = IntSize(260, 200)
+        for (trigger in listOf(IntRect(148, 390, 216, 458), IntRect(148, -40, 216, 28), IntRect(860, 100, 928, 168), IntRect(148, 500, 216, 568))) {
+            val provider = PullDownMenuPositionProvider()
+            val at = provider.calculatePosition(trigger, window, androidx.compose.ui.unit.LayoutDirection.Ltr, menu)
+            assertTrue(at.x >= 0 && at.y >= 0 && at.x + menu.width <= window.width && at.y + menu.height <= window.height, "$trigger puts it at $at")
+        }
+    }
 }

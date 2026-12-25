@@ -7,13 +7,17 @@ import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.source.online.HttpSource
+import eu.kanade.tachiyomi.source.online.all.EHentai
 import eu.kanade.tachiyomi.source.online.all.MangaDex
 import eu.kanade.tachiyomi.source.online.all.MergedSource
 import exh.log.xLogD
+import exh.log.xLogE
 import exh.source.BlacklistedSources
 import exh.source.DelegatedHttpSource
 import exh.source.EnhancedHttpSource
 import exh.source.MERGED_SOURCE_ID
+import dev.errnolink.tsuzuki.extension.RegisteredSources
+import dev.errnolink.tsuzuki.extension.SourceRegistration
 import exh.source.handleSourceLibrary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +43,8 @@ import kotlin.reflect.KClass
 
 class AndroidSourceManager(
     private val context: Context,
-    private val extensionManager: ExtensionManager,
+    // Tsuzuki: loads every installed extension as it is made, so it is made by the first lookup and never by the first screen
+    private val extensionManager: Lazy<ExtensionManager>,
     private val sourceRepository: StubSourceRepository,
 ) : SourceManager {
 
@@ -50,7 +55,62 @@ class AndroidSourceManager(
 
     private val scope = CoroutineScope(Job() + Dispatchers.IO)
 
-    private val sourcesMapFlow = MutableStateFlow(ConcurrentHashMap<Long, Source>())
+    private val sourcesMapFlow = MutableStateFlow(RegisteredSources())
+
+    // Tsuzuki -->
+    private val listing = Any()
+    private var isListing = false
+
+    /**
+     * What a lookup reads. One that comes before the sources are listed lists them itself: a title page asks once, so an
+     * empty answer would tell it that its source is missing for as long as it is open.
+     */
+    private val registeredSources: RegisteredSources
+        get() {
+            if (!_isInitialized.value) {
+                val registration = extensionManager.value.currentRegistration()
+                synchronized(listing) {
+                    // Not when the background was faster, nor when a source asks for another while it is being listed
+                    if (!_isInitialized.value && !isListing) listSources(registration)
+                }
+            }
+            return sourcesMapFlow.value
+        }
+
+    private fun listSources(registration: SourceRegistration) = synchronized(listing) {
+        isListing = true
+        try {
+            val sources = mutableMapOf<Long, Source>(
+                LocalSource.ID to LocalSource(
+                    context,
+                    Injekt.get(),
+                    Injekt.get(),
+                    sourcePreferences.allowLocalSourceHiddenFolders()::get,
+                ),
+                MERGED_SOURCE_ID to MergedSource(),
+            )
+            sourcesMapFlow.value = registration.register(
+                sources,
+                internalize = { source ->
+                    // Delegating a source builds the app's version of it, which reads the extension (its client,
+                    // its headers). A failure there, such as an Error (TODO(), a class missing from the app),
+                    // crashed the app on every start: keep the extension's own source.
+                    val internal = try {
+                        source.toInternalSource()
+                    } catch (e: Throwable) {
+                        this@AndroidSourceManager.xLogE("Failed to delegate source ${source.name} (${source.id})", e)
+                        source
+                    }
+                    internal.also { registerStubSource(StubSource.from(it)) }
+                },
+                builtIn = { id, exh, lang -> EHentai(id, exh, context, lang) },
+            )
+            _isInitialized.value = true
+        } finally {
+            isListing = false
+        }
+    }
+    // Tsuzuki <--
 
     private val stubSourcesMap = ConcurrentHashMap<Long, StubSource>()
 
@@ -65,46 +125,19 @@ class AndroidSourceManager(
 
     init {
         scope.launch {
-            extensionManager.installedExtensionsFlow
-                .collectLatest { extensions ->
-                    val mutableMap = ConcurrentHashMap<Long, Source>(
-                        mapOf(
-                            LocalSource.ID to LocalSource(
-                                context,
-                                Injekt.get(),
-                                Injekt.get(),
-                                // SY -->
-                                sourcePreferences.allowLocalSourceHiddenFolders()::get,
-                                // SY <--
-                            ),
-                        ),
-                    ).apply {
-                        // SY -->
-                        put(MERGED_SOURCE_ID, MergedSource())
-                        // SY <--
-                    }
-                    extensions.forEach { extension ->
-                        extension.sources.mapNotNull { it.toInternalSource() }.forEach {
-                            mutableMap[it.id] = it
-                            registerStubSource(StubSource.from(it))
-                        }
-                    }
-                    sourcesMapFlow.value = mutableMap
-                    _isInitialized.value = true
-                }
+            extensionManager.value.sourceRegistrations.collectLatest(::listSources)
         }
         scope.launch {
             sourceRepository.subscribeAll()
                 .collectLatest { sources ->
-                    val mutableMap = stubSourcesMap.toMutableMap()
                     sources.forEach {
-                        mutableMap[it.id] = it
+                        stubSourcesMap[it.id] = it
                     }
                 }
         }
     }
 
-    private fun Source.toInternalSource(): Source? {
+    private fun Source.toInternalSource(): Source {
         // EXH -->
         val sourceQName = this::class.qualifiedName
         val delegate = if (sourceQName != null) {
@@ -137,37 +170,37 @@ class AndroidSourceManager(
     }
 
     override fun get(sourceKey: Long): Source? {
-        return sourcesMapFlow.value[sourceKey]
+        return registeredSources[sourceKey]
     }
 
     override fun getOrStub(sourceKey: Long): Source {
-        return sourcesMapFlow.value[sourceKey] ?: stubSourcesMap.getOrPut(sourceKey) {
+        return registeredSources[sourceKey] ?: stubSourcesMap.getOrPut(sourceKey) {
             runBlocking { createStubSource(sourceKey) }
         }
     }
 
-    override fun getAll() = sourcesMapFlow.value.values.toList()
+    override fun getAll() = registeredSources.values.toList()
 
-    override fun getOnlineSources() = sourcesMapFlow.value.values.filterIsInstance<HttpSource>()
+    override fun getOnlineSources() = registeredSources.values.filterIsInstance<HttpSource>()
 
     override fun getStubSources(): List<StubSource> {
-        val onlineSourceIds = getOnlineSources().map { it.id }
-        return stubSourcesMap.values.filterNot { it.id in onlineSourceIds }
+        val registered = registeredSources
+        return stubSourcesMap.values.filterNot { it.id in registered }
     }
 
     // SY -->
-    override fun getVisibleOnlineSources() = sourcesMapFlow.value.values
+    override fun getVisibleOnlineSources() = registeredSources.values
         .filterIsInstance<HttpSource>()
         .filter {
             it.id !in BlacklistedSources.HIDDEN_SOURCES
         }
 
-    override fun getVisibleSources() = sourcesMapFlow.value.values
+    override fun getVisibleSources() = registeredSources.values
         .filter {
             it.id !in BlacklistedSources.HIDDEN_SOURCES
         }
 
-    fun getDelegatedSources() = sourcesMapFlow.value.values
+    fun getDelegatedSources() = registeredSources.values
         .filterIsInstance<EnhancedHttpSource>()
         .mapNotNull { enhancedHttpSource ->
             enhancedHttpSource.enhancedSource as? DelegatedHttpSource
@@ -197,7 +230,7 @@ class AndroidSourceManager(
         sourceRepository.getStubSource(id)?.let {
             return it
         }
-        extensionManager.getSourceData(id)?.let {
+        extensionManager.value.getSourceData(id)?.let {
             registerStubSource(it)
             return it
         }

@@ -12,6 +12,7 @@
     <ProjectReference Include="../../src/Tsuzuki.Core/Tsuzuki.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="Sources/Fixtures/**/*.json;Sources/Fixtures/**/*.html" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Sources/Fixtures/**/*.json;Sources/Fixtures/**/*.html;Sync/merge-cases.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../docs/neko-merge/fixtures/**/*.json;../../docs/neko-merge/fixtures/**/*.tachibk" LinkBase="neko-merge" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -11,60 +11,95 @@ namespace Tsuzuki.App.Next;
 
 public sealed partial class HomeShelf : StackPanel
 {
-    private readonly ScrollViewer scroller;
+    private readonly ScrollView scroller;
     private readonly Button previous;
     private readonly Button forward;
-    private readonly TextBlock count;
     private bool hovered;
+    private double bleed;
+    private double wheelTarget;
+    private bool wheelPending;
+    // How far the row runs past the page's right gutter, so the next item shows at the window edge.
+    public double Bleed
+    {
+        get => bleed;
+        set
+        {
+            if (bleed == value)
+            {
+                return;
+            }
+            bleed = value;
+            scroller.Margin = new Thickness(0, 0, -value, 0);
+            Row.Padding = new Thickness(0, Tz.Space.XSmall, value, Tz.Space.XSmall);
+        }
+    }
+
+    private void SizeItems()
+    {
+        var available = scroller.ActualWidth - bleed;
+        if (available <= 0 || Row.Children.Count == 0) return;
+        var width = Tsuzuki.Presentation.ReaderNavigation.ShelfWidth(available, Tz.Layout.ShelfCover, Row.Spacing);
+        if (!wheelPending)
+        {
+            wheelTarget = scroller.HorizontalOffset;
+        }
+        foreach (FrameworkElement item in Row.Children)
+        {
+            if (item.Width != width) item.Width = width;
+        }
+        UpdateArrows();
+    }
 
     public HomeShelf(string title, string seeAllLabel, Func<Task> seeAll)
     {
-        Spacing = 8;
-        var header = new Grid();
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var heading = ShellTheme.Text(title, "SubtitleTextBlockStyle");
-        heading.VerticalAlignment = VerticalAlignment.Center;
-        AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
-        count = ShellTheme.Text(string.Empty, "CaptionTextBlockStyle");
-        count.Foreground = ShellTheme.Brush("TextFillColorSecondaryBrush");
-        count.VerticalAlignment = VerticalAlignment.Center;
-        count.Margin = new Thickness(10, 4, 0, 0);
-        Grid.SetColumn(count, 1);
-        var link = new HyperlinkButton { Content = "See all", VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(8, 4, 8, 4) };
-        AutomationProperties.SetName(link, seeAllLabel);
+        Spacing = Tz.Space.Compact;
+        var heading = ShellTheme.Text(title, "TzSubtitle");
+        var chevron = ShellTheme.Glyph(Icons.ChevronRight, Tz.Icon.Small);
+        chevron.VerticalAlignment = VerticalAlignment.Center;
+        var link = new HyperlinkButton
+        {
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tz.Space.Compact, Children = { heading, chevron } },
+            Foreground = ShellTheme.Brush("TzText"),
+            MinHeight = 0,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(-Tz.Space.Small, 0, 0, 0),
+            Padding = new Thickness(Tz.Space.Small, Tz.Space.Hairline, Tz.Space.Small, Tz.Space.Hairline),
+            BorderThickness = new Thickness(0),
+        };
+        AutomationProperties.SetName(link, title);
+        AutomationProperties.SetHelpText(link, seeAllLabel);
+        AutomationProperties.SetHeadingLevel(link, AutomationHeadingLevel.Level2);
         link.Click += (_, _) => _ = Log.Guard("home-see-all", seeAll);
-        Grid.SetColumn(link, 2);
-        header.Children.Add(heading);
-        header.Children.Add(count);
-        header.Children.Add(link);
-        Children.Add(header);
+        Children.Add(link);
 
         Row = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 16,
-            Padding = new Thickness(0, 6, 0, 10),
+            Spacing = Tz.Layout.ShelfGap,
+            Padding = new Thickness(0, Tz.Space.XSmall, 0, Tz.Space.XSmall),
             XYFocusKeyboardNavigation = XYFocusKeyboardNavigationMode.Enabled,
             TabFocusNavigation = KeyboardNavigationMode.Once,
         };
         AutomationProperties.SetName(Row, title);
-        scroller = new ScrollViewer
+        scroller = new ScrollView
         {
             Content = Row,
-            HorizontalScrollMode = ScrollMode.Enabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
-            VerticalScrollMode = ScrollMode.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            ContentOrientation = ScrollingContentOrientation.Horizontal,
+            HorizontalScrollMode = ScrollingScrollMode.Enabled,
+            HorizontalScrollBarVisibility = ScrollingScrollBarVisibility.Hidden,
+            VerticalScrollMode = ScrollingScrollMode.Disabled,
+            VerticalScrollBarVisibility = ScrollingScrollBarVisibility.Hidden,
+            // Do not let a vertical wheel become horizontal shelf motion. Unhandled input
+            // bubbles to the page's vertical scroller.
+            IgnoredInputKinds = ScrollingInputKinds.MouseWheel,
             IsTabStop = false,
         };
         scroller.ViewChanged += (_, _) => UpdateArrows();
-        scroller.SizeChanged += (_, _) => UpdateArrows();
-        Row.SizeChanged += (_, _) => UpdateArrows();
+        scroller.SizeChanged += (_, _) => SizeItems();
+        Row.SizeChanged += (_, _) => SizeItems();
 
-        previous = Arrow("\uE76B", $"Scroll {title} back", HorizontalAlignment.Left, -1);
-        forward = Arrow("\uE76C", $"Scroll {title} forward", HorizontalAlignment.Right, 1);
+        previous = Arrow(Icons.ChevronLeft, $"Scroll {title} back", HorizontalAlignment.Left, -1);
+        forward = Arrow(Icons.ChevronRight, $"Scroll {title} forward", HorizontalAlignment.Right, 1);
         var body = new Grid();
         body.Children.Add(scroller);
         body.Children.Add(previous);
@@ -77,22 +112,20 @@ public sealed partial class HomeShelf : StackPanel
 
     public StackPanel Row { get; }
 
-    public void SetCount(string text) => count.Text = text;
-
     private Button Arrow(string glyph, string label, HorizontalAlignment side, int direction)
     {
         var button = new Button
         {
-            Width = 32,
-            Height = 32,
+            Width = Tz.Size.ControlSmall,
+            Height = Tz.Size.ControlSmall,
             Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(16),
+            CornerRadius = Design.Tz.Radius("TzPillRadius"),
             HorizontalAlignment = side,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = side == HorizontalAlignment.Left ? new Thickness(-12, 0, 0, 24) : new Thickness(0, 0, -12, 24),
-            Background = ShellTheme.Brush("AcrylicInAppFillColorDefaultBrush"),
+            Margin = side == HorizontalAlignment.Left ? new Thickness(-Tz.Space.Medium, 0, 0, Tz.Space.Section) : new Thickness(0, 0, -Tz.Space.Medium, Tz.Space.Section),
+            Background = Tz.Floating,
             BorderBrush = ShellTheme.Brush("ControlStrokeColorDefaultBrush"),
-            Content = ShellTheme.Glyph(glyph, 12),
+            Content = ShellTheme.Glyph(glyph, Tz.Icon.Small),
             IsTabStop = false,
             Visibility = Visibility.Collapsed,
         };
@@ -104,25 +137,54 @@ public sealed partial class HomeShelf : StackPanel
 
     private void Page(int direction)
     {
-        var target = Math.Clamp(scroller.HorizontalOffset + direction * scroller.ViewportWidth * 0.85, 0, scroller.ScrollableWidth);
-        scroller.ChangeView(target, null, null, Motion.Reduced);
+        var target = Math.Clamp(scroller.HorizontalOffset + direction * (scroller.ViewportWidth + Row.Spacing), 0, scroller.ScrollableWidth);
+        wheelPending = false;
+        wheelTarget = target;
+        scroller.ScrollTo(target, scroller.VerticalOffset, new ScrollingScrollOptions(Motion.Reduced ? ScrollingAnimationMode.Disabled : ScrollingAnimationMode.Enabled));
+    }
+    internal (double Start, double Forward, double Back, double EndForward, double EndBack) ProbePaging()
+    {
+        var start = scroller.HorizontalOffset;
+        var forward = Math.Clamp(start + scroller.ViewportWidth + Row.Spacing, 0, scroller.ScrollableWidth);
+        scroller.ScrollTo(forward, scroller.VerticalOffset, new ScrollingScrollOptions(ScrollingAnimationMode.Disabled));
+        var back = Math.Clamp(scroller.HorizontalOffset - scroller.ViewportWidth - Row.Spacing, 0, scroller.ScrollableWidth);
+        scroller.ScrollTo(back, scroller.VerticalOffset, new ScrollingScrollOptions(ScrollingAnimationMode.Disabled));
+        scroller.ScrollTo(scroller.ScrollableWidth, scroller.VerticalOffset, new ScrollingScrollOptions(ScrollingAnimationMode.Disabled));
+        var endForward = Math.Clamp(scroller.HorizontalOffset + scroller.ViewportWidth + Row.Spacing, 0, scroller.ScrollableWidth);
+        scroller.ScrollTo(endForward, scroller.VerticalOffset, new ScrollingScrollOptions(ScrollingAnimationMode.Disabled));
+        var endBack = Math.Clamp(scroller.HorizontalOffset - scroller.ViewportWidth - Row.Spacing, 0, scroller.ScrollableWidth);
+        return (start, forward, back, endForward, endBack);
     }
 
     private void OnWheel(object sender, PointerRoutedEventArgs e)
     {
         var point = e.GetCurrentPoint(scroller);
         var shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-        if (point.Properties.IsHorizontalMouseWheel || !shift || scroller.ScrollableWidth <= 0)
+        var delta = point.Properties.MouseWheelDelta;
+        var horizontal = point.Properties.IsHorizontalMouseWheel ? delta : 0;
+        var vertical = point.Properties.IsHorizontalMouseWheel ? 0 : delta;
+        var baseOffset = wheelPending ? wheelTarget : scroller.HorizontalOffset;
+        var result = Tsuzuki.Presentation.ShelfWheel.Decide(vertical, horizontal, shift, baseOffset, scroller.ScrollableWidth);
+        if (result.Target != Tsuzuki.Presentation.ShelfWheelTarget.Shelf)
         {
             return;
         }
-        var delta = point.Properties.MouseWheelDelta;
-        scroller.ChangeView(Math.Clamp(scroller.HorizontalOffset - delta, 0, scroller.ScrollableWidth), null, null, Motion.Reduced);
+        wheelTarget = result.Offset;
+        wheelPending = true;
+        scroller.ScrollTo(result.Offset, scroller.VerticalOffset, new ScrollingScrollOptions(Motion.Reduced ? ScrollingAnimationMode.Disabled : ScrollingAnimationMode.Enabled));
         e.Handled = true;
     }
 
     private void UpdateArrows()
     {
+        if (wheelPending && Math.Abs(scroller.HorizontalOffset - wheelTarget) < 1)
+        {
+            wheelPending = false;
+        }
+        if (!wheelPending)
+        {
+            wheelTarget = scroller.HorizontalOffset;
+        }
         previous.Visibility = hovered && scroller.HorizontalOffset > 1 ? Visibility.Visible : Visibility.Collapsed;
         forward.Visibility = hovered && scroller.HorizontalOffset < scroller.ScrollableWidth - 1 ? Visibility.Visible : Visibility.Collapsed;
     }

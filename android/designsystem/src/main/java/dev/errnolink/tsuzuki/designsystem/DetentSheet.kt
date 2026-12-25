@@ -5,10 +5,8 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.TargetBasedAnimation
 import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -46,7 +44,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -60,6 +57,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -81,7 +79,6 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -157,9 +154,10 @@ object DetentSheetGeometry {
     }
 
     fun shouldSettle(isAnimating: Boolean, currentTargetPx: Float, targetPx: Float, gridPx: Float): Boolean =
-        !isAnimating || abs(targetPx - currentTargetPx) > gridPx
+        // One step of the grid counts: skipped, the sheet would rest that much away from its place.
+        !isAnimating || abs(targetPx - currentTargetPx) >= gridPx
 
-    const val SettleWallClockBoundMillis = 750L
+    const val SettleWallClockBoundMillis = 1_600L
 
     fun shouldSkipSettle(dismissing: Boolean, isAnimating: Boolean, currentTargetPx: Float, targetPx: Float, gridPx: Float): Boolean =
         dismissing || !shouldSettle(isAnimating, currentTargetPx, targetPx, gridPx)
@@ -176,14 +174,31 @@ object DetentSheetGeometry {
         return ((viewportPx - offsetPx) / span).coerceIn(0f, 1f)
     }
 
-    const val ConfirmShare = 0.40f
+    fun shouldExpandNavOnDismiss(
+        dismissing: Boolean,
+        scrimReveal: Float,
+        navMinimized: Boolean,
+        alreadyExpanded: Boolean,
+    ): Boolean = dismissing && scrimReveal < 0.5f && navMinimized && !alreadyExpanded
+
+    /** A question shows its answers: it grows with large text, because it has no grabber to pull it up by. */
+    const val ConfirmShare = 0.90f
     const val PickerShare = 0.60f
     const val KindHalfShare = 0.5f
 
     fun sheetHeights(kind: SheetKind, contentPx: Float, viewportPx: Float, keyboardVisible: Boolean): SheetHeights {
         val content = contentPx.coerceIn(0f, viewportPx)
         return when (kind) {
-            SheetKind.Confirm -> SheetHeights(content.coerceAtMost(viewportPx * ConfirmShare), draggableToFull = false)
+            // DET-05: with the IME up the keyboard eats the viewport, so capping to the resting
+            // share would hide the field's action buttons behind it — show the whole card.
+            SheetKind.Confirm -> SheetHeights(
+                if (keyboardVisible) {
+                    content.coerceAtMost(viewportPx)
+                } else {
+                    content.coerceAtMost(viewportPx * ConfirmShare)
+                },
+                draggableToFull = false,
+            )
             SheetKind.Picker -> SheetHeights(
                 content.coerceAtLeast(viewportPx * FitFloorFraction).coerceAtMost(viewportPx * PickerShare),
                 draggableToFull = true,
@@ -205,6 +220,8 @@ fun DetentSheet(
     kind: SheetKind = SheetKind.Picker,
     scrollContent: Boolean = true,
     centered: Boolean = false,
+    /** What the sheet is made of while the page is seen around it; [GlassMaterial.Opaque] lets nothing through. */
+    material: GlassMaterial = GlassMaterial.Thick,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (LocalDetentSheetPage.current) {
@@ -223,6 +240,7 @@ fun DetentSheet(
             kind = kind,
             scrollContent = scrollContent,
             modifier = modifier,
+            material = material,
             content = content,
         )
         return
@@ -244,6 +262,8 @@ fun DetentSheet(
     var currentTarget by remember { mutableFloatStateOf(0f) }
     var scrimReveal by remember { mutableFloatStateOf(0f) }
     var sheetAlpha by remember { mutableFloatStateOf(1f) }
+    // How fast the sheet moves by itself, and since when it stands where it is: what stops it half way goes on from there.
+    val run = remember { SheetRun() }
     val backPreview = remember { Animatable(0f) }
     var viewportHeight by remember { mutableFloatStateOf(0f) }
     var chromeHeight by remember { mutableFloatStateOf(0f) }
@@ -274,24 +294,32 @@ fun DetentSheet(
     // fades below. Never shrinks within an interaction, so resizing to full does not pop.
     var scrimRest by remember { mutableFloatStateOf(Float.NaN) }
     var atFull by remember { mutableStateOf(false) }
+    var navExpandedForDismiss by remember { mutableStateOf(false) }
 
     fun reveal(progress: Float) {
         scrimReveal = progress
+        if (DetentSheetGeometry.shouldExpandNavOnDismiss(dismissing, progress, shellGlass?.navigationMinimized == true, navExpandedForDismiss)) {
+            navExpandedForDismiss = true
+            shellGlass?.expandNavigation()
+        }
     }
 
     fun settle(target: Float, velocity: Float = 0f, dismiss: Boolean = false) {
         if (dismissing && !dismiss) return
+        val takesOver = velocity == 0f && animation?.isActive == true && run.speed != 0f
+        val from = if (takesOver) run.speed else velocity
+        val since = if (takesOver) run.frame else null
         animation?.cancel()
         currentTarget = target
         dismissing = dismiss
+        if (!dismiss) navExpandedForDismiss = false
         if (!dismiss) scrimRest = if (scrimRest.isFinite()) maxOf(scrimRest, target) else target
         val start = offset.takeIf { it.isFinite() } ?: viewportHeight
         val presenting = !dismiss && start >= viewportHeight - 0.5f
-        val velocityDriven = !dismiss && !presenting && abs(velocity) >= flingThreshold
         val trackedReveal = if (dismiss) 0f else 1f
         animation = scope.launch {
             val animated = withTimeoutOrNull(DetentSheetGeometry.SettleWallClockBoundMillis) {
-                animateSheetOffset(start, target, velocity, viewportHeight, motion, dismiss, velocityDriven) { value, progress ->
+                animateSheetOffset(start, target, from, viewportHeight, motion, dismiss, run, since) { value, progress ->
                     offset = value.coerceIn(0f, viewportHeight)
                     sheetAlpha = when {
                         !motion.reduced -> 1f
@@ -315,7 +343,10 @@ fun DetentSheet(
             }
             if (dismiss) {
                 dismissRequest()
-                shellGlass?.expandNavigation()
+                if (!navExpandedForDismiss && shellGlass?.navigationMinimized == true) {
+                    navExpandedForDismiss = true
+                    shellGlass.expandNavigation()
+                }
                 if (hiding) hiding = false
             }
         }
@@ -364,6 +395,7 @@ fun DetentSheet(
     }
 
     fun release(velocity: Float) {
+        if (dismissing) return
         val effectiveVelocity = tracker.resolveReleaseVelocity(velocity, offset.takeIf { it.isFinite() } ?: 0f)
         tracker.reset()
         val rest = when {
@@ -395,15 +427,31 @@ fun DetentSheet(
     val sheetDrag = Modifier.draggable(
         state = rememberDraggableState { drag(it) },
         orientation = Orientation.Vertical,
-        onDragStarted = { animation?.cancel(); dragging = true; tracker.onStart(offset.takeIf { it.isFinite() } ?: 0f) },
+        onDragStarted = {
+            // A sheet on its way out is caught too, unless its page has let go of it already.
+            if (!hiding) {
+                animation?.cancel()
+                dismissing = false
+                dragging = true
+                tracker.onStart(offset.takeIf { it.isFinite() } ?: 0f)
+            }
+        },
         onDragStopped = { release(it) },
     )
+    val caughtDp = with(density) { 2.dp.toPx() }
+    // The last of a settle cannot be seen, and a finger need not wait for it.
+    fun settling(): Boolean = animation?.isActive == true && abs(offset - currentTarget) > caughtDp
     val nestedScroll = object : NestedScrollConnection {
+        // IME-1: when the keyboard opens over a focused field, BringIntoView re-dispatches
+        // scroll deltas (reported as UserInput) while the sheet is still re-settling to its new
+        // viewport; dragging on them cancels the settle and freezes the sheet at a clipped
+        // height (the Confirm add-store box bug). A settle owns the offset until it finishes —
+        // scroll dispatches during one are not drags.
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
-            if (source == NestedScrollSource.UserInput && available.y < 0f && offset > 0f) Offset(0f, drag(available.y)) else Offset.Zero
+            if (source == NestedScrollSource.UserInput && available.y < 0f && offset > 0f && !settling()) Offset(0f, drag(available.y)) else Offset.Zero
 
         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
-            if (source == NestedScrollSource.UserInput && available.y > 0f) Offset(0f, drag(available.y)) else Offset.Zero
+            if (source == NestedScrollSource.UserInput && available.y > 0f && !settling()) Offset(0f, drag(available.y)) else Offset.Zero
 
         override suspend fun onPreFling(available: Velocity): Velocity = if (offset > 0f) {
             release(available.y)
@@ -419,18 +467,23 @@ fun DetentSheet(
     }
     LaunchedEffect(visible) {
         if (visible) {
+            // Asked for again on its way out: it comes back from where it is.
+            val returns = hiding && offset.isFinite()
             if (hiding) {
-                animation?.cancel()
                 dismissing = false
                 hiding = false
             }
-            offset = Float.NaN
+            if (!returns) {
+                animation?.cancel()
+                offset = Float.NaN
+            }
             detent = initialDetent
             atFull = false
             currentTarget = 0f
             scrimRest = Float.NaN
             sheetAlpha = 1f
             dragging = false
+            navExpandedForDismiss = false
             backPreview.snapTo(0f)
             tracker.reset()
             if (viewportHeight > 0f) settle(if (kinded) kindedTarget(false) else targetFor(initialDetent))
@@ -439,7 +492,8 @@ fun DetentSheet(
             close()
         }
     }
-    if (!visible && !hiding) return
+    // In the frame its page lets go of it, it is still there and about to leave.
+    if (!visible && !hiding && (dismissing || !offset.isFinite())) return
     Dialog(
         onDismissRequest = ::close,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -452,9 +506,17 @@ fun DetentSheet(
             (dialogView.parent as? DialogWindowProvider)?.window?.let { window ->
                 window.setDimAmount(0f)
                 window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                // DET-05: the dialog dispatches IME insets (decorFitsSystemWindows=false), so its
+                // content lifts via imePadding; asking for ADJUST_RESIZE here would shrink the
+                // window as well and shrink the viewport twice, cutting the sheet's buttons off.
+                // STATE_VISIBLE just raises the keyboard for the sheet's focused field.
+                window.setSoftInputMode(
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE,
+                )
             }
         }
         CompositionLocalProvider(LocalInsideGlass provides false) {
+        FocusRingHost(separateWindow = true) {
         PredictiveBackHandler(enabled = !dismissing && !dragging) { progress ->
             try {
                 progress.collect { event ->
@@ -473,6 +535,7 @@ fun DetentSheet(
                 Box(
                     Modifier.fillMaxSize()
                         .background(Color.Black.copy(alpha = 0.35f * scrimReveal))
+                        .focusProperties { canFocus = false }
                         .clickable(interactionSource = null, indication = null, onClick = ::close)
                         .clearAndSetSemantics {},
                 )
@@ -530,7 +593,7 @@ fun DetentSheet(
                     material = if (attachedFull) {
                         GlassMaterial.Opaque
                     } else {
-                        GlassMaterial.Thick
+                        material
                     },
                 ) {
                     Box(Modifier.fillMaxSize()) {
@@ -582,11 +645,13 @@ fun DetentSheet(
                                 }
                             }
                             if (confirmKind) {
-                                TsuzukiText(
-                                    title,
-                                    Modifier.fillMaxWidth().padding(top = 20.dp, start = 20.dp, end = 20.dp),
-                                    TsuzukiTheme.typography.headline.copy(textAlign = TextAlign.Center),
-                                )
+                                if (title.isNotEmpty()) {
+                                    TsuzukiText(
+                                        title,
+                                        Modifier.fillMaxWidth().padding(top = 20.dp, start = 20.dp, end = 20.dp),
+                                        TsuzukiTheme.typography.headline.copy(textAlign = TextAlign.Center),
+                                    )
+                                }
                             } else {
                                 Row(
                                     Modifier.fillMaxWidth().then(sheetDrag).padding(start = 12.dp, end = 20.dp, bottom = 12.dp),
@@ -629,8 +694,15 @@ fun DetentSheet(
             }
         }
         }
+        }
     }
 }
+
+/** The [speed] of a sheet that moves by itself, in pixels a second, at its last [frame]. */
+private class SheetRun(var speed: Float = 0f, var frame: Long = 0L)
+
+/** How far below the screen a leaving sheet aims, as a share of its window. */
+private const val PastTheEdge = 0.06f
 
 private suspend fun animateSheetOffset(
     start: Float,
@@ -639,7 +711,8 @@ private suspend fun animateSheetOffset(
     height: Float,
     motion: TsuzukiMotion,
     closing: Boolean,
-    velocityDriven: Boolean,
+    run: SheetRun,
+    since: Long?,
     update: (Float, Float) -> Unit,
 ) {
     if (start == target) {
@@ -663,28 +736,32 @@ private suspend fun animateSheetOffset(
         update(position, 1f)
         return
     }
-    val presenting = !closing && start >= height - 0.5f
-    val spec: FiniteAnimationSpec<Float> = when {
-        closing -> M3Motion.exit()
-        presenting -> M3Motion.enter(M3Motion.Medium3)
-        velocityDriven -> KasaneSprings.sheet<Float>()
-        else -> M3Motion.emphasized(M3Motion.Medium2)
-    }
-    val animation = TargetBasedAnimation(spec, Float.VectorConverter, start, target, velocity)
-    val naturalDuration = animation.durationNanos
-    val maxDuration = if (velocityDriven) naturalDuration.coerceIn(150_000_000L, 500_000_000L) else naturalDuration
-    val started = withFrameNanos { it }
+    val spec = KasaneSprings.sheet(
+        when {
+            closing -> M3Motion.Calm.SheetClose
+            start >= height - 0.5f -> M3Motion.Calm.SheetOpen
+            else -> M3Motion.Calm.SheetSettle
+        },
+    )
+    // A sheet that leaves is off the screen while it still moves, and does not creep over the edge.
+    val aim = if (closing) target + height * PastTheEdge else target
+    val animation = TargetBasedAnimation(spec, Float.VectorConverter, start, aim, velocity)
+    val duration = animation.durationNanos
+    val started = since ?: withFrameNanos { it }
     val span = start - target
     do {
-        val elapsed = withFrameNanos { it } - started
-        val playTime = elapsed.coerceAtMost(naturalDuration)
-        val value = animation.getValueFromNanos(playTime)
+        run.frame = withFrameNanos { it }
+        val elapsed = (run.frame - started).coerceIn(0L, duration)
+        val value = animation.getValueFromNanos(elapsed)
+        run.speed = animation.getVelocityVectorFromNanos(elapsed).value
         update(value, if (span != 0f) ((start - value) / span).coerceIn(0f, 1f) else 1f)
-    } while (elapsed < maxDuration && elapsed < naturalDuration)
+    } while (elapsed < duration && !(closing && value >= target))
+    run.speed = 0f
     update(target, 1f)
 }
 
-private const val PanelExitMillis = 160
+/** The panel is gone before its window is. */
+private val PanelExitMillis: Int get() = M3Motion.Calm.PanelClose + 10
 
 @Composable
 private fun WidePanelSheet(
@@ -694,6 +771,7 @@ private fun WidePanelSheet(
     kind: SheetKind,
     scrollContent: Boolean,
     modifier: Modifier = Modifier,
+    material: GlassMaterial,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = TsuzukiTheme.colors
@@ -728,10 +806,13 @@ private fun WidePanelSheet(
             hiding = false
             backPreview.snapTo(0f)
             dismissRequest()
-            shellGlass?.expandNavigation()
+            if (shellGlass?.navigationMinimized == true) {
+                shellGlass.expandNavigation()
+            }
         }
     }
-    if (!visible && !hiding) return
+    // In the frame its page lets go of it, it is still there and about to leave.
+    if (!visible && !hiding && !shown) return
     Dialog(
         onDismissRequest = ::requestClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -745,6 +826,7 @@ private fun WidePanelSheet(
             }
         }
         CompositionLocalProvider(LocalInsideGlass provides false) {
+        FocusRingHost(separateWindow = true) {
         PredictiveBackHandler(enabled = shown) { progress ->
             try {
                 progress.collect { event ->
@@ -763,12 +845,13 @@ private fun WidePanelSheet(
             if (!endSide) {
                 AnimatedVisibility(
                     visible = shown,
-                    enter = fadeIn(if (motion.reduced) M3Motion.reducedFade() else tween(M3Motion.Medium1, easing = M3Motion.EmphasizedDecelerate)),
-                    exit = fadeOut(if (motion.reduced) M3Motion.reducedFade() else tween(M3Motion.Short3, easing = M3Motion.EmphasizedAccelerate)),
+                    enter = fadeIn(if (motion.reduced) M3Motion.reducedFade() else tween(M3Motion.Calm.PanelOpen, easing = M3Motion.EmphasizedDecelerate)),
+                    exit = fadeOut(if (motion.reduced) M3Motion.reducedFade() else tween(M3Motion.Calm.PanelClose, easing = M3Motion.EmphasizedAccelerate)),
                 ) {
                     Box(
                         Modifier.fillMaxSize()
                             .background(Color.Black.copy(alpha = 0.35f))
+                            .focusProperties { canFocus = false }
                             .clickable(interactionSource = null, indication = null, onClick = ::requestClose)
                             .clearAndSetSemantics {},
                     )
@@ -788,20 +871,20 @@ private fun WidePanelSheet(
             val enter = if (motion.reduced) {
                 fadeIn(M3Motion.reducedFade())
             } else if (endSide) {
-                slideInHorizontally(tween(M3Motion.Medium1, easing = M3Motion.EmphasizedDecelerate)) { it } +
+                slideInHorizontally(tween(M3Motion.Calm.PanelOpen, easing = M3Motion.EmphasizedDecelerate)) { it } +
                     fadeIn(tween(M3Motion.Short3, easing = M3Motion.EmphasizedDecelerate))
             } else {
-                scaleIn(M3Motion.enter(M3Motion.Medium1), initialScale = 0.92f) +
+                scaleIn(M3Motion.enter(M3Motion.Calm.PanelOpen), initialScale = 0.92f) +
                     fadeIn(tween(M3Motion.Short3, easing = M3Motion.EmphasizedDecelerate))
             }
             val exit = if (motion.reduced) {
                 fadeOut(M3Motion.reducedFade())
             } else if (endSide) {
-                slideOutHorizontally(tween(M3Motion.Short3, easing = M3Motion.EmphasizedAccelerate)) { it } +
-                    fadeOut(tween(M3Motion.Short3, easing = M3Motion.EmphasizedAccelerate))
+                slideOutHorizontally(tween(M3Motion.Calm.PanelClose, easing = M3Motion.EmphasizedAccelerate)) { it } +
+                    fadeOut(tween(M3Motion.Calm.PanelClose, easing = M3Motion.EmphasizedAccelerate))
             } else {
-                scaleOut(M3Motion.exit(M3Motion.Short3), targetScale = 0.92f) +
-                    fadeOut(tween(M3Motion.Short3, easing = M3Motion.EmphasizedAccelerate))
+                scaleOut(M3Motion.exit(M3Motion.Calm.PanelClose), targetScale = 0.92f) +
+                    fadeOut(tween(M3Motion.Calm.PanelClose, easing = M3Motion.EmphasizedAccelerate))
             }
             AnimatedVisibility(
                 visible = shown,
@@ -830,16 +913,20 @@ private fun WidePanelSheet(
                         }
                         .semantics { paneTitle = title },
                     shape = tsuzukiRounded(TsuzukiCorners.sheet),
-                    material = GlassMaterial.Thick,
+                    material = material,
                 ) {
                     val contentScroll = rememberScrollState()
-                    Column(Modifier.fillMaxSize()) {
+                    // In the middle of the window it is as high as its rows. A list that scrolls itself keeps the full height, so that filtering it moves nothing.
+                    val hugs = !endSide && scrollContent
+                    Column(if (hugs) Modifier.fillMaxWidth() else Modifier.fillMaxSize()) {
                         if (kind == SheetKind.Confirm) {
-                            TsuzukiText(
-                                title,
-                                Modifier.fillMaxWidth().padding(top = 20.dp, start = 20.dp, end = 20.dp, bottom = 12.dp),
-                                TsuzukiTheme.typography.headline.copy(textAlign = TextAlign.Center),
-                            )
+                            if (title.isNotEmpty()) {
+                                TsuzukiText(
+                                    title,
+                                    Modifier.fillMaxWidth().padding(top = 20.dp, start = 20.dp, end = 20.dp, bottom = 12.dp),
+                                    TsuzukiTheme.typography.headline.copy(textAlign = TextAlign.Center),
+                                )
+                            }
                         } else {
                             Row(
                                 Modifier.fillMaxWidth().padding(start = 12.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
@@ -862,7 +949,7 @@ private fun WidePanelSheet(
                                 .background(if (scrollContent && contentScroll.value > 0) colors.separator else Color.Transparent),
                         )
                         Column(
-                            Modifier.weight(1f)
+                            Modifier.weight(1f, fill = !hugs)
                                 .then(if (scrollContent) Modifier.verticalScroll(contentScroll) else Modifier)
                                 .imePadding()
                                 .padding(horizontal = 20.dp, vertical = 12.dp),
@@ -878,6 +965,7 @@ private fun WidePanelSheet(
                     }
                 }
             }
+        }
         }
         }
     }

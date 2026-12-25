@@ -36,14 +36,14 @@ class MenuHelpersTest {
     @Test
     fun `include shows the accent check`() {
         val (glyph, role) = triStateGlyph(PullDownTriState.Include)
-        assertSame(TsuzukiIcons.Check, glyph)
+        assertSame(MenuSymbols.Check, glyph)
         assertEquals(ColorRole.Accent, role)
     }
 
     @Test
     fun `exclude shows the destructive X`() {
         val (glyph, role) = triStateGlyph(PullDownTriState.Exclude)
-        assertSame(TsuzukiIcons.X, glyph)
+        assertSame(MaterialSymbols.Close, glyph)
         assertEquals(ColorRole.Destructive, role)
     }
 

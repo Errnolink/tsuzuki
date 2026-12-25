@@ -7,6 +7,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.util.fastFilter
 import cafe.adriel.voyager.core.model.StateScreenModel
 import cafe.adriel.voyager.core.model.screenModelScope
+import dev.errnolink.tsuzuki.data.merge.use.isMergeUseEnabled
+import exh.source.EH_SOURCE_ID
+import exh.source.EXH_SOURCE_ID
+import exh.source.MERGED_SOURCE_ID
 import eu.kanade.core.preference.asState
 import eu.kanade.core.util.addOrRemove
 import eu.kanade.domain.chapter.interactor.SetReadStatus
@@ -45,9 +49,11 @@ import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChapter
 import tachiyomi.domain.chapter.interactor.UpdateChapter
+import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.GetManga
+import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.applyFilter
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.updates.interactor.GetUpdates
@@ -72,6 +78,12 @@ class UpdatesScreenModel(
     // SY -->
     readerPreferences: ReaderPreferences = Injekt.get(),
     // SY <--
+    // KMK -->
+    categoryFilter: dev.errnolink.tsuzuki.ui.updates.UpdatesCategoryFilter = dev.errnolink.tsuzuki.ui.updates.UpdatesCategoryFilter(),
+    // KMK <--
+    private val getConvertedMergeInfo: tachiyomi.domain.manga.interactor.GetConvertedMergeInfo? = runCatching {
+        Injekt.get<tachiyomi.domain.manga.interactor.GetConvertedMergeInfo>()
+    }.getOrNull(),
 ) : StateScreenModel<UpdatesScreenModel.State>(State()) {
 
     private val _events: Channel<Event> = Channel(Int.MAX_VALUE)
@@ -104,16 +116,25 @@ class UpdatesScreenModel(
                             bookmarked = it.filterBookmarked.toBooleanOrNull(),
                             hideExcludedScanlators = it.filterExcludedScanlators,
                         ).distinctUntilChanged()
-                    },
+                    }
+                    // Tsuzuki: read once per list, the download state below is asked for much more often
+                    .map { updates -> updates to updates.mergedChapters() },
                 downloadCache.changes,
                 downloadManager.queueState,
                 // needed for Kotlin filters (downloaded)
                 getUpdatesItemPreferenceFlow().distinctUntilChanged { old, new ->
                     old.filterDownloaded == new.filterDownloaded
                 },
-            ) { updates, _, _, itemPreferences ->
+                // KMK -->
+                categoryFilter.shownTitles,
+            ) { (updates, mergedChapters), _, _, itemPreferences, shownTitles ->
+                val savedMerged = mergedChapters.flatMapTo(HashSet()) { (manga, chapters) ->
+                    downloadManager.getDownloadedChapterIds(chapters, manga)
+                }
                 updates
-                    .toUpdateItems()
+                    .fastFilter { shownTitles?.invoke(it.mangaId) ?: true }
+                    // KMK <--
+                    .toUpdateItems(savedMerged)
                     .applyFilters(itemPreferences)
                     .toPersistentList()
             }
@@ -160,6 +181,9 @@ class UpdatesScreenModel(
                 )
                     .any { it != TriState.DISABLED }
             }
+            // KMK -->
+            .combine(categoryFilter.choice) { active, categories -> active || categories.active }
+            // KMK <--
             .distinctUntilChanged()
             .onEach {
                 mutableState.update { state ->
@@ -185,11 +209,28 @@ class UpdatesScreenModel(
         }
     }
 
-    private fun List<UpdatesWithRelations>.toUpdateItems(): List<UpdatesItem> {
+    // Tsuzuki -->
+    /** The chapters of merged titles, which are saved under the source they belong to. */
+    private suspend fun List<UpdatesWithRelations>.mergedChapters(): List<Pair<Manga, List<Chapter>>> {
+        val convertedIds = if (isMergeUseEnabled()) {
+            getConvertedMergeInfo?.convertedMangaIds().orEmpty()
+        } else {
+            emptySet()
+        }
+        return filter { it.sourceId == MERGED_SOURCE_ID || it.mangaId in convertedIds }
+            .groupBy { it.mangaId }
+            .mapNotNull { (mangaId, updates) ->
+                getManga.await(mangaId)?.let { it to updates.mapNotNull { update -> getChapter.await(update.chapterId) } }
+            }
+    }
+    // Tsuzuki <--
+
+    private fun List<UpdatesWithRelations>.toUpdateItems(savedMerged: Set<Long>): List<UpdatesItem> {
         return this
             .map { update ->
                 val activeDownload = downloadManager.getQueuedDownloadOrNull(update.chapterId)
-                val downloaded = downloadManager.isChapterDownloaded(
+                // Tsuzuki: chapters of a merged title are looked up under their own source
+                val downloaded = update.chapterId in savedMerged || downloadManager.isChapterDownloaded(
                     update.chapterName,
                     update.scanlator,
                     update.chapterUrl,
@@ -214,8 +255,7 @@ class UpdatesScreenModel(
 
     fun updateLibrary() {
         screenModelScope.launchNonCancellable {
-            val started = LibraryUpdateJob.startNow(Injekt.get<Application>())
-            _events.send(Event.LibraryUpdateTriggered(started))
+            LibraryUpdateJob.startNow(Injekt.get<Application>())
         }
     }
 
@@ -247,7 +287,7 @@ class UpdatesScreenModel(
                 ChapterDownloadAction.START -> {
                     downloadChapters(items)
                     if (items.any { it.downloadStateProvider() == Download.State.ERROR }) {
-                        downloadManager.startDownloads()
+                        downloadManager.startDownloads(byReader = true)
                     }
                 }
                 ChapterDownloadAction.START_NOW -> {
@@ -317,8 +357,9 @@ class UpdatesScreenModel(
             for (updates in groupedUpdates) {
                 val mangaId = updates.first().update.mangaId
                 val manga = getManga.await(mangaId) ?: continue
-                // Don't download if source isn't available
-                sourceManager.get(manga.source) ?: continue
+                val isConverted = isMergeUseEnabled() && getConvertedMergeInfo?.isConverted(manga.id) == true
+                // Don't download if source isn't available (converted titles resolve sources per origin)
+                if (!isConverted && sourceManager.get(manga.source) == null) continue
                 val chapters = updates.mapNotNull { getChapter.await(it.update.chapterId) }
                 downloadManager.downloadChapters(manga, chapters)
             }
@@ -337,7 +378,12 @@ class UpdatesScreenModel(
                 .entries
                 .forEach { (mangaId, updates) ->
                     val manga = getManga.await(mangaId) ?: return@forEach
-                    val source = sourceManager.get(manga.source) ?: return@forEach
+                    val isConverted = isMergeUseEnabled() && getConvertedMergeInfo?.isConverted(manga.id) == true
+                    val source = if (isConverted) {
+                        sourceManager.getOrStub(manga.source)
+                    } else {
+                        sourceManager.get(manga.source) ?: return@forEach
+                    }
                     val chapters = updates.mapNotNull { getChapter.await(it.update.chapterId) }
                     downloadManager.deleteChapters(
                         chapters,
@@ -631,7 +677,6 @@ class UpdatesScreenModel(
 
     sealed interface Event {
         data object InternalError : Event
-        data class LibraryUpdateTriggered(val started: Boolean) : Event
     }
 }
 
@@ -650,7 +695,11 @@ data class UpdatesItem(
     val downloadProgressProvider: () -> Int,
     val selected: Boolean = false,
 ) {
-
+    // SY -->
+    fun isEhBasedUpdate(): Boolean {
+        return update.sourceId == EH_SOURCE_ID || update.sourceId == EXH_SOURCE_ID
+    }
+    // SY <--
 }
 
 // KMK -->

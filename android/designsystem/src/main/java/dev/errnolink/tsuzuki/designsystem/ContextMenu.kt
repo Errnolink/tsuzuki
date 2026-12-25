@@ -4,10 +4,12 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 
 class ContextMenuAction(
@@ -31,6 +33,7 @@ fun GlassMenu(
     PullDownMenuSeeded(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
+        morphSource = LocalMenuMorphSource.current,
         paneTitle = label,
     ) {
         actions.forEachIndexed { index, action ->
@@ -51,6 +54,9 @@ fun GlassMenu(
     }
 }
 
+/** Opens the [ContextMenu] around a control, so that holding the control does what holding the rest does. */
+val LocalContextMenuOpen = staticCompositionLocalOf<(() -> Unit)?> { null }
+
 @Composable
 fun ContextMenu(
     label: String,
@@ -61,14 +67,15 @@ fun ContextMenu(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val labels = LocalTsuzukiComponentLabels.current
-    val haptics = TsuzukiTheme.haptics
+    // The menu plays its own pulse as it opens, so nothing is played here, by Android either.
+    val open: () -> Unit = remember { { expanded = true } }
     Box(
         modifier.combinedClickable(
             onClick = onClick, onLongClickLabel = labels.showActionsFor(label),
-            onLongClick = { haptics.select(); haptics.lift(); expanded = true },
+            onLongClick = open, hapticFeedbackEnabled = false,
         ),
     ) {
-        content()
+        CompositionLocalProvider(LocalContextMenuOpen provides open) { content() }
         GlassMenu(expanded, label, actions, onDismissRequest = { expanded = false })
     }
 }

@@ -1,5 +1,6 @@
 package dev.errnolink.tsuzuki.ui.browse
 
+import dev.errnolink.tsuzuki.ui.shell.CoverChoice
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,17 +15,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.errnolink.tsuzuki.designsystem.TsuzukiCorners
-import dev.errnolink.tsuzuki.designsystem.SelectionMark
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.ui.shell.CoverTile
-import dev.errnolink.tsuzuki.designsystem.selectionFill
 import eu.kanade.domain.ui.UiPreferences
 import dev.errnolink.tsuzuki.ui.shell.ShellBadge
 import dev.errnolink.tsuzuki.ui.shell.ShellCaption
@@ -44,6 +42,7 @@ fun GlobalSearchCardRow(
     onClick: (Manga) -> Unit,
     onLongClick: (Manga) -> Unit,
     selection: List<Manga>,
+    selecting: Boolean = selection.isNotEmpty(),
 ) {
     if (titles.isEmpty()) {
         EmptyResultItem()
@@ -53,7 +52,7 @@ fun GlobalSearchCardRow(
     LazyRow(flingBehavior = dev.errnolink.tsuzuki.designsystem.tsuzukiFlingBehavior(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         items(titles, key = { it.id }) { item ->
             val manga by getManga(item)
-            MangaItem(manga.title, manga.asMangaCover(), manga.favorite, { onClick(manga) }, { onLongClick(manga) }, manga.id in selected, selection.isNotEmpty())
+            MangaItem(manga.title, manga.asMangaCover(), manga.favorite, { onClick(manga) }, { onLongClick(manga) }, manga.id in selected, selecting)
         }
     }
 }
@@ -73,7 +72,6 @@ internal fun MangaItem(
     Column(
         Modifier.width(if (panorama && (cover.ratio ?: 2f / 3f) > 1f) 200.dp else 120.dp)
             .clip(RoundedCornerShape(TsuzukiCorners.cover))
-            .selectionFill(isSelected)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -84,14 +82,7 @@ internal fun MangaItem(
             coverModifier = Modifier,
             fixedRatio = if (panorama) null else 2f / 3f,
             inLibraryBadge = if (isFavorite) "In library" else null,
-            overlay = {
-                if (selectionMode) {
-                    SelectionMark(
-                        selected = isSelected,
-                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
-                    )
-                }
-            },
+            overlay = { CoverChoice(selectionMode, isSelected) },
         )
         TsuzukiText(title, style = TsuzukiTheme.typography.subhead, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }

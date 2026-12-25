@@ -8,12 +8,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.material3.MaterialShapes
-import androidx.compose.material3.toShape
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.graphics.graphicsLayer
-import java.util.concurrent.atomic.AtomicInteger
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -31,9 +25,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,13 +44,16 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
+import java.util.concurrent.atomic.AtomicInteger
 
 @Stable
 class CoverArrivalState internal constructor() {
     private val arrived = mutableSetOf<Any>()
     internal fun contains(key: Any) = key in arrived
+    fun hasArrived(key: Any): Boolean = contains(key)
     internal fun mark(key: Any) = arrived.add(key)
 }
 val coverRatioMutationCount = AtomicInteger(0)
@@ -93,7 +94,7 @@ fun CoverImage(
         }
     }
     val source = remember(imageKey) { MutableInteractionSource() }
-    val press = remember(motion) { PressScaleIndication(motion, cover = true) }
+    val press = hoverColor().let { hover -> remember(motion, hover) { PressScaleIndication(motion, cover = true, hover = hover) } }
     Box(
         modifier.aspectRatio(aspectRatio).clip(coverShape())
             // N19: a visible surface tint while the cover decodes — `grouped` matched the page
@@ -107,7 +108,8 @@ fun CoverImage(
                 ) else Modifier,
             ),
     ) {
-        Box(Modifier.matchParentSize().indication(source, press).graphicsLayer { this.alpha = alpha.value }, content = content)
+        val edge = if (LocalBookEdge.current) Modifier.bookEdge() else Modifier
+        Box(Modifier.matchParentSize().indication(source, press).graphicsLayer { this.alpha = alpha.value }.then(edge), content = content)
     }
 }
 
@@ -122,7 +124,6 @@ fun Banner(
     onAction: (() -> Unit)? = null,
     onDismiss: (() -> Unit)? = null,
 ) {
-    require((actionLabel == null) == (onAction == null))
     val colors = TsuzukiTheme.colors
     val labels = LocalTsuzukiComponentLabels.current
     val foreground = when (tone) {
@@ -139,7 +140,7 @@ fun Banner(
             TsuzukiText(message, Modifier.weight(1f), TsuzukiTheme.typography.callout, foreground)
             onDismiss?.let { PlainIconButton(labels.dismissNotice, it) { TsuzukiIcon(TsuzukiIcons.X, null, Modifier.size(16.dp)) } }
         }
-        if (actionLabel != null) PillButton(actionLabel, onAction!!, tinted = true)
+        if (actionLabel != null && onAction != null) PillButton(actionLabel, onAction, tinted = true)
     }
 }
 
@@ -186,7 +187,7 @@ fun EmptyState(
     ) {
         Box(
             Modifier
-                .size(112.dp)
+                .size(96.dp)
                 .graphicsLayer {
                     // The seal turns in: slightly small and rotated, settling onto the spring.
                     scaleX = 0.7f + 0.3f * EmptyStateStagger.appear(appear.value, 0f, 0.5f)
@@ -198,16 +199,14 @@ fun EmptyState(
         ) {
             Box(
                 Modifier
-                    .size(124.dp)
+                    .size(96.dp)
                     .graphicsLayer { rotationZ = 14f + (cookieAngle?.value ?: 0f) }
                     .clip(MaterialShapes.Cookie9Sided.toShape())
-                    .background(colors.selectedFill),
+                    // One pale ground, so the picture on it can be dark enough to see.
+                    .background(colors.accent.copy(alpha = if (colors.isDark) 0.24f else 0.12f)),
             )
             Box(
-                Modifier
-                    .size(112.dp)
-                    .clip(MaterialShapes.SoftBurst.toShape())
-                    .background(colors.accent.copy(alpha = if (colors.isDark) 0.28f else 0.18f)),
+                Modifier.size(96.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(Modifier.size(TsuzukiSize.control)) { icon() }
@@ -215,7 +214,7 @@ fun EmptyState(
         }
         TsuzukiText(
             title,
-            style = TsuzukiTheme.typography.title2,
+            style = TsuzukiTheme.typography.title2.copy(textAlign = TextAlign.Center),
             modifier = Modifier.graphicsLayer {
                 alpha = EmptyStateStagger.appear(appear.value, 0.2f, 0.55f)
                 translationY = 10.dp.toPx() * (1f - EmptyStateStagger.appear(appear.value, 0.2f, 0.55f))
@@ -224,7 +223,7 @@ fun EmptyState(
         if (description.isNotEmpty()) {
             TsuzukiText(
                 description,
-                style = TsuzukiTheme.typography.callout,
+                style = TsuzukiTheme.typography.callout.copy(textAlign = TextAlign.Center),
                 color = colors.secondary,
                 modifier = Modifier.graphicsLayer {
                     alpha = EmptyStateStagger.appear(appear.value, 0.35f, 0.7f)
@@ -251,17 +250,10 @@ fun EmptyState(
                     ) {
                         secondaryActions.fastForEach { item ->
                             val interaction = remember { MutableInteractionSource() }
-                            val textPressState = rememberPressShapeState(interaction, restRadius = 0.dp)
                             TsuzukiText(
                                 item.label,
                                 Modifier
-                                    .then(
-                                        if (textPressState.enabled) {
-                                            Modifier.pressShapeScale(textPressState)
-                                        } else {
-                                            Modifier.pressScale(interaction)
-                                        },
-                                    )
+                                    .pressScale(interaction)
                                     .heightIn(min = 48.dp)
                                     .wrapContentHeight(Alignment.CenterVertically)
                                     .clickable(

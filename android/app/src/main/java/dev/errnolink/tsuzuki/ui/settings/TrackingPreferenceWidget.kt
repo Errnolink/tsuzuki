@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.errnolink.tsuzuki.designsystem.GroupedRow
+import dev.errnolink.tsuzuki.designsystem.PillButton
 import dev.errnolink.tsuzuki.designsystem.RefreshCw
 import dev.errnolink.tsuzuki.designsystem.TsuzukiCheckMark
 import dev.errnolink.tsuzuki.designsystem.TsuzukiIcon
@@ -29,16 +30,22 @@ fun TrackingPreferenceWidget(
     checked: Boolean,
     isRefreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
+    onSignInAgain: (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
     GroupedRow(
         title = tracker.name,
-        subtitle = if (checked) tracker.getDisplayUsername() else null,
+        subtitle = when {
+            onSignInAgain != null -> stringResource(MR.strings.tsuzuki_tracker_sign_in_again)
+            checked -> tracker.getDisplayUsername()
+            else -> null
+        },
         modifier = modifier.preferenceHighlight(),
-        divider = false,
         leading = { TrackLogoIcon(tracker) },
         trailing = {
-            if (checked) {
+            if (onSignInAgain != null) {
+                PillButton(stringResource(MR.strings.login), onSignInAgain)
+            } else if (checked) {
                 if (onRefresh != null && tracker !is EnhancedTracker && tracker.id != TrackerManager.MDLIST) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

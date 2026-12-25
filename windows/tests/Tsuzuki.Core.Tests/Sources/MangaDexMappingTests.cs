@@ -6,6 +6,7 @@ using Xunit;
 
 namespace Tsuzuki.Core.Tests.Sources;
 
+[Collection("MangaDexLinkFeed")]
 public sealed class MangaDexMappingTests
 {
     private static MangaListResponse MangaList(string fixture) =>

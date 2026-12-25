@@ -1,0 +1,921 @@
+As installed: TsuzukiSettingsLibraryScreen
+  [Categories] on
+    TextPreference | on | Edit categories | 3 categories | 3 categories |
+    ListPreference | on | Default category | %s | Always ask | default_category default -1 {-1=Always ask, 0=Default, 1=Reading, 2=Plan to read, 3=Finished}
+    SwitchPreference | on | Per-category layout | Each category can keep its own sort and filters | Each category can keep its own sort and filters | categorized_display default false
+    TextPreference | on | Tag priority | Prioritise entries that match your tags | Prioritise entries that match your tags |
+  [Details] on
+    SwitchPreference | on | Render images in manga descriptions | null | null | pref_render_images_description default true
+  [Library updates] on
+    SwitchPreference | on | Smart updates | Check each title when a new chapter is expected, and at least once a day. | Check each title when a new chapter is expected, and at least once a day. | pref_library_smart_update default false
+    ListPreference | on | Automatic updates | %s | Off | pref_library_update_interval_key default 0 {0=Off, 12=Every 12 hours, 24=Daily, 48=Every 2 days, 72=Every 3 days, 168=Weekly}
+    MultiSelectListPreference | off | Update only on | Restrictions: %s | Restrictions: Only on Wi-Fi | library_update_restriction default [wifi] {wifi=Only on Wi-Fi, network_not_metered=Only on unmetered network, ac=When charging}
+    TextPreference | on | Categories to update | Include: All\nExclude: None | Include: All\nExclude: None |
+    ListPreference | on | Category update behavior | %s | Always launch global updates | group_library_update_type default GLOBAL {GLOBAL=Always launch global updates, ALL_BUT_UNGROUPED=Launch global updates only for ungrouped, category updates for others, ALL=Launch category updates all the time}
+    SwitchPreference | on | Automatically refresh metadata | Check for new cover and details when updating library | Check for new cover and details when updating library | auto_update_metadata default false
+    MultiSelectListPreference | on | Skip in automatic updates | %s | Unread chapters, not started, completed, not due yet. Pulling down checks every title. | library_update_manga_restriction default [manga_fully_read, manga_ongoing, manga_outside_release_period, manga_started] {manga_fully_read=Skip entries with unread chapter(s), manga_started=Skip unstarted entries, manga_ongoing=Skip entries with "Completed" status, manga_outside_release_period=Predict next release time}
+    SwitchPreference | on | Show unread count on Updates icon | null | null | library_show_updates_count default true
+    SwitchPreference | on | Show updating progress banner | null | null | __APP_STATE_pref_show_updating_progress_banner_key default true
+  [Behavior] on
+    ListPreference | on | Swipe left on a chapter | %s | Bookmark chapter | pref_chapter_swipe_end_action default ToggleBookmark {Disabled=Disabled, ToggleBookmark=Bookmark chapter, ToggleRead=Mark as read, Download=Download}
+    ListPreference | on | Swipe right on a chapter | %s | Mark as read | pref_chapter_swipe_start_action default ToggleRead {Disabled=Disabled, ToggleBookmark=Bookmark chapter, ToggleRead=Mark as read, Download=Download}
+    MultiSelectListPreference | on | Mark duplicate chapters as read | %s | None | mark_duplicate_read_chapter_read default [] {existing=After reading a chapter, new=After fetching new chapter}
+    SwitchPreference | on | Hide missing chapter indicators | null | null | pref_hide_missing_chapter_indicators default false
+    SwitchPreference | on | Show empty categories during search/filtering | null | null | show_empty_categories_search default false
+    SwitchPreference | on | Fetch metadata when adding to library | Automatically fetches the metadata of a new manga when adding it to the library | Automatically fetches the metadata of a new manga when adding it to the library | fetch_metadata_on_add default false
+    SwitchPreference | on | Fetch chapters when adding to library | Automatically fetches the chapter list of a new manga when adding it to the library | Automatically fetches the chapter list of a new manga when adding it to the library | fetch_chapters_on_add default false
+As installed: TsuzukiSettingsReaderScreen
+  [Reading mode] on
+    ListPreference | on | Default reading mode | %s | Paged (right to left) | pref_default_reading_mode_key default 2 {1=Paged (left to right), 2=Paged (right to left), 3=Paged (vertical), 4=Long strip, 5=Long strip with gaps}
+    ListPreference | on | Double-tap zoom animation | %s | Normal | pref_double_tap_anim_speed default 500 {1=No animation, 500=Normal, 250=Fast}
+    SwitchPreference | on | Show reading mode | Briefly show current mode when reader is opened | Briefly show current mode when reader is opened | pref_show_reading_mode default true
+    SwitchPreference | on | Show tap zones overlay | Briefly show when reader is opened | Briefly show when reader is opened | reader_navigation_overlay_on_start default false
+    SwitchPreference | on | Smaller tap zones | Shrinks the tap zones that turn pages | Shrinks the tap zones that turn pages | reader_navigation_smaller_tap_zone default false
+    SwitchPreference | on | Force horizontal seekbar | Removes vertical seekbar entirely in favour of horizontal | Removes vertical seekbar entirely in favour of horizontal | pref_force_horz_seekbar default false
+    SwitchPreference | on | Show vertical seekbar in landscape | Enables vertical seekbar when in landscape | Enables vertical seekbar when in landscape | pref_show_vert_seekbar_landscape default false
+    SwitchPreference | on | Left-handed vertical seekbar | Switches which side the seekbar is on | Switches which side the seekbar is on | pref_left_handed_vertical_seekbar default false
+  [Display] on
+    ListPreference | on | Default rotation | %s | Free | pref_default_orientation_type_key default 8 {8=Free, 16=Portrait, 24=Landscape, 32=Locked portrait, 40=Locked landscape, 48=Reverse portrait}
+    ListPreference | on | Background color | %s | Auto | pref_reader_theme_key default 3 {1=Black, 2=Gray, 0=White, 3=Auto}
+    SwitchPreference | on | Fullscreen | null | null | fullscreen default true
+    SwitchPreference | off | Show content in cutout area | null | null | cutout_short default true
+    SwitchPreference | on | Keep screen on | null | null | pref_keep_screen_on_key default false
+    SwitchPreference | on | Show page number | null | null | pref_show_page_number_key default true
+    ListPreference | on | Progress line | %s | Off | pref_reader_progress_line default OFF {OFF=Off, TOP=Top, BOTTOM=Bottom}
+  [E-Ink] on
+    SwitchPreference | on | Flash on page change | Reduces ghosting on e-ink displays | Reduces ghosting on e-ink displays | pref_reader_flash default false
+    SliderPreference | off | Flash duration | null | null | 1 100 ms in 1..15 steps 13
+    SliderPreference | off | Flash every | null | null | 1 1 page in 1..10 steps 8
+    ListPreference | off | Flash with | %s | Black | pref_reader_flash_mode default BLACK {BLACK=Black, WHITE=White, WHITE_BLACK=White and Black}
+    SwitchPreference | on | 16-bit E-Ink colour mode | null | null | pref_reader_eink_mode default false
+  [Skipping] on
+    SwitchPreference | on | Skip chapters marked read | Jumps past chapters you have already read when opening a manga | Jumps past chapters you have already read when opening a manga | skip_read default false
+    SwitchPreference | on | Skip filtered chapters | Jumps past chapters hidden by your filters when opening a manga | Jumps past chapters hidden by your filters when opening a manga | skip_filtered default true
+    SwitchPreference | on | Skip duplicate chapters | Jumps past duplicate chapters when opening a manga | Jumps past duplicate chapters when opening a manga | skip_dupe default false
+    SwitchPreference | on | Always show chapter transition | Shows the chapter name page between chapters even when skipping | Shows the chapter name page between chapters even when skipping | always_show_chapter_transition default true
+  [Pager] on
+    ListPreference | on | Tap zones | %s | Default | reader_navigation_mode_pager default 0 {0=Default, 1=L shaped, 2=Kindle-ish, 3=Edge, 4=Right and Left, 5=Disabled}
+    ListPreference | on | Invert tap zones | %s | None | reader_tapping_inverted default NONE {NONE=None, HORIZONTAL=Horizontal, VERTICAL=Vertical, BOTH=Both}
+    ListPreference | on | Image scaling | %s | Fit screen | pref_image_scale_type_key default 1 {1=Fit screen, 2=Stretch, 3=Fit width, 4=Fit height, 5=Original size, 6=Smart fit}
+    ListPreference | on | Zoom start position | %s | Automatic | pref_zoom_start_key default 1 {1=Automatic, 2=Left, 3=Right, 4=Center}
+    SwitchPreference | on | Crop borders | null | null | crop_borders default false
+    SwitchPreference | on | Animate page transitions | null | null | pref_enable_transitions_pager_key default true
+    SwitchPreference | on | Pan wide images | null | null | navigate_pan default true
+  [Pager zoom] on
+    SwitchPreference | on | Automatically zoom into wide images | null | null | landscape_zoom default true
+    ListPreference | on | Wide images zoom mode | %s | Fit screen | landscape_zoom_type default FIT {FIT=Fit screen, DOUBLE=Double zoom}
+    SwitchPreference | on | Disable zoom in | Turns off pinch and double-tap zoom in | Turns off pinch and double-tap zoom in | paged_disable_zoom_in default false
+    SwitchPreference | on | Double tap to zoom | null | null | pref_enable_double_tap_zoom_paged default true
+  [Dual pages] on
+    ListPreference | on | Page layout | While using automatic page layout, you can still switch between layouts while reading without overriding this setting | While using automatic page layout, you can still switch between layouts while reading without overriding this setting | page_layout default 2 {0=Single page, 1=Double pages, 2=Automatic (based on orientation)}
+    SwitchPreference | on | Split wide pages | null | null | pref_dual_page_split default false
+    SwitchPreference | on | Rotate wide pages to fit | null | null | pref_dual_page_rotate default false
+    SwitchPreference | off | Flip orientation of rotated wide pages | null | null | pref_dual_page_rotate_invert default false
+    SwitchPreference | on | Invert double pages | Swaps the two pages shown side by side | Swaps the two pages shown side by side | invert_double_pages default false
+    ListPreference | on | Center margin | Insert spacer to accommodate deadspace on foldable devices. | Insert spacer to accommodate deadspace on foldable devices. | center_margin_type default 0 {0=None, 1=Add to double Page, 2=Add to wide Page, 3=Add to both}
+  [Webtoon] on
+    ListPreference | on | Tap zones | %s | Default | reader_navigation_mode_webtoon default 0 {0=Default, 1=L shaped, 2=Kindle-ish, 3=Edge, 4=Right and Left, 5=Disabled}
+    ListPreference | on | Invert tap zones | %s | None | reader_tapping_inverted_webtoon default NONE {NONE=None, HORIZONTAL=Horizontal, VERTICAL=Vertical, BOTH=Both}
+    ListPreference | on | Image scaling | %s | Fit screen | pref_webtoon_scale_type_key default FIT {FIT=Fit screen, R4_3=4:3, R3_2=3:2, R16_9=16:9, R20_9=20:9}
+    SwitchPreference | on | Smart scale images with gaps | null | null | pref_webtoon_smart_scale_long_strip_gap default false
+    SliderPreference | on | Side padding | null | null | 0 0% in 0..25 steps 24
+    SwitchPreference | on | Crop borders | null | null | crop_borders_webtoon default false
+    SwitchPreference | on | Auto Webtoon Mode | Use auto webtoon mode for entries that are detected to likely use the long strip format | Use auto webtoon mode for entries that are detected to likely use the long strip format | eh_use_auto_webtoon default true
+    SwitchPreference | on | Split tall pages | null | null | pref_reader_split_tall_pages default true
+  [Webtoon dual pages] on
+    SwitchPreference | on | Split wide pages | null | null | pref_dual_page_split_webtoon default false
+    SwitchPreference | off | Invert split page placement | If the placement of the split wide pages don't match reading direction | If the placement of the split wide pages don't match reading direction | pref_dual_page_invert_webtoon default false
+    SwitchPreference | on | Rotate wide pages to fit | null | null | pref_dual_page_rotate_webtoon default false
+    SwitchPreference | off | Flip orientation of rotated wide pages | null | null | pref_dual_page_rotate_invert_webtoon default false
+  [Webtoon zoom & transitions] on
+    SwitchPreference | on | Double tap to zoom | null | null | pref_enable_double_tap_zoom_webtoon default true
+    SwitchPreference | on | Pinch to zoom | null | null | pref_enable_pinch_to_zoom_webtoon default true
+    SwitchPreference | on | Disable zoom out | Prevents zooming out below normal size | Prevents zooming out below normal size | webtoon_disable_zoom_out default false
+    SwitchPreference | on | Animate page transitions | null | null | pref_enable_transitions_webtoon_key default true
+  [Vertical] on
+    SwitchPreference | on | Crop borders | null | null | crop_borders_continues_vertical default false
+  [Navigation & actions] on
+    SwitchPreference | on | Volume keys turn pages | null | null | reader_volume_keys default false
+    SwitchPreference | off | Invert volume keys | Swaps which volume key turns the page | Swaps which volume key turns the page | reader_volume_keys_inverted default false
+    SwitchPreference | on | Show actions on long tap | null | null | reader_long_tap default true
+    SwitchPreference | on | Save pages into separate folders | Creates folders according to entries' title | Creates folders according to entries' title | create_folder_per_manga default false
+    MultiSelectListPreference | on | Reader bottom buttons | Customize what buttons appear at the bottom of the reader | Customize what buttons appear at the bottom of the reader | reader_bottom_buttons default [cbc, cbp, pl, vc, wb] {vc=View chapters, wb=Open in WebView, br=Open in browser, sh=Share, rm=Reading mode, rot=Rotation, cbp=Crop borders Pager, cbc=Crop borders Continuous Vertical, cbw=Crop borders Webtoon, pl=Page layout}
+  [Advanced] on
+    ListPreference | on | Preload pages ahead | The amount of pages to preload when reading. Higher values will result in a smoother reading experience, at the cost of higher cache usage, it is recommended to increase the amount of cache you allocate when using larger values | The amount of pages to preload when reading. Higher values will result in a smoother reading experience, at the cost of higher cache usage, it is recommended to increase the amount of cache you allocate when using larger values | eh_preload_size default 3 {3=3 Pages, 4=4 Pages, 6=6 Pages, 8=8 Pages, 10=10 Pages, 12=12 Pages, 14=14 Pages, 16=16 Pages, 20=20 Pages}
+    ListPreference | on | Page download threads | Higher values can speed up image downloading significantly, but can also trigger bans. Recommended value is 2 or 3. Current value is: %s | Higher values can speed up image downloading significantly, but can also trigger bans. Recommended value is 2 or 3. Current value is: 2 | eh_reader_threads default 2 {1=1, 2=2, 3=3, 4=4}
+    ListPreference | on | Page cache size | The amount of images to save on device while reading. Higher values will result in a smoother reading experience, at the cost of higher disk space usage | The amount of images to save on device while reading. Higher values will result in a smoother reading experience, at the cost of higher disk space usage | eh_cache_size default 75 {50=50 MB, 75=75 MB, 100=100 MB, 150=150 MB, 250=250 MB, 500=500 MB, 750=750 MB, 1000=1 GB, 1500=1.5 GB, 2000=2 GB, 2500=2.5 GB, 3000=3 GB, 3500=3.5 GB, 4000=4 GB, 4500=4.5 GB, 5000=5 GB}
+    SwitchPreference | on | Aggressively load pages | Slowly download the entire chapter while reading instead of just loading the pages you are viewing. | Slowly download the entire chapter while reading instead of just loading the pages you are viewing. | eh_aggressive_page_loading default false
+    SwitchPreference | on | Skip queue on retry | Normally, pressing the retry button on a failed download will wait until the downloader has finished downloading the last page before beginning to re-download the failed page. Enabling this will force the downloader to begin re-downloading the failed page as soon as you press the retry button. | Normally, pressing the retry button on a failed download will wait until the downloader has finished downloading the last page before beginning to re-download the failed page. Enabling this will force the downloader to begin re-downloading the failed page as soon as you press the retry button. | eh_reader_instant_retry default true
+    SwitchPreference | on | Preserve reading position on read entries | Reopens finished chapters at the page you left off | Reopens finished chapters at the page you left off | eh_preserve_reading_position default false
+    ListPreference | on | Open archives as | The way in which images inside archives, such as CBZ or CBR, are being loaded | The way in which images inside archives, such as CBZ or CBR, are being loaded | archive_reader_mode default 0 {0=Load from file, 1=Load into memory, 2=Copy to disk}
+As installed: TsuzukiSettingsDownloadScreen
+  [Download rules] on
+    SwitchPreference | on | Download only on Wi-Fi | null | null | pref_download_only_over_wifi_key default true
+    SwitchPreference | on | Save as CBZ archive | null | null | save_chapter_as_cbz default true
+    SwitchPreference | on | Split tall images | Improves reader performance | Improves reader performance | split_tall_images default true
+    SliderPreference | on | Concurrent source downloads | null | null | 5 null in 1..10 steps 8
+    SliderPreference | on | Concurrent page downloads | Pages downloaded simultaneously per source | Pages downloaded simultaneously per source | 4 null in 1..15 steps 13
+  [Auto-download] on
+    SwitchPreference | on | Download new chapters | null | null | download_new default false
+    SwitchPreference | off | Skip downloading duplicate read chapters | null | null | download_new_unread_chapters_only default false
+    TextPreference | off | Categories | Include: All\nExclude: None | Include: All\nExclude: None |
+  [Download ahead] on
+    ListPreference | on | Auto download while reading | %s | Disabled | auto_download_while_reading default 0 {0=Disabled, 2=Next 2 unread chapters, 3=Next 3 unread chapters, 5=Next 5 unread chapters, 10=Next 10 unread chapters}
+    InfoPreference | on | Only works if the current chapter + the next one are already downloaded. | null | null |
+  [Auto-delete] on
+    SwitchPreference | on | Delete chapters you mark as read | null | null | pref_remove_after_marked_as_read_key default false
+    ListPreference | on | Delete after finishing | Deletes downloaded chapters as you read on — %s is the one removed | Disabled | remove_after_read_slots default -1 {-1=Disabled, 0=Last read chapter, 1=Second to last read chapter, 2=Third to last read chapter, 3=Fourth to last read chapter, 4=Fifth to last read chapter}
+    SwitchPreference | on | Also delete bookmarked chapters | null | null | pref_remove_bookmarked default false
+    MultiSelectListPreference | on | Excluded categories | %s | None | remove_exclude_categories default [] {0=Default, 1=Reading, 2=Plan to read, 3=Finished}
+  [Storage] on
+    CustomPreference | on | Storage location | null | null |
+    InfoPreference | on | Used for automatic backups, chapter downloads, and local source. | null | null |
+    CustomPreference | on | Storage usage | null | null |
+    TextPreference | on | Clear chapter cache | Used: 31 B | Used: 31 B |
+    SwitchPreference | on | Clear chapter cache on app launch | null | null | auto_clear_chapter_cache default false
+    ListPreference | on | Automatic download reindexing | %s | 1 hour | download_cache_renew_interval default 1 {-1=Manual, 1=1 hour, 2=2 hours, 6=6 hours, 12=12 hours, 24=1 day}
+    TextPreference | on | Reindex downloads now | Force app to recheck downloaded chapters | Force app to recheck downloaded chapters |
+As installed: TsuzukiSettingsBrowseScreen
+  [Related manga] on
+    SwitchPreference | on | Suggestions | Show source-website's Suggestions while viewing entry | Show source-website's Suggestions while viewing entry | related_mangas default true
+    SwitchPreference | on | Expand Suggestions | If turned off, Suggestions won't automatically load & show expanded | If turned off, Suggestions won't automatically load & show expanded | expand_related_mangas default true
+  [Sources] on
+    TextPreference | on | Edit source categories | 0 categories | 0 categories |
+    SwitchPreference | on | Filter sources in categories | Hide grouped sources from Other installed sources | Hide grouped sources from Other installed sources | sources_tab_categories_filter default false
+    SwitchPreference | on | Replace latest button | Replace latest button with a custom browse view that includes both latest and browse | Replace latest button with a custom browse view that includes both latest and browse | use_new_source_navigation default true
+    SwitchPreference | on | Local source hidden folders | Allow local source to read hidden folders | Allow local source to read hidden folders | allow_local_source_hidden_folders default false
+    TextPreference | on | Extension stores | 0 stores | 0 stores |
+  [Feed] on
+    SwitchPreference | on | Hide titles already in your library | null | null | feed_hide_in_library_items default false
+  [Browse] on
+    SwitchPreference | on | Hide in-library items in Browse | null | null | browse_hide_in_library_items default false
+    SwitchPreference | on | Expand filter panels | null | null | eh_expand_filters default false
+  [NSFW (18+) sources] on
+    SwitchPreference | on | Show in sources and extensions lists | Requires app restart to take effect | Requires app restart to take effect | show_nsfw_source default true
+    InfoPreference | on | This does not prevent unofficial or potentially incorrectly flagged extensions from surfacing NSFW (18+) content within the app. | null | null |
+Search for e
+    Edit categories | TsuzukiSettingsLibraryScreen | Edit categories
+    Default category | TsuzukiSettingsLibraryScreen | default_category
+    Per-category layout | TsuzukiSettingsLibraryScreen | categorized_display
+    Tag priority | TsuzukiSettingsLibraryScreen | Tag priority
+    Render images in manga descriptions | TsuzukiSettingsLibraryScreen | pref_render_images_description
+    Smart updates | TsuzukiSettingsLibraryScreen | pref_library_smart_update
+    Automatic updates | TsuzukiSettingsLibraryScreen | pref_library_update_interval_key
+    Categories to update | TsuzukiSettingsLibraryScreen | Categories to update
+    Category update behavior | TsuzukiSettingsLibraryScreen | group_library_update_type
+    Automatically refresh metadata | TsuzukiSettingsLibraryScreen | auto_update_metadata
+    Skip in automatic updates | TsuzukiSettingsLibraryScreen | library_update_manga_restriction
+    Show unread count on Updates icon | TsuzukiSettingsLibraryScreen | library_show_updates_count
+    Show updating progress banner | TsuzukiSettingsLibraryScreen | pref_show_updating_progress_banner_key
+    Swipe left on a chapter | TsuzukiSettingsLibraryScreen | pref_chapter_swipe_end_action
+    Swipe right on a chapter | TsuzukiSettingsLibraryScreen | pref_chapter_swipe_start_action
+    Mark duplicate chapters as read | TsuzukiSettingsLibraryScreen | mark_duplicate_read_chapter_read
+    Hide missing chapter indicators | TsuzukiSettingsLibraryScreen | pref_hide_missing_chapter_indicators
+    Show empty categories during search/filtering | TsuzukiSettingsLibraryScreen | show_empty_categories_search
+    Fetch metadata when adding to library | TsuzukiSettingsLibraryScreen | fetch_metadata_on_add
+    Fetch chapters when adding to library | TsuzukiSettingsLibraryScreen | fetch_chapters_on_add
+    Default reading mode | TsuzukiSettingsReaderScreen | pref_default_reading_mode_key
+    Double-tap zoom animation | TsuzukiSettingsReaderScreen | pref_double_tap_anim_speed
+    Show reading mode | TsuzukiSettingsReaderScreen | pref_show_reading_mode
+    Show tap zones overlay | TsuzukiSettingsReaderScreen | reader_navigation_overlay_on_start
+    Smaller tap zones | TsuzukiSettingsReaderScreen | reader_navigation_smaller_tap_zone
+    Force horizontal seekbar | TsuzukiSettingsReaderScreen | pref_force_horz_seekbar
+    Show vertical seekbar in landscape | TsuzukiSettingsReaderScreen | pref_show_vert_seekbar_landscape
+    Left-handed vertical seekbar | TsuzukiSettingsReaderScreen | pref_left_handed_vertical_seekbar
+    Default rotation | TsuzukiSettingsReaderScreen | pref_default_orientation_type_key
+    Fullscreen | TsuzukiSettingsReaderScreen | fullscreen
+    Keep screen on | TsuzukiSettingsReaderScreen | pref_keep_screen_on_key
+    Show page number | TsuzukiSettingsReaderScreen | pref_show_page_number_key
+    Progress line | TsuzukiSettingsReaderScreen | pref_reader_progress_line
+    Flash on page change | TsuzukiSettingsReaderScreen | pref_reader_flash
+    16-bit E-Ink colour mode | TsuzukiSettingsReaderScreen | pref_reader_eink_mode
+    Skip chapters marked read | TsuzukiSettingsReaderScreen | skip_read
+    Skip filtered chapters | TsuzukiSettingsReaderScreen | skip_filtered
+    Skip duplicate chapters | TsuzukiSettingsReaderScreen | skip_dupe
+    Always show chapter transition | TsuzukiSettingsReaderScreen | always_show_chapter_transition
+    Tap zones | TsuzukiSettingsReaderScreen | reader_navigation_mode_pager
+    Invert tap zones | TsuzukiSettingsReaderScreen | reader_tapping_inverted
+    Image scaling | TsuzukiSettingsReaderScreen | pref_image_scale_type_key
+    Crop borders | TsuzukiSettingsReaderScreen | crop_borders
+    Animate page transitions | TsuzukiSettingsReaderScreen | pref_enable_transitions_pager_key
+    Pan wide images | TsuzukiSettingsReaderScreen | navigate_pan
+    Automatically zoom into wide images | TsuzukiSettingsReaderScreen | landscape_zoom
+    Wide images zoom mode | TsuzukiSettingsReaderScreen | landscape_zoom_type
+    Disable zoom in | TsuzukiSettingsReaderScreen | paged_disable_zoom_in
+    Double tap to zoom | TsuzukiSettingsReaderScreen | pref_enable_double_tap_zoom_paged
+    Page layout | TsuzukiSettingsReaderScreen | page_layout
+    Split wide pages | TsuzukiSettingsReaderScreen | pref_dual_page_split
+    Rotate wide pages to fit | TsuzukiSettingsReaderScreen | pref_dual_page_rotate
+    Invert double pages | TsuzukiSettingsReaderScreen | invert_double_pages
+    Center margin | TsuzukiSettingsReaderScreen | center_margin_type
+    Tap zones | TsuzukiSettingsReaderScreen | reader_navigation_mode_webtoon
+    Invert tap zones | TsuzukiSettingsReaderScreen | reader_tapping_inverted_webtoon
+    Image scaling | TsuzukiSettingsReaderScreen | pref_webtoon_scale_type_key
+    Smart scale images with gaps | TsuzukiSettingsReaderScreen | pref_webtoon_smart_scale_long_strip_gap
+    Side padding | TsuzukiSettingsReaderScreen | Side padding
+    Crop borders | TsuzukiSettingsReaderScreen | crop_borders_webtoon
+    Auto Webtoon Mode | TsuzukiSettingsReaderScreen | eh_use_auto_webtoon
+    Split tall pages | TsuzukiSettingsReaderScreen | pref_reader_split_tall_pages
+    Split wide pages | TsuzukiSettingsReaderScreen | pref_dual_page_split_webtoon
+    Rotate wide pages to fit | TsuzukiSettingsReaderScreen | pref_dual_page_rotate_webtoon
+    Double tap to zoom | TsuzukiSettingsReaderScreen | pref_enable_double_tap_zoom_webtoon
+    Disable zoom out | TsuzukiSettingsReaderScreen | webtoon_disable_zoom_out
+    Animate page transitions | TsuzukiSettingsReaderScreen | pref_enable_transitions_webtoon_key
+    Crop borders | TsuzukiSettingsReaderScreen | crop_borders_continues_vertical
+    Volume keys turn pages | TsuzukiSettingsReaderScreen | reader_volume_keys
+    Save pages into separate folders | TsuzukiSettingsReaderScreen | create_folder_per_manga
+    Reader bottom buttons | TsuzukiSettingsReaderScreen | reader_bottom_buttons
+    Preload pages ahead | TsuzukiSettingsReaderScreen | eh_preload_size
+    Page download threads | TsuzukiSettingsReaderScreen | eh_reader_threads
+    Page cache size | TsuzukiSettingsReaderScreen | eh_cache_size
+    Aggressively load pages | TsuzukiSettingsReaderScreen | eh_aggressive_page_loading
+    Skip queue on retry | TsuzukiSettingsReaderScreen | eh_reader_instant_retry
+    Preserve reading position on read entries | TsuzukiSettingsReaderScreen | eh_preserve_reading_position
+    Open archives as | TsuzukiSettingsReaderScreen | archive_reader_mode
+    Save as CBZ archive | TsuzukiSettingsDownloadScreen | save_chapter_as_cbz
+    Split tall images | TsuzukiSettingsDownloadScreen | split_tall_images
+    Concurrent source downloads | TsuzukiSettingsDownloadScreen | Concurrent source downloads
+    Concurrent page downloads | TsuzukiSettingsDownloadScreen | Concurrent page downloads
+    Download new chapters | TsuzukiSettingsDownloadScreen | download_new
+    Auto download while reading | TsuzukiSettingsDownloadScreen | auto_download_while_reading
+    Delete chapters you mark as read | TsuzukiSettingsDownloadScreen | pref_remove_after_marked_as_read_key
+    Delete after finishing | TsuzukiSettingsDownloadScreen | remove_after_read_slots
+    Also delete bookmarked chapters | TsuzukiSettingsDownloadScreen | pref_remove_bookmarked
+    Excluded categories | TsuzukiSettingsDownloadScreen | remove_exclude_categories
+    Storage location | TsuzukiSettingsDownloadScreen | Storage location
+    Storage usage | TsuzukiSettingsDownloadScreen | Storage usage
+    Clear chapter cache | TsuzukiSettingsDownloadScreen | Clear chapter cache
+    Clear chapter cache on app launch | TsuzukiSettingsDownloadScreen | auto_clear_chapter_cache
+    Automatic download reindexing | TsuzukiSettingsDownloadScreen | download_cache_renew_interval
+    Reindex downloads now | TsuzukiSettingsDownloadScreen | Reindex downloads now
+    Suggestions | TsuzukiSettingsBrowseScreen | related_mangas
+    Expand Suggestions | TsuzukiSettingsBrowseScreen | expand_related_mangas
+    Edit source categories | TsuzukiSettingsBrowseScreen | Edit source categories
+    Filter sources in categories | TsuzukiSettingsBrowseScreen | sources_tab_categories_filter
+    Replace latest button | TsuzukiSettingsBrowseScreen | use_new_source_navigation
+    Local source hidden folders | TsuzukiSettingsBrowseScreen | allow_local_source_hidden_folders
+    Extension stores | TsuzukiSettingsBrowseScreen | Extension stores
+    Hide titles already in your library | TsuzukiSettingsBrowseScreen | feed_hide_in_library_items
+    Hide in-library items in Browse | TsuzukiSettingsBrowseScreen | browse_hide_in_library_items
+    Expand filter panels | TsuzukiSettingsBrowseScreen | eh_expand_filters
+    Show in sources and extensions lists | TsuzukiSettingsBrowseScreen | show_nsfw_source
+Search for a
+    Edit categories | TsuzukiSettingsLibraryScreen | Edit categories
+    Default category | TsuzukiSettingsLibraryScreen | default_category
+    Per-category layout | TsuzukiSettingsLibraryScreen | categorized_display
+    Tag priority | TsuzukiSettingsLibraryScreen | Tag priority
+    Render images in manga descriptions | TsuzukiSettingsLibraryScreen | pref_render_images_description
+    Smart updates | TsuzukiSettingsLibraryScreen | pref_library_smart_update
+    Automatic updates | TsuzukiSettingsLibraryScreen | pref_library_update_interval_key
+    Categories to update | TsuzukiSettingsLibraryScreen | Categories to update
+    Category update behavior | TsuzukiSettingsLibraryScreen | group_library_update_type
+    Automatically refresh metadata | TsuzukiSettingsLibraryScreen | auto_update_metadata
+    Skip in automatic updates | TsuzukiSettingsLibraryScreen | library_update_manga_restriction
+    Show unread count on Updates icon | TsuzukiSettingsLibraryScreen | library_show_updates_count
+    Show updating progress banner | TsuzukiSettingsLibraryScreen | pref_show_updating_progress_banner_key
+    Swipe left on a chapter | TsuzukiSettingsLibraryScreen | pref_chapter_swipe_end_action
+    Swipe right on a chapter | TsuzukiSettingsLibraryScreen | pref_chapter_swipe_start_action
+    Mark duplicate chapters as read | TsuzukiSettingsLibraryScreen | mark_duplicate_read_chapter_read
+    Hide missing chapter indicators | TsuzukiSettingsLibraryScreen | pref_hide_missing_chapter_indicators
+    Show empty categories during search/filtering | TsuzukiSettingsLibraryScreen | show_empty_categories_search
+    Fetch metadata when adding to library | TsuzukiSettingsLibraryScreen | fetch_metadata_on_add
+    Fetch chapters when adding to library | TsuzukiSettingsLibraryScreen | fetch_chapters_on_add
+    Default reading mode | TsuzukiSettingsReaderScreen | pref_default_reading_mode_key
+    Double-tap zoom animation | TsuzukiSettingsReaderScreen | pref_double_tap_anim_speed
+    Show reading mode | TsuzukiSettingsReaderScreen | pref_show_reading_mode
+    Show tap zones overlay | TsuzukiSettingsReaderScreen | reader_navigation_overlay_on_start
+    Smaller tap zones | TsuzukiSettingsReaderScreen | reader_navigation_smaller_tap_zone
+    Force horizontal seekbar | TsuzukiSettingsReaderScreen | pref_force_horz_seekbar
+    Show vertical seekbar in landscape | TsuzukiSettingsReaderScreen | pref_show_vert_seekbar_landscape
+    Left-handed vertical seekbar | TsuzukiSettingsReaderScreen | pref_left_handed_vertical_seekbar
+    Default rotation | TsuzukiSettingsReaderScreen | pref_default_orientation_type_key
+    Background color | TsuzukiSettingsReaderScreen | pref_reader_theme_key
+    Show page number | TsuzukiSettingsReaderScreen | pref_show_page_number_key
+    Flash on page change | TsuzukiSettingsReaderScreen | pref_reader_flash
+    Skip chapters marked read | TsuzukiSettingsReaderScreen | skip_read
+    Skip filtered chapters | TsuzukiSettingsReaderScreen | skip_filtered
+    Skip duplicate chapters | TsuzukiSettingsReaderScreen | skip_dupe
+    Always show chapter transition | TsuzukiSettingsReaderScreen | always_show_chapter_transition
+    Tap zones | TsuzukiSettingsReaderScreen | reader_navigation_mode_pager
+    Invert tap zones | TsuzukiSettingsReaderScreen | reader_tapping_inverted
+    Image scaling | TsuzukiSettingsReaderScreen | pref_image_scale_type_key
+    Zoom start position | TsuzukiSettingsReaderScreen | pref_zoom_start_key
+    Animate page transitions | TsuzukiSettingsReaderScreen | pref_enable_transitions_pager_key
+    Pan wide images | TsuzukiSettingsReaderScreen | navigate_pan
+    Automatically zoom into wide images | TsuzukiSettingsReaderScreen | landscape_zoom
+    Wide images zoom mode | TsuzukiSettingsReaderScreen | landscape_zoom_type
+    Disable zoom in | TsuzukiSettingsReaderScreen | paged_disable_zoom_in
+    Double tap to zoom | TsuzukiSettingsReaderScreen | pref_enable_double_tap_zoom_paged
+    Page layout | TsuzukiSettingsReaderScreen | page_layout
+    Split wide pages | TsuzukiSettingsReaderScreen | pref_dual_page_split
+    Rotate wide pages to fit | TsuzukiSettingsReaderScreen | pref_dual_page_rotate
+    Invert double pages | TsuzukiSettingsReaderScreen | invert_double_pages
+    Center margin | TsuzukiSettingsReaderScreen | center_margin_type
+    Tap zones | TsuzukiSettingsReaderScreen | reader_navigation_mode_webtoon
+    Invert tap zones | TsuzukiSettingsReaderScreen | reader_tapping_inverted_webtoon
+    Image scaling | TsuzukiSettingsReaderScreen | pref_webtoon_scale_type_key
+    Smart scale images with gaps | TsuzukiSettingsReaderScreen | pref_webtoon_smart_scale_long_strip_gap
+    Side padding | TsuzukiSettingsReaderScreen | Side padding
+    Auto Webtoon Mode | TsuzukiSettingsReaderScreen | eh_use_auto_webtoon
+    Split tall pages | TsuzukiSettingsReaderScreen | pref_reader_split_tall_pages
+    Split wide pages | TsuzukiSettingsReaderScreen | pref_dual_page_split_webtoon
+    Rotate wide pages to fit | TsuzukiSettingsReaderScreen | pref_dual_page_rotate_webtoon
+    Double tap to zoom | TsuzukiSettingsReaderScreen | pref_enable_double_tap_zoom_webtoon
+    Disable zoom out | TsuzukiSettingsReaderScreen | webtoon_disable_zoom_out
+    Animate page transitions | TsuzukiSettingsReaderScreen | pref_enable_transitions_webtoon_key
+    Volume keys turn pages | TsuzukiSettingsReaderScreen | reader_volume_keys
+    Show actions on long tap | TsuzukiSettingsReaderScreen | reader_long_tap
+    Save pages into separate folders | TsuzukiSettingsReaderScreen | create_folder_per_manga
+    Reader bottom buttons | TsuzukiSettingsReaderScreen | reader_bottom_buttons
+    Preload pages ahead | TsuzukiSettingsReaderScreen | eh_preload_size
+    Page download threads | TsuzukiSettingsReaderScreen | eh_reader_threads
+    Page cache size | TsuzukiSettingsReaderScreen | eh_cache_size
+    Aggressively load pages | TsuzukiSettingsReaderScreen | eh_aggressive_page_loading
+    Skip queue on retry | TsuzukiSettingsReaderScreen | eh_reader_instant_retry
+    Preserve reading position on read entries | TsuzukiSettingsReaderScreen | eh_preserve_reading_position
+    Open archives as | TsuzukiSettingsReaderScreen | archive_reader_mode
+    Download only on Wi-Fi | TsuzukiSettingsDownloadScreen | pref_download_only_over_wifi_key
+    Save as CBZ archive | TsuzukiSettingsDownloadScreen | save_chapter_as_cbz
+    Split tall images | TsuzukiSettingsDownloadScreen | split_tall_images
+    Concurrent source downloads | TsuzukiSettingsDownloadScreen | Concurrent source downloads
+    Concurrent page downloads | TsuzukiSettingsDownloadScreen | Concurrent page downloads
+    Download new chapters | TsuzukiSettingsDownloadScreen | download_new
+    Auto download while reading | TsuzukiSettingsDownloadScreen | auto_download_while_reading
+    Delete chapters you mark as read | TsuzukiSettingsDownloadScreen | pref_remove_after_marked_as_read_key
+    Delete after finishing | TsuzukiSettingsDownloadScreen | remove_after_read_slots
+    Also delete bookmarked chapters | TsuzukiSettingsDownloadScreen | pref_remove_bookmarked
+    Excluded categories | TsuzukiSettingsDownloadScreen | remove_exclude_categories
+    Storage location | TsuzukiSettingsDownloadScreen | Storage location
+    Storage usage | TsuzukiSettingsDownloadScreen | Storage usage
+    Clear chapter cache | TsuzukiSettingsDownloadScreen | Clear chapter cache
+    Clear chapter cache on app launch | TsuzukiSettingsDownloadScreen | auto_clear_chapter_cache
+    Automatic download reindexing | TsuzukiSettingsDownloadScreen | download_cache_renew_interval
+    Reindex downloads now | TsuzukiSettingsDownloadScreen | Reindex downloads now
+    Expand Suggestions | TsuzukiSettingsBrowseScreen | expand_related_mangas
+    Edit source categories | TsuzukiSettingsBrowseScreen | Edit source categories
+    Filter sources in categories | TsuzukiSettingsBrowseScreen | sources_tab_categories_filter
+    Replace latest button | TsuzukiSettingsBrowseScreen | use_new_source_navigation
+    Local source hidden folders | TsuzukiSettingsBrowseScreen | allow_local_source_hidden_folders
+    Hide titles already in your library | TsuzukiSettingsBrowseScreen | feed_hide_in_library_items
+    Hide in-library items in Browse | TsuzukiSettingsBrowseScreen | browse_hide_in_library_items
+    Expand filter panels | TsuzukiSettingsBrowseScreen | eh_expand_filters
+    Show in sources and extensions lists | TsuzukiSettingsBrowseScreen | show_nsfw_source
+Search for chapters
+    Mark duplicate chapters as read | TsuzukiSettingsLibraryScreen | mark_duplicate_read_chapter_read
+    Fetch chapters when adding to library | TsuzukiSettingsLibraryScreen | fetch_chapters_on_add
+    Skip chapters marked read | TsuzukiSettingsReaderScreen | skip_read
+    Skip filtered chapters | TsuzukiSettingsReaderScreen | skip_filtered
+    Skip duplicate chapters | TsuzukiSettingsReaderScreen | skip_dupe
+    Always show chapter transition | TsuzukiSettingsReaderScreen | always_show_chapter_transition
+    Preserve reading position on read entries | TsuzukiSettingsReaderScreen | eh_preserve_reading_position
+    Download new chapters | TsuzukiSettingsDownloadScreen | download_new
+    Delete chapters you mark as read | TsuzukiSettingsDownloadScreen | pref_remove_after_marked_as_read_key
+    Delete after finishing | TsuzukiSettingsDownloadScreen | remove_after_read_slots
+    Also delete bookmarked chapters | TsuzukiSettingsDownloadScreen | pref_remove_bookmarked
+    Reindex downloads now | TsuzukiSettingsDownloadScreen | Reindex downloads now
+Search for page
+    Smaller tap zones | TsuzukiSettingsReaderScreen | reader_navigation_smaller_tap_zone
+    Show page number | TsuzukiSettingsReaderScreen | pref_show_page_number_key
+    Flash on page change | TsuzukiSettingsReaderScreen | pref_reader_flash
+    Always show chapter transition | TsuzukiSettingsReaderScreen | always_show_chapter_transition
+    Animate page transitions | TsuzukiSettingsReaderScreen | pref_enable_transitions_pager_key
+    Page layout | TsuzukiSettingsReaderScreen | page_layout
+    Split wide pages | TsuzukiSettingsReaderScreen | pref_dual_page_split
+    Rotate wide pages to fit | TsuzukiSettingsReaderScreen | pref_dual_page_rotate
+    Invert double pages | TsuzukiSettingsReaderScreen | invert_double_pages
+    Split tall pages | TsuzukiSettingsReaderScreen | pref_reader_split_tall_pages
+    Split wide pages | TsuzukiSettingsReaderScreen | pref_dual_page_split_webtoon
+    Rotate wide pages to fit | TsuzukiSettingsReaderScreen | pref_dual_page_rotate_webtoon
+    Animate page transitions | TsuzukiSettingsReaderScreen | pref_enable_transitions_webtoon_key
+    Volume keys turn pages | TsuzukiSettingsReaderScreen | reader_volume_keys
+    Save pages into separate folders | TsuzukiSettingsReaderScreen | create_folder_per_manga
+    Preload pages ahead | TsuzukiSettingsReaderScreen | eh_preload_size
+    Page download threads | TsuzukiSettingsReaderScreen | eh_reader_threads
+    Page cache size | TsuzukiSettingsReaderScreen | eh_cache_size
+    Aggressively load pages | TsuzukiSettingsReaderScreen | eh_aggressive_page_loading
+    Skip queue on retry | TsuzukiSettingsReaderScreen | eh_reader_instant_retry
+    Preserve reading position on read entries | TsuzukiSettingsReaderScreen | eh_preserve_reading_position
+    Concurrent page downloads | TsuzukiSettingsDownloadScreen | Concurrent page downloads
+Search for library
+    Automatically refresh metadata | TsuzukiSettingsLibraryScreen | auto_update_metadata
+    Fetch metadata when adding to library | TsuzukiSettingsLibraryScreen | fetch_metadata_on_add
+    Fetch chapters when adding to library | TsuzukiSettingsLibraryScreen | fetch_chapters_on_add
+    Hide titles already in your library | TsuzukiSettingsBrowseScreen | feed_hide_in_library_items
+    Hide in-library items in Browse | TsuzukiSettingsBrowseScreen | browse_hide_in_library_items
+Where rows lead
+    Edit categories > eu.kanade.tachiyomi.ui.category.CategoryScreen
+    Tag priority > eu.kanade.tachiyomi.ui.category.genre.SortTagScreen
+    Categories to update > stays
+    Edit source categories > eu.kanade.tachiyomi.ui.category.sources.SourceCategoryScreen
+    Extension stores > eu.kanade.presentation.more.settings.screen.browse.ExtensionStoresScreen
+As installed, in German: TsuzukiSettingsLibraryScreen
+  [Kategorien] on
+    TextPreference | on | Kategorien bearbeiten | 3 Kategorien | 3 Kategorien |
+    ListPreference | on | Standardkategorie | %s | Immer fragen | default_category default -1 {-1=Immer fragen, 0=Standard, 1=Reading, 2=Plan to read, 3=Finished}
+    SwitchPreference | on | Per-category layout | Each category can keep its own sort and filters | Each category can keep its own sort and filters | categorized_display default false
+    TextPreference | on | Tag priority | Prioritise entries that match your tags | Prioritise entries that match your tags |
+  [Details] on
+    SwitchPreference | on | Bilder in Mangabeschreibungen anzeigen | null | null | pref_render_images_description default true
+  [Library updates] on
+    SwitchPreference | on | Smart updates | Check each title when a new chapter is expected, and at least once a day. | Check each title when a new chapter is expected, and at least once a day. | pref_library_smart_update default false
+    ListPreference | on | Automatische Aktualisierungen | %s | Aus | pref_library_update_interval_key default 0 {0=Aus, 12=Alle 12 Stunden, 24=Täglich, 48=Alle 2 Tage, 72=Alle 3 Tage, 168=Wöchentlich}
+    MultiSelectListPreference | off | Update only on | Einschränkungen: %s | Einschränkungen: Nur über WLAN | library_update_restriction default [wifi] {wifi=Nur über WLAN, network_not_metered=Nur im nicht tarifgebundenen Netz, ac=Beim Laden}
+    TextPreference | on | Categories to update | Einschließen: Alle\nAusschließen: Nichts | Einschließen: Alle\nAusschließen: Nichts |
+    ListPreference | on | Category update behavior | %s | Immer globale Updates starten | group_library_update_type default GLOBAL {GLOBAL=Immer globale Updates starten, ALL_BUT_UNGROUPED=Starten Sie globale Aktualisierungen nur für nicht gruppierte Einträge; für alle anderen starte Kategorieaktualisierungen, ALL=Ständig Kategorieaktualisierungen starten}
+    SwitchPreference | on | Metadaten automatisch aktualisieren | Auf neue Cover und Details überprüfen, wenn die Bibliothek aktualisiert wird | Auf neue Cover und Details überprüfen, wenn die Bibliothek aktualisiert wird | auto_update_metadata default false
+    MultiSelectListPreference | on | Skip in automatic updates | %s | Unread chapters, not started, completed, not due yet. Pulling down checks every title. | library_update_manga_restriction default [manga_fully_read, manga_ongoing, manga_outside_release_period, manga_started] {manga_fully_read=Einträge mit ungelesen Kapiteln überspringen, manga_started=Nicht begonnene Einträge überspringen, manga_ongoing=Einträge mit dem Status „Abgeschlossen“ überspringen, manga_outside_release_period=Nächsten Veröffentlichungszeitpunkt vorhersagen}
+    SwitchPreference | on | Anzahl an Ungelesenem auf dem „Neues“-Symbol anzeigen | null | null | library_show_updates_count default true
+    SwitchPreference | on | Zeige Aktualisierungsfortschritts-Banner | null | null | __APP_STATE_pref_show_updating_progress_banner_key default true
+  [Behavior] on
+    ListPreference | on | Swipe left on a chapter | %s | Lesezeichen setzen | pref_chapter_swipe_end_action default ToggleBookmark {Disabled=Deaktiviert, ToggleBookmark=Lesezeichen setzen, ToggleRead=Als gelesen markieren, Download=Herunterladen}
+    ListPreference | on | Swipe right on a chapter | %s | Als gelesen markieren | pref_chapter_swipe_start_action default ToggleRead {Disabled=Deaktiviert, ToggleBookmark=Lesezeichen setzen, ToggleRead=Als gelesen markieren, Download=Herunterladen}
+    MultiSelectListPreference | on | Mark duplicate chapters as read | %s | Nichts | mark_duplicate_read_chapter_read default [] {existing=Nach dem Lesen eines Kapitels, new=Nach dem Abrufen eines neuen Kapitels}
+    SwitchPreference | on | Indikator für fehlende Kapitel verbergen | null | null | pref_hide_missing_chapter_indicators default false
+    SwitchPreference | on | Leere Kategorien bei Suche/Filterung anzeigen | null | null | show_empty_categories_search default false
+    SwitchPreference | on | Fetch metadata when adding to library | Automatically fetches the metadata of a new manga when adding it to the library | Automatically fetches the metadata of a new manga when adding it to the library | fetch_metadata_on_add default false
+    SwitchPreference | on | Fetch chapters when adding to library | Automatically fetches the chapter list of a new manga when adding it to the library | Automatically fetches the chapter list of a new manga when adding it to the library | fetch_chapters_on_add default false
+As installed, in German: TsuzukiSettingsReaderScreen
+  [Reading mode] on
+    ListPreference | on | Standard-Lesemodus | %s | Seiten (rechts nach links) | pref_default_reading_mode_key default 2 {1=Seiten (links nach rechts), 2=Seiten (rechts nach links), 3=Seiten (vertikal), 4=Langer Streifen, 5=Langer Streifen mit Lücken}
+    ListPreference | on | Double-tap zoom animation | %s | Normal | pref_double_tap_anim_speed default 500 {1=Keine Animation, 500=Normal, 250=Schnell}
+    SwitchPreference | on | Lesemodus anzeigen | Kurz den aktuellen Modus anzeigen, wenn der Leser geöffnet wird | Kurz den aktuellen Modus anzeigen, wenn der Leser geöffnet wird | pref_show_reading_mode default true
+    SwitchPreference | on | Tippzonen-Overlay anzeigen | Kurz anzeigen, wenn der Leser geöffnet wird | Kurz anzeigen, wenn der Leser geöffnet wird | reader_navigation_overlay_on_start default false
+    SwitchPreference | on | Kleinere Tippzonen | Shrinks the tap zones that turn pages | Shrinks the tap zones that turn pages | reader_navigation_smaller_tap_zone default false
+    SwitchPreference | on | Force horizontal seekbar | Removes vertical seekbar entirely in favour of horizontal | Removes vertical seekbar entirely in favour of horizontal | pref_force_horz_seekbar default false
+    SwitchPreference | on | Show vertical seekbar in landscape | Enables vertical seekbar when in landscape | Enables vertical seekbar when in landscape | pref_show_vert_seekbar_landscape default false
+    SwitchPreference | on | Left-handed vertical seekbar | Switches which side the seekbar is on | Switches which side the seekbar is on | pref_left_handed_vertical_seekbar default false
+  [Display] on
+    ListPreference | on | Standardausrichtung | %s | Frei | pref_default_orientation_type_key default 8 {8=Frei, 16=Hochformat, 24=Querformat, 32=Hochformat erzwingen, 40=Querformat erzwingen, 48=Umgekehrtes Hochformat}
+    ListPreference | on | Hintergrundfarbe | %s | Automatisch | pref_reader_theme_key default 3 {1=Schwarz, 2=Grau, 0=Weiß, 3=Automatisch}
+    SwitchPreference | on | Vollbild | null | null | fullscreen default true
+    SwitchPreference | off | Inhalt im Ausschnittbereich anzeigen | null | null | cutout_short default true
+    SwitchPreference | on | Bildschirm anlassen | null | null | pref_keep_screen_on_key default false
+    SwitchPreference | on | Seitennummer anzeigen | null | null | pref_show_page_number_key default true
+    ListPreference | on | Progress line | %s | Aus | pref_reader_progress_line default OFF {OFF=Aus, TOP=Top, BOTTOM=Bottom}
+  [E-Ink] on
+    SwitchPreference | on | Bei Umblättern aufleuchten | Reduziert Ghosting auf E-Papier-Displays | Reduziert Ghosting auf E-Papier-Displays | pref_reader_flash default false
+    SliderPreference | off | Dauer des Leuchtens | null | null | 1 100 ms in 1..15 steps 13
+    SliderPreference | off | Leuchte jede | null | null | 1 1 Seite in 1..10 steps 8
+    ListPreference | off | Leuchte mit | %s | Schwarz | pref_reader_flash_mode default BLACK {BLACK=Schwarz, WHITE=Weiß, WHITE_BLACK=Weiß und Schwarz}
+    SwitchPreference | on | 16-bit E-Ink colour mode | null | null | pref_reader_eink_mode default false
+  [Skipping] on
+    SwitchPreference | on | Gelesene Kapitel überspringen | Jumps past chapters you have already read when opening a manga | Jumps past chapters you have already read when opening a manga | skip_read default false
+    SwitchPreference | on | Gefilterte Kapitel überspringen | Jumps past chapters hidden by your filters when opening a manga | Jumps past chapters hidden by your filters when opening a manga | skip_filtered default true
+    SwitchPreference | on | Doppelte Kapitel überspringen | Jumps past duplicate chapters when opening a manga | Jumps past duplicate chapters when opening a manga | skip_dupe default false
+    SwitchPreference | on | Kapitelübergang immer anzeigen | Shows the chapter name page between chapters even when skipping | Shows the chapter name page between chapters even when skipping | always_show_chapter_transition default true
+  [Pager] on
+    ListPreference | on | Tippzonen | %s | Standard | reader_navigation_mode_pager default 0 {0=Standard, 1=L-förmig, 2=Kindle-Stil, 3=Rand, 4=Rechts und Links, 5=Deaktiviert}
+    ListPreference | on | Tippzonen umkehren | %s | – | reader_tapping_inverted default NONE {NONE=–, HORIZONTAL=Horizontal, VERTICAL=Vertikal, BOTH=Beide}
+    ListPreference | on | Image scaling | %s | Bild ausfüllen | pref_image_scale_type_key default 1 {1=Bild ausfüllen, 2=Strecken, 3=Horizontal ausfüllen, 4=Vertikal ausfüllen, 5=Orginalgröße, 6=Intelligentes Ausfüllen}
+    ListPreference | on | Anfangsposition des Zooms | %s | Automatisch | pref_zoom_start_key default 1 {1=Automatisch, 2=Links, 3=Rechts, 4=Mitte}
+    SwitchPreference | on | Rand abschneiden | null | null | crop_borders default false
+    SwitchPreference | on | Animierte Seitenübergänge | null | null | pref_enable_transitions_pager_key default true
+    SwitchPreference | on | Innerhalb breiter Seiten navigieren | null | null | navigate_pan default true
+  [Pager zoom] on
+    SwitchPreference | on | Bei breiten Bildern automatisch hineinzoomen | null | null | landscape_zoom default true
+    ListPreference | on | Zoommodus für breite Bilder | %s | Bild ausfüllen | landscape_zoom_type default FIT {FIT=Bild ausfüllen, DOUBLE=Doppelter Zoom}
+    SwitchPreference | on | Hineinzoomen deaktivieren | Turns off pinch and double-tap zoom in | Turns off pinch and double-tap zoom in | paged_disable_zoom_in default false
+    SwitchPreference | on | Zum Zoomen doppeltippen | null | null | pref_enable_double_tap_zoom_paged default true
+  [Dual pages] on
+    ListPreference | on | Seitenlayout | Wenn Sie das automatische Seitenlayout verwenden, können Sie auch während des Lesens zwischen den Layouts wechseln, ohne diese Einstellung zu überschreiben | Wenn Sie das automatische Seitenlayout verwenden, können Sie auch während des Lesens zwischen den Layouts wechseln, ohne diese Einstellung zu überschreiben | page_layout default 2 {0=Einzelseite, 1=Doppelseite, 2=Automatische (basierend auf Orientierung)}
+    SwitchPreference | on | Breite Seiten aufteilen | null | null | pref_dual_page_split default false
+    SwitchPreference | on | Breite Seiten drehen, damit sie passen | null | null | pref_dual_page_rotate default false
+    SwitchPreference | off | Ausrichtung gedrehter breiter Seiten spiegeln | null | null | pref_dual_page_rotate_invert default false
+    SwitchPreference | on | Doppelseiten invertieren | Swaps the two pages shown side by side | Swaps the two pages shown side by side | invert_double_pages default false
+    ListPreference | on | Center margin | Abstandshalter einfügen, um den Leerraum bei klappbaren Geräten auszugleichen. | Abstandshalter einfügen, um den Leerraum bei klappbaren Geräten auszugleichen. | center_margin_type default 0 {0=Keine, 1=Zur Doppelseite hinzufügen, 2=Zur breiten Seite hinzufügen, 3=Zu beiden hinzufügen}
+  [Webtoon] on
+    ListPreference | on | Tippzonen | %s | Standard | reader_navigation_mode_webtoon default 0 {0=Standard, 1=L-förmig, 2=Kindle-Stil, 3=Rand, 4=Rechts und Links, 5=Deaktiviert}
+    ListPreference | on | Tippzonen umkehren | %s | – | reader_tapping_inverted_webtoon default NONE {NONE=–, HORIZONTAL=Horizontal, VERTICAL=Vertikal, BOTH=Beide}
+    ListPreference | on | Image scaling | %s | Bild ausfüllen | pref_webtoon_scale_type_key default FIT {FIT=Bild ausfüllen, R4_3=4:3, R3_2=3:2, R16_9=16:9, R20_9=20:9}
+    SwitchPreference | on | Smart scale images with gaps | null | null | pref_webtoon_smart_scale_long_strip_gap default false
+    SliderPreference | on | Seitenränder | null | null | 0 0 % in 0..25 steps 24
+    SwitchPreference | on | Rand abschneiden | null | null | crop_borders_webtoon default false
+    SwitchPreference | on | Auto Webtoon Modus | Verwende den Auto-Webtoon-Modus für Einträge, bei denen erkannt wurde, dass sie wahrscheinlich das lange Streifenformat verwenden | Verwende den Auto-Webtoon-Modus für Einträge, bei denen erkannt wurde, dass sie wahrscheinlich das lange Streifenformat verwenden | eh_use_auto_webtoon default true
+    SwitchPreference | on | Split tall pages | null | null | pref_reader_split_tall_pages default true
+  [Webtoon dual pages] on
+    SwitchPreference | on | Breite Seiten aufteilen | null | null | pref_dual_page_split_webtoon default false
+    SwitchPreference | off | Platzierung aufgeteilter Seiten umkehren | Falls die Platzierung der aufgeteilten Seiten nicht mit der Leserichtung übereinstimmt | Falls die Platzierung der aufgeteilten Seiten nicht mit der Leserichtung übereinstimmt | pref_dual_page_invert_webtoon default false
+    SwitchPreference | on | Breite Seiten drehen, damit sie passen | null | null | pref_dual_page_rotate_webtoon default false
+    SwitchPreference | off | Ausrichtung gedrehter breiter Seiten spiegeln | null | null | pref_dual_page_rotate_invert_webtoon default false
+  [Webtoon zoom & transitions] on
+    SwitchPreference | on | Zum Zoomen doppeltippen | null | null | pref_enable_double_tap_zoom_webtoon default true
+    SwitchPreference | on | Mit Zwei-Finger-Geste zoomen | null | null | pref_enable_pinch_to_zoom_webtoon default true
+    SwitchPreference | on | Rauszoomen deaktivieren | Prevents zooming out below normal size | Prevents zooming out below normal size | webtoon_disable_zoom_out default false
+    SwitchPreference | on | Animierte Seitenübergänge | null | null | pref_enable_transitions_webtoon_key default true
+  [Vertical] on
+    SwitchPreference | on | Rand abschneiden | null | null | crop_borders_continues_vertical default false
+  [Navigation & actions] on
+    SwitchPreference | on | Volume keys turn pages | null | null | reader_volume_keys default false
+    SwitchPreference | off | Lautstärketasten umkehren | Swaps which volume key turns the page | Swaps which volume key turns the page | reader_volume_keys_inverted default false
+    SwitchPreference | on | Aktionen bei langem Antippen anzeigen | null | null | reader_long_tap default true
+    SwitchPreference | on | Seiten in separaten Ordnern speichern | Erstellt Ordner nach den Titeln der Einträge | Erstellt Ordner nach den Titeln der Einträge | create_folder_per_manga default false
+    MultiSelectListPreference | on | Reader bottom buttons | Anpassen, welche Schaltflächen am unteren Rand des Readers angezeigt werden | Anpassen, welche Schaltflächen am unteren Rand des Readers angezeigt werden | reader_bottom_buttons default [cbc, cbp, pl, vc, wb] {vc=Kapitel anzeigen, wb=In WebView öffnen, br=Im Browser öffnen, sh=Teilen, rm=Lesemodus, rot=Ausrichtung, cbp=Ränder zuschneiden Pager, cbc=Ränder zuschneiden Kontinuierlich Vertikal, cbw=Ränder zuschneiden Webtoon, pl=Seitenlayout}
+  [Advanced] on
+    ListPreference | on | Preload pages ahead | Die Anzahl der Seiten, die beim Lesen vorgeladen werden. Höhere Werte führen zu einem flüssigeren Leseerlebnis, allerdings auf Kosten einer höheren Cache-Nutzung. Es wird empfohlen, die Größe des Caches zu erhöhen, wenn Sie größere Werte verwenden | Die Anzahl der Seiten, die beim Lesen vorgeladen werden. Höhere Werte führen zu einem flüssigeren Leseerlebnis, allerdings auf Kosten einer höheren Cache-Nutzung. Es wird empfohlen, die Größe des Caches zu erhöhen, wenn Sie größere Werte verwenden | eh_preload_size default 3 {3=3 Pages, 4=4 Seiten, 6=6 Seiten, 8=8 Seiten, 10=10 Seiten, 12=12 Seiten, 14=14 Seiten, 16=16 Seiten, 20=20 Seiten}
+    ListPreference | on | Page download threads | Höhere Werte können das Herunterladen von Bildern erheblich beschleunigen, können aber auch zu Sperren führen. Der empfohlene Wert ist 2 oder 3. Der aktuelle Wert ist: %s | Höhere Werte können das Herunterladen von Bildern erheblich beschleunigen, können aber auch zu Sperren führen. Der empfohlene Wert ist 2 oder 3. Der aktuelle Wert ist: 2 | eh_reader_threads default 2 {1=1, 2=2, 3=3, 4=4}
+    ListPreference | on | Page cache size | Die Menge an Bildern, die während des Lesens auf dem Gerät gespeichert werden soll. Höhere Werte führen zu einem flüssigeren Leseerlebnis, allerdings auf Kosten eines höheren Speicherplatzbedarfs | Die Menge an Bildern, die während des Lesens auf dem Gerät gespeichert werden soll. Höhere Werte führen zu einem flüssigeren Leseerlebnis, allerdings auf Kosten eines höheren Speicherplatzbedarfs | eh_cache_size default 75 {50=50 MB, 75=75 MB, 100=100 MB, 150=150 MB, 250=250 MB, 500=500 MB, 750=750 MB, 1000=1 GB, 1500=1.5 GB, 2000=2 GB, 2500=2.5 GB, 3000=3 GB, 3500=3.5 GB, 4000=4 GB, 4500=4.5 GB, 5000=5 GB}
+    SwitchPreference | on | Seiten aggresiv laden | Lade während des Lesens langsam das gesamte Kapitel herunter, anstatt nur die Seiten zu laden, die Sie gerade betrachten. | Lade während des Lesens langsam das gesamte Kapitel herunter, anstatt nur die Seiten zu laden, die Sie gerade betrachten. | eh_aggressive_page_loading default false
+    SwitchPreference | on | Überspringe Warteschlange beim Wiederholungsversuch | Wenn Sie bei einem fehlgeschlagenen Download die Schaltfläche „Wiederholen“ drücken, wird normalerweise gewartet, bis der Downloader das Herunterladen der letzten Seite beendet hat, bevor er mit dem erneuten Herunterladen der fehlgeschlagenen Seite beginnt. Wenn Sie diese Option aktivieren, wird der Downloader gezwungen, mit dem erneuten Herunterladen der fehlgeschlagenen Seite zu beginnen, sobald Sie die Schaltfläche „Erneut versuchen“ drücken. | Wenn Sie bei einem fehlgeschlagenen Download die Schaltfläche „Wiederholen“ drücken, wird normalerweise gewartet, bis der Downloader das Herunterladen der letzten Seite beendet hat, bevor er mit dem erneuten Herunterladen der fehlgeschlagenen Seite beginnt. Wenn Sie diese Option aktivieren, wird der Downloader gezwungen, mit dem erneuten Herunterladen der fehlgeschlagenen Seite zu beginnen, sobald Sie die Schaltfläche „Erneut versuchen“ drücken. | eh_reader_instant_retry default true
+    SwitchPreference | on | Leseposition bei gelesenen Einträgen beibehalten | Reopens finished chapters at the page you left off | Reopens finished chapters at the page you left off | eh_preserve_reading_position default false
+    ListPreference | on | Open archives as | Art und Weise, wie Bilder innerhalb von Archiven wie CBZ oder CBR geladen werden | Art und Weise, wie Bilder innerhalb von Archiven wie CBZ oder CBR geladen werden | archive_reader_mode default 0 {0=Aus Datei laden, 1=In Speicher laden, 2=In den Speicher kopieren}
+As installed, in German: TsuzukiSettingsDownloadScreen
+  [Download rules] on
+    SwitchPreference | on | Download only on Wi-Fi | null | null | pref_download_only_over_wifi_key default true
+    SwitchPreference | on | Als CBZ-Archiv speichern | null | null | save_chapter_as_cbz default true
+    SwitchPreference | on | Hohe Bilder teilen | Verbessert die Leserleistung | Verbessert die Leserleistung | split_tall_images default true
+    SliderPreference | on | Gleichzeitige Quellendownloads | null | null | 5 null in 1..10 steps 8
+    SliderPreference | on | Gleichzeitige Seitendownloads | Pro Quelle gleichzeitig heruntergeladene Seiten | Pro Quelle gleichzeitig heruntergeladene Seiten | 4 null in 1..15 steps 13
+  [Auto-download] on
+    SwitchPreference | on | Neue Kapitel herunterladen | null | null | download_new default false
+    SwitchPreference | off | Herunterladen von doppelten gelesenen Kapiteln überspringen | null | null | download_new_unread_chapters_only default false
+    TextPreference | off | Kategorien | Einschließen: Alle\nAusschließen: Nichts | Einschließen: Alle\nAusschließen: Nichts |
+  [Download ahead] on
+    ListPreference | on | Automatisch während des Lesens herunterladen | %s | Deaktiviert | auto_download_while_reading default 0 {0=Deaktiviert, 2=Nächste 2 ungelesene Kapitel, 3=Nächste 3 ungelesene Kapitel, 5=Nächste 5 ungelesene Kapitel, 10=Nächste 10 ungelesene Kapitel}
+    InfoPreference | on | Funktioniert nur, wenn das aktuelle Kapitel sowie das darauf folgende bereits heruntergeladen sind. | null | null |
+  [Auto-delete] on
+    SwitchPreference | on | Delete chapters you mark as read | null | null | pref_remove_after_marked_as_read_key default false
+    ListPreference | on | Delete after finishing | Deletes downloaded chapters as you read on — %s is the one removed | Deaktiviert | remove_after_read_slots default -1 {-1=Deaktiviert, 0=Ab zuletzt gelesenem Kapitel, 1=Ab zweitletzt gelesenem Kapitel, 2=Ab drittletzt gelesenem Kapitel, 3=Ab viertletzt gelesenem Kapitel, 4=Ab fünftletzt gelesenem Kapitel}
+    SwitchPreference | on | Also delete bookmarked chapters | null | null | pref_remove_bookmarked default false
+    MultiSelectListPreference | on | Ausgeschlossene Kategorien | %s | Nichts | remove_exclude_categories default [] {0=Standard, 1=Reading, 2=Plan to read, 3=Finished}
+  [Storage] on
+    CustomPreference | on | Speicherort | null | null |
+    InfoPreference | on | Wird für automatische Datensicherungen, heruntergeladene Kapitel und lokale Quellen verwendet. | null | null |
+    CustomPreference | on | Speichernutzung | null | null |
+    TextPreference | on | Kapitel-Zwischenspeicher leeren | Belegt: 31 B | Belegt: 31 B |
+    SwitchPreference | on | Kapitel-Zwischenspeicher beim Öffnen der App löschen | null | null | auto_clear_chapter_cache default false
+    ListPreference | on | Automatic download reindexing | %s | 1 Stunde | download_cache_renew_interval default 1 {-1=Manuell, 1=1 Stunde, 2=2 Stunden, 6=6 Stunden, 12=12 Stunden, 24=1 Tag}
+    TextPreference | on | Reindex downloads now | App zwingen, heruntergeladene Kapitel erneut zu überprüfen | App zwingen, heruntergeladene Kapitel erneut zu überprüfen |
+As installed, in German: TsuzukiSettingsBrowseScreen
+  [Related manga] on
+    SwitchPreference | on | Vorschläge | Vorschläge der Quell-Website während des Eintrags anzeigen | Vorschläge der Quell-Website während des Eintrags anzeigen | related_mangas default true
+    SwitchPreference | on | Vorschläge erweitern | Wenn ausgeschaltet, werden Vorschläge nicht automatisch laden & expandiert angezeigt | Wenn ausgeschaltet, werden Vorschläge nicht automatisch laden & expandiert angezeigt | expand_related_mangas default true
+  [Quellen] on
+    TextPreference | on | Edit source categories | 0 Kategorien | 0 Kategorien |
+    SwitchPreference | on | Filtere Quellen in Kategorien | Hide grouped sources from Other installed sources | Hide grouped sources from Other installed sources | sources_tab_categories_filter default false
+    SwitchPreference | on | 'Neuste'-Taste ersetzen | Ersetzen Sie die Schaltfläche „Neueste“ durch eine benutzerdefinierte Ansicht, die sowohl „Neueste“ als auch „Durchsuchen“ enthält | Ersetzen Sie die Schaltfläche „Neueste“ durch eine benutzerdefinierte Ansicht, die sowohl „Neueste“ als auch „Durchsuchen“ enthält | use_new_source_navigation default true
+    SwitchPreference | on | Lokale Quelle versteckte Ordner | Erlaube der lokalen Quelle das Lesen von versteckten Ordnern | Erlaube der lokalen Quelle das Lesen von versteckten Ordnern | allow_local_source_hidden_folders default false
+    TextPreference | on | Erweiterungsdepots | 0 Repositorys | 0 Repositorys |
+  [Feed] on
+    SwitchPreference | on | Hide titles already in your library | null | null | feed_hide_in_library_items default false
+  [Browse] on
+    SwitchPreference | on | Hide in-library items in Browse | null | null | browse_hide_in_library_items default false
+    SwitchPreference | on | Expand filter panels | null | null | eh_expand_filters default false
+  [NSFW/Ü18-Quellen] on
+    SwitchPreference | on | In Quellen- und Erweiterungslisten anzeigen | Erfordert einen Neustart der App, um wirksam zu werden | Erfordert einen Neustart der App, um wirksam zu werden | show_nsfw_source default true
+    InfoPreference | on | Dies verhindert nicht, dass inoffizielle oder möglicherweise falsch gekennzeichnete Erweiterungen NSFW/Ü18-Inhalte in der App anzeigen. | null | null |
+Some chosen: TsuzukiSettingsLibraryScreen
+  [Categories] on
+    TextPreference | on | Edit categories | 3 categories | 3 categories |
+    ListPreference | on | Default category | %s | Always ask | default_category default -1 {-1=Always ask, 0=Default, 1=Reading, 2=Plan to read, 3=Finished}
+    SwitchPreference | on | Per-category layout | Each category can keep its own sort and filters | Each category can keep its own sort and filters | categorized_display default false
+    TextPreference | on | Tag priority | Prioritise entries that match your tags | Prioritise entries that match your tags |
+  [Details] on
+    SwitchPreference | on | Render images in manga descriptions | null | null | pref_render_images_description default true
+  [Library updates] on
+    SwitchPreference | on | Smart updates | Check each title when a new chapter is expected, and at least once a day. | Check each title when a new chapter is expected, and at least once a day. | pref_library_smart_update default false
+    ListPreference | on | Automatic updates | %s | Daily | pref_library_update_interval_key default 0 {0=Off, 12=Every 12 hours, 24=Daily, 48=Every 2 days, 72=Every 3 days, 168=Weekly}
+    MultiSelectListPreference | on | Update only on | Restrictions: %s | Restrictions: Only on Wi-Fi | library_update_restriction default [wifi] {wifi=Only on Wi-Fi, network_not_metered=Only on unmetered network, ac=When charging}
+    TextPreference | on | Categories to update | Include: Reading\nExclude: Plan to read | Include: Reading\nExclude: Plan to read |
+    ListPreference | on | Category update behavior | %s | Always launch global updates | group_library_update_type default GLOBAL {GLOBAL=Always launch global updates, ALL_BUT_UNGROUPED=Launch global updates only for ungrouped, category updates for others, ALL=Launch category updates all the time}
+    SwitchPreference | on | Automatically refresh metadata | Check for new cover and details when updating library | Check for new cover and details when updating library | auto_update_metadata default false
+    MultiSelectListPreference | on | Skip in automatic updates | %s | Unread chapters, not started, completed, not due yet. Pulling down checks every title. | library_update_manga_restriction default [manga_fully_read, manga_ongoing, manga_outside_release_period, manga_started] {manga_fully_read=Skip entries with unread chapter(s), manga_started=Skip unstarted entries, manga_ongoing=Skip entries with "Completed" status, manga_outside_release_period=Predict next release time}
+    SwitchPreference | on | Show unread count on Updates icon | null | null | library_show_updates_count default true
+    SwitchPreference | on | Show updating progress banner | null | null | __APP_STATE_pref_show_updating_progress_banner_key default true
+  [Behavior] on
+    ListPreference | on | Swipe left on a chapter | %s | Bookmark chapter | pref_chapter_swipe_end_action default ToggleBookmark {Disabled=Disabled, ToggleBookmark=Bookmark chapter, ToggleRead=Mark as read, Download=Download}
+    ListPreference | on | Swipe right on a chapter | %s | Mark as read | pref_chapter_swipe_start_action default ToggleRead {Disabled=Disabled, ToggleBookmark=Bookmark chapter, ToggleRead=Mark as read, Download=Download}
+    MultiSelectListPreference | on | Mark duplicate chapters as read | %s | None | mark_duplicate_read_chapter_read default [] {existing=After reading a chapter, new=After fetching new chapter}
+    SwitchPreference | on | Hide missing chapter indicators | null | null | pref_hide_missing_chapter_indicators default false
+    SwitchPreference | on | Show empty categories during search/filtering | null | null | show_empty_categories_search default false
+    SwitchPreference | on | Fetch metadata when adding to library | Automatically fetches the metadata of a new manga when adding it to the library | Automatically fetches the metadata of a new manga when adding it to the library | fetch_metadata_on_add default false
+    SwitchPreference | on | Fetch chapters when adding to library | Automatically fetches the chapter list of a new manga when adding it to the library | Automatically fetches the chapter list of a new manga when adding it to the library | fetch_chapters_on_add default false
+Some chosen: TsuzukiSettingsReaderScreen
+  [Reading mode] on
+    ListPreference | on | Default reading mode | %s | Paged (right to left) | pref_default_reading_mode_key default 2 {1=Paged (left to right), 2=Paged (right to left), 3=Paged (vertical), 4=Long strip, 5=Long strip with gaps}
+    ListPreference | on | Double-tap zoom animation | %s | Normal | pref_double_tap_anim_speed default 500 {1=No animation, 500=Normal, 250=Fast}
+    SwitchPreference | on | Show reading mode | Briefly show current mode when reader is opened | Briefly show current mode when reader is opened | pref_show_reading_mode default true
+    SwitchPreference | on | Show tap zones overlay | Briefly show when reader is opened | Briefly show when reader is opened | reader_navigation_overlay_on_start default false
+    SwitchPreference | on | Smaller tap zones | Shrinks the tap zones that turn pages | Shrinks the tap zones that turn pages | reader_navigation_smaller_tap_zone default false
+    SwitchPreference | on | Force horizontal seekbar | Removes vertical seekbar entirely in favour of horizontal | Removes vertical seekbar entirely in favour of horizontal | pref_force_horz_seekbar default false
+    SwitchPreference | on | Show vertical seekbar in landscape | Enables vertical seekbar when in landscape | Enables vertical seekbar when in landscape | pref_show_vert_seekbar_landscape default false
+    SwitchPreference | on | Left-handed vertical seekbar | Switches which side the seekbar is on | Switches which side the seekbar is on | pref_left_handed_vertical_seekbar default false
+  [Display] on
+    ListPreference | on | Default rotation | %s | Free | pref_default_orientation_type_key default 8 {8=Free, 16=Portrait, 24=Landscape, 32=Locked portrait, 40=Locked landscape, 48=Reverse portrait}
+    ListPreference | on | Background color | %s | Auto | pref_reader_theme_key default 3 {1=Black, 2=Gray, 0=White, 3=Auto}
+    SwitchPreference | on | Fullscreen | null | null | fullscreen default true
+    SwitchPreference | off | Show content in cutout area | null | null | cutout_short default true
+    SwitchPreference | on | Keep screen on | null | null | pref_keep_screen_on_key default false
+    SwitchPreference | on | Show page number | null | null | pref_show_page_number_key default true
+    ListPreference | on | Progress line | %s | Off | pref_reader_progress_line default OFF {OFF=Off, TOP=Top, BOTTOM=Bottom}
+  [E-Ink] on
+    SwitchPreference | on | Flash on page change | Reduces ghosting on e-ink displays | Reduces ghosting on e-ink displays | pref_reader_flash default false
+    SliderPreference | on | Flash duration | null | null | 1 100 ms in 1..15 steps 13
+    SliderPreference | on | Flash every | null | null | 1 1 page in 1..10 steps 8
+    ListPreference | on | Flash with | %s | Black | pref_reader_flash_mode default BLACK {BLACK=Black, WHITE=White, WHITE_BLACK=White and Black}
+    SwitchPreference | on | 16-bit E-Ink colour mode | null | null | pref_reader_eink_mode default false
+  [Skipping] on
+    SwitchPreference | on | Skip chapters marked read | Jumps past chapters you have already read when opening a manga | Jumps past chapters you have already read when opening a manga | skip_read default false
+    SwitchPreference | on | Skip filtered chapters | Jumps past chapters hidden by your filters when opening a manga | Jumps past chapters hidden by your filters when opening a manga | skip_filtered default true
+    SwitchPreference | on | Skip duplicate chapters | Jumps past duplicate chapters when opening a manga | Jumps past duplicate chapters when opening a manga | skip_dupe default false
+    SwitchPreference | on | Always show chapter transition | Shows the chapter name page between chapters even when skipping | Shows the chapter name page between chapters even when skipping | always_show_chapter_transition default true
+  [Pager] on
+    ListPreference | on | Tap zones | %s | Disabled | reader_navigation_mode_pager default 0 {0=Default, 1=L shaped, 2=Kindle-ish, 3=Edge, 4=Right and Left, 5=Disabled}
+    ListPreference | off | Invert tap zones | %s | None | reader_tapping_inverted default NONE {NONE=None, HORIZONTAL=Horizontal, VERTICAL=Vertical, BOTH=Both}
+    ListPreference | on | Image scaling | %s | Fit screen | pref_image_scale_type_key default 1 {1=Fit screen, 2=Stretch, 3=Fit width, 4=Fit height, 5=Original size, 6=Smart fit}
+    ListPreference | on | Zoom start position | %s | Automatic | pref_zoom_start_key default 1 {1=Automatic, 2=Left, 3=Right, 4=Center}
+    SwitchPreference | on | Crop borders | null | null | crop_borders default false
+    SwitchPreference | on | Animate page transitions | null | null | pref_enable_transitions_pager_key default true
+    SwitchPreference | off | Pan wide images | null | null | navigate_pan default true
+  [Pager zoom] on
+    SwitchPreference | on | Automatically zoom into wide images | null | null | landscape_zoom default true
+    ListPreference | on | Wide images zoom mode | %s | Fit screen | landscape_zoom_type default FIT {FIT=Fit screen, DOUBLE=Double zoom}
+    SwitchPreference | on | Disable zoom in | Turns off pinch and double-tap zoom in | Turns off pinch and double-tap zoom in | paged_disable_zoom_in default false
+    SwitchPreference | on | Double tap to zoom | null | null | pref_enable_double_tap_zoom_paged default true
+  [Dual pages] on
+    ListPreference | on | Page layout | While using automatic page layout, you can still switch between layouts while reading without overriding this setting | While using automatic page layout, you can still switch between layouts while reading without overriding this setting | page_layout default 2 {0=Single page, 1=Double pages, 2=Automatic (based on orientation)}
+    SwitchPreference | on | Split wide pages | null | null | pref_dual_page_split default false
+    SwitchPreference | on | Rotate wide pages to fit | null | null | pref_dual_page_rotate default false
+    SwitchPreference | off | Flip orientation of rotated wide pages | null | null | pref_dual_page_rotate_invert default false
+    SwitchPreference | off | Invert double pages | Swaps the two pages shown side by side | Swaps the two pages shown side by side | invert_double_pages default false
+    ListPreference | on | Center margin | Insert spacer to accommodate deadspace on foldable devices. | Insert spacer to accommodate deadspace on foldable devices. | center_margin_type default 0 {0=None, 1=Add to double Page, 2=Add to wide Page, 3=Add to both}
+  [Webtoon] on
+    ListPreference | on | Tap zones | %s | Disabled | reader_navigation_mode_webtoon default 0 {0=Default, 1=L shaped, 2=Kindle-ish, 3=Edge, 4=Right and Left, 5=Disabled}
+    ListPreference | off | Invert tap zones | %s | None | reader_tapping_inverted_webtoon default NONE {NONE=None, HORIZONTAL=Horizontal, VERTICAL=Vertical, BOTH=Both}
+    ListPreference | on | Image scaling | %s | Fit screen | pref_webtoon_scale_type_key default FIT {FIT=Fit screen, R4_3=4:3, R3_2=3:2, R16_9=16:9, R20_9=20:9}
+    SwitchPreference | on | Smart scale images with gaps | null | null | pref_webtoon_smart_scale_long_strip_gap default false
+    SliderPreference | on | Side padding | null | null | 0 0% in 0..25 steps 24
+    SwitchPreference | on | Crop borders | null | null | crop_borders_webtoon default false
+    SwitchPreference | on | Auto Webtoon Mode | Use auto webtoon mode for entries that are detected to likely use the long strip format | Use auto webtoon mode for entries that are detected to likely use the long strip format | eh_use_auto_webtoon default true
+    SwitchPreference | on | Split tall pages | null | null | pref_reader_split_tall_pages default true
+  [Webtoon dual pages] on
+    SwitchPreference | on | Split wide pages | null | null | pref_dual_page_split_webtoon default false
+    SwitchPreference | on | Invert split page placement | If the placement of the split wide pages don't match reading direction | If the placement of the split wide pages don't match reading direction | pref_dual_page_invert_webtoon default false
+    SwitchPreference | on | Rotate wide pages to fit | null | null | pref_dual_page_rotate_webtoon default false
+    SwitchPreference | off | Flip orientation of rotated wide pages | null | null | pref_dual_page_rotate_invert_webtoon default false
+  [Webtoon zoom & transitions] on
+    SwitchPreference | on | Double tap to zoom | null | null | pref_enable_double_tap_zoom_webtoon default true
+    SwitchPreference | on | Pinch to zoom | null | null | pref_enable_pinch_to_zoom_webtoon default true
+    SwitchPreference | on | Disable zoom out | Prevents zooming out below normal size | Prevents zooming out below normal size | webtoon_disable_zoom_out default false
+    SwitchPreference | on | Animate page transitions | null | null | pref_enable_transitions_webtoon_key default true
+  [Vertical] on
+    SwitchPreference | on | Crop borders | null | null | crop_borders_continues_vertical default false
+  [Navigation & actions] on
+    SwitchPreference | on | Volume keys turn pages | null | null | reader_volume_keys default false
+    SwitchPreference | on | Invert volume keys | Swaps which volume key turns the page | Swaps which volume key turns the page | reader_volume_keys_inverted default false
+    SwitchPreference | on | Show actions on long tap | null | null | reader_long_tap default true
+    SwitchPreference | on | Save pages into separate folders | Creates folders according to entries' title | Creates folders according to entries' title | create_folder_per_manga default false
+    MultiSelectListPreference | on | Reader bottom buttons | Customize what buttons appear at the bottom of the reader | Customize what buttons appear at the bottom of the reader | reader_bottom_buttons default [cbc, cbp, pl, vc, wb] {vc=View chapters, wb=Open in WebView, br=Open in browser, sh=Share, rm=Reading mode, rot=Rotation, cbp=Crop borders Pager, cbc=Crop borders Continuous Vertical, cbw=Crop borders Webtoon, pl=Page layout}
+  [Advanced] on
+    ListPreference | on | Preload pages ahead | The amount of pages to preload when reading. Higher values will result in a smoother reading experience, at the cost of higher cache usage, it is recommended to increase the amount of cache you allocate when using larger values | The amount of pages to preload when reading. Higher values will result in a smoother reading experience, at the cost of higher cache usage, it is recommended to increase the amount of cache you allocate when using larger values | eh_preload_size default 3 {3=3 Pages, 4=4 Pages, 6=6 Pages, 8=8 Pages, 10=10 Pages, 12=12 Pages, 14=14 Pages, 16=16 Pages, 20=20 Pages}
+    ListPreference | on | Page download threads | Higher values can speed up image downloading significantly, but can also trigger bans. Recommended value is 2 or 3. Current value is: %s | Higher values can speed up image downloading significantly, but can also trigger bans. Recommended value is 2 or 3. Current value is: 2 | eh_reader_threads default 2 {1=1, 2=2, 3=3, 4=4}
+    ListPreference | on | Page cache size | The amount of images to save on device while reading. Higher values will result in a smoother reading experience, at the cost of higher disk space usage | The amount of images to save on device while reading. Higher values will result in a smoother reading experience, at the cost of higher disk space usage | eh_cache_size default 75 {50=50 MB, 75=75 MB, 100=100 MB, 150=150 MB, 250=250 MB, 500=500 MB, 750=750 MB, 1000=1 GB, 1500=1.5 GB, 2000=2 GB, 2500=2.5 GB, 3000=3 GB, 3500=3.5 GB, 4000=4 GB, 4500=4.5 GB, 5000=5 GB}
+    SwitchPreference | on | Aggressively load pages | Slowly download the entire chapter while reading instead of just loading the pages you are viewing. | Slowly download the entire chapter while reading instead of just loading the pages you are viewing. | eh_aggressive_page_loading default false
+    SwitchPreference | on | Skip queue on retry | Normally, pressing the retry button on a failed download will wait until the downloader has finished downloading the last page before beginning to re-download the failed page. Enabling this will force the downloader to begin re-downloading the failed page as soon as you press the retry button. | Normally, pressing the retry button on a failed download will wait until the downloader has finished downloading the last page before beginning to re-download the failed page. Enabling this will force the downloader to begin re-downloading the failed page as soon as you press the retry button. | eh_reader_instant_retry default true
+    SwitchPreference | on | Preserve reading position on read entries | Reopens finished chapters at the page you left off | Reopens finished chapters at the page you left off | eh_preserve_reading_position default false
+    ListPreference | on | Open archives as | The way in which images inside archives, such as CBZ or CBR, are being loaded | The way in which images inside archives, such as CBZ or CBR, are being loaded | archive_reader_mode default 0 {0=Load from file, 1=Load into memory, 2=Copy to disk}
+Some chosen: TsuzukiSettingsDownloadScreen
+  [Download rules] on
+    SwitchPreference | on | Download only on Wi-Fi | null | null | pref_download_only_over_wifi_key default true
+    SwitchPreference | on | Save as CBZ archive | null | null | save_chapter_as_cbz default true
+    SwitchPreference | on | Split tall images | Improves reader performance | Improves reader performance | split_tall_images default true
+    SliderPreference | on | Concurrent source downloads | null | null | 5 null in 1..10 steps 8
+    SliderPreference | on | Concurrent page downloads | Pages downloaded simultaneously per source | Pages downloaded simultaneously per source | 4 null in 1..15 steps 13
+  [Auto-download] on
+    SwitchPreference | on | Download new chapters | null | null | download_new default false
+    SwitchPreference | on | Skip downloading duplicate read chapters | null | null | download_new_unread_chapters_only default false
+    TextPreference | on | Categories | Include: Plan to read\nExclude: Reading | Include: Plan to read\nExclude: Reading |
+  [Download ahead] on
+    ListPreference | on | Auto download while reading | %s | Disabled | auto_download_while_reading default 0 {0=Disabled, 2=Next 2 unread chapters, 3=Next 3 unread chapters, 5=Next 5 unread chapters, 10=Next 10 unread chapters}
+    InfoPreference | on | Only works if the current chapter + the next one are already downloaded. | null | null |
+  [Auto-delete] on
+    SwitchPreference | on | Delete chapters you mark as read | null | null | pref_remove_after_marked_as_read_key default false
+    ListPreference | on | Delete after finishing | Deletes downloaded chapters as you read on — %s is the one removed | Disabled | remove_after_read_slots default -1 {-1=Disabled, 0=Last read chapter, 1=Second to last read chapter, 2=Third to last read chapter, 3=Fourth to last read chapter, 4=Fifth to last read chapter}
+    SwitchPreference | on | Also delete bookmarked chapters | null | null | pref_remove_bookmarked default false
+    MultiSelectListPreference | on | Excluded categories | %s | None | remove_exclude_categories default [] {0=Default, 1=Reading, 2=Plan to read, 3=Finished}
+  [Storage] on
+    CustomPreference | on | Storage location | null | null |
+    InfoPreference | on | Used for automatic backups, chapter downloads, and local source. | null | null |
+    CustomPreference | on | Storage usage | null | null |
+    TextPreference | on | Clear chapter cache | Used: 31 B | Used: 31 B |
+    SwitchPreference | on | Clear chapter cache on app launch | null | null | auto_clear_chapter_cache default false
+    ListPreference | on | Automatic download reindexing | %s | 1 hour | download_cache_renew_interval default 1 {-1=Manual, 1=1 hour, 2=2 hours, 6=6 hours, 12=12 hours, 24=1 day}
+    TextPreference | on | Reindex downloads now | Force app to recheck downloaded chapters | Force app to recheck downloaded chapters |
+Some chosen: TsuzukiSettingsBrowseScreen
+  [Related manga] on
+    SwitchPreference | on | Suggestions | Show source-website's Suggestions while viewing entry | Show source-website's Suggestions while viewing entry | related_mangas default true
+    SwitchPreference | on | Expand Suggestions | If turned off, Suggestions won't automatically load & show expanded | If turned off, Suggestions won't automatically load & show expanded | expand_related_mangas default true
+  [Sources] on
+    TextPreference | on | Edit source categories | 0 categories | 0 categories |
+    SwitchPreference | on | Filter sources in categories | Hide grouped sources from Other installed sources | Hide grouped sources from Other installed sources | sources_tab_categories_filter default false
+    SwitchPreference | on | Replace latest button | Replace latest button with a custom browse view that includes both latest and browse | Replace latest button with a custom browse view that includes both latest and browse | use_new_source_navigation default true
+    SwitchPreference | on | Local source hidden folders | Allow local source to read hidden folders | Allow local source to read hidden folders | allow_local_source_hidden_folders default false
+    TextPreference | on | Extension stores | 0 stores | 0 stores |
+  [Feed] on
+    SwitchPreference | on | Hide titles already in your library | null | null | feed_hide_in_library_items default false
+  [Browse] on
+    SwitchPreference | on | Hide in-library items in Browse | null | null | browse_hide_in_library_items default false
+    SwitchPreference | on | Expand filter panels | null | null | eh_expand_filters default false
+  [NSFW (18+) sources] on
+    SwitchPreference | on | Show in sources and extensions lists | Requires app restart to take effect | Requires app restart to take effect | show_nsfw_source default true
+    InfoPreference | on | This does not prevent unofficial or potentially incorrectly flagged extensions from surfacing NSFW (18+) content within the app. | null | null |
+Turned over: TsuzukiSettingsLibraryScreen
+  [Categories] on
+    TextPreference | on | Edit categories | 3 categories | 3 categories |
+    ListPreference | on | Default category | %s | Finished | default_category default -1 {-1=Always ask, 0=Default, 1=Reading, 2=Plan to read, 3=Finished}
+    SwitchPreference | on | Per-category layout | Each category can keep its own sort and filters | Each category can keep its own sort and filters | categorized_display default false
+    TextPreference | on | Tag priority | Prioritise entries that match your tags | Prioritise entries that match your tags |
+  [Details] on
+    SwitchPreference | on | Render images in manga descriptions | null | null | pref_render_images_description default true
+  [Library updates] on
+    SwitchPreference | on | Smart updates | Check each title when a new chapter is expected, and at least once a day. | Check each title when a new chapter is expected, and at least once a day. | pref_library_smart_update default false
+    MultiSelectListPreference | on | Update only on | Restrictions: %s | Restrictions: Only on Wi-Fi, When charging, Only on unmetered network | library_update_restriction default [wifi] {wifi=Only on Wi-Fi, network_not_metered=Only on unmetered network, ac=When charging}
+    TextPreference | on | Categories to update | Include: Reading\nExclude: Plan to read | Include: Reading\nExclude: Plan to read |
+    ListPreference | on | Category update behavior | %s | Launch category updates all the time | group_library_update_type default GLOBAL {GLOBAL=Always launch global updates, ALL_BUT_UNGROUPED=Launch global updates only for ungrouped, category updates for others, ALL=Launch category updates all the time}
+    SwitchPreference | on | Automatically refresh metadata | Check for new cover and details when updating library | Check for new cover and details when updating library | auto_update_metadata default false
+    MultiSelectListPreference | on | Skip in automatic updates | %s | Unread chapters, not started, completed, not due yet. Pulling down checks every title. | library_update_manga_restriction default [manga_fully_read, manga_ongoing, manga_outside_release_period, manga_started] {manga_fully_read=Skip entries with unread chapter(s), manga_started=Skip unstarted entries, manga_ongoing=Skip entries with "Completed" status, manga_outside_release_period=Predict next release time}
+    SwitchPreference | on | Show unread count on Updates icon | null | null | library_show_updates_count default true
+    SwitchPreference | on | Show updating progress banner | null | null | __APP_STATE_pref_show_updating_progress_banner_key default true
+  [Behavior] on
+    ListPreference | on | Swipe left on a chapter | %s | Download | pref_chapter_swipe_end_action default ToggleBookmark {Disabled=Disabled, ToggleBookmark=Bookmark chapter, ToggleRead=Mark as read, Download=Download}
+    ListPreference | on | Swipe right on a chapter | %s | Download | pref_chapter_swipe_start_action default ToggleRead {Disabled=Disabled, ToggleBookmark=Bookmark chapter, ToggleRead=Mark as read, Download=Download}
+    MultiSelectListPreference | on | Mark duplicate chapters as read | %s | After reading a chapter, After fetching new chapter | mark_duplicate_read_chapter_read default [] {existing=After reading a chapter, new=After fetching new chapter}
+    SwitchPreference | on | Hide missing chapter indicators | null | null | pref_hide_missing_chapter_indicators default false
+    SwitchPreference | on | Show empty categories during search/filtering | null | null | show_empty_categories_search default false
+    SwitchPreference | on | Fetch metadata when adding to library | Automatically fetches the metadata of a new manga when adding it to the library | Automatically fetches the metadata of a new manga when adding it to the library | fetch_metadata_on_add default false
+    SwitchPreference | on | Fetch chapters when adding to library | Automatically fetches the chapter list of a new manga when adding it to the library | Automatically fetches the chapter list of a new manga when adding it to the library | fetch_chapters_on_add default false
+Turned over: TsuzukiSettingsReaderScreen
+  [Reading mode] on
+    ListPreference | on | Default reading mode | %s | Long strip with gaps | pref_default_reading_mode_key default 2 {1=Paged (left to right), 2=Paged (right to left), 3=Paged (vertical), 4=Long strip, 5=Long strip with gaps}
+    ListPreference | on | Double-tap zoom animation | %s | Fast | pref_double_tap_anim_speed default 500 {1=No animation, 500=Normal, 250=Fast}
+    SwitchPreference | on | Show reading mode | Briefly show current mode when reader is opened | Briefly show current mode when reader is opened | pref_show_reading_mode default true
+    SwitchPreference | on | Show tap zones overlay | Briefly show when reader is opened | Briefly show when reader is opened | reader_navigation_overlay_on_start default false
+    SwitchPreference | on | Smaller tap zones | Shrinks the tap zones that turn pages | Shrinks the tap zones that turn pages | reader_navigation_smaller_tap_zone default false
+    SwitchPreference | on | Force horizontal seekbar | Removes vertical seekbar entirely in favour of horizontal | Removes vertical seekbar entirely in favour of horizontal | pref_force_horz_seekbar default false
+    SwitchPreference | off | Show vertical seekbar in landscape | Enables vertical seekbar when in landscape | Enables vertical seekbar when in landscape | pref_show_vert_seekbar_landscape default false
+    SwitchPreference | off | Left-handed vertical seekbar | Switches which side the seekbar is on | Switches which side the seekbar is on | pref_left_handed_vertical_seekbar default false
+  [Display] on
+    ListPreference | on | Default rotation | %s | Reverse portrait | pref_default_orientation_type_key default 8 {8=Free, 16=Portrait, 24=Landscape, 32=Locked portrait, 40=Locked landscape, 48=Reverse portrait}
+    ListPreference | on | Background color | %s | Auto | pref_reader_theme_key default 3 {1=Black, 2=Gray, 0=White, 3=Auto}
+    SwitchPreference | on | Fullscreen | null | null | fullscreen default true
+    SwitchPreference | off | Show content in cutout area | null | null | cutout_short default true
+    SwitchPreference | on | Keep screen on | null | null | pref_keep_screen_on_key default false
+    SwitchPreference | on | Show page number | null | null | pref_show_page_number_key default true
+    ListPreference | on | Progress line | %s | Bottom | pref_reader_progress_line default OFF {OFF=Off, TOP=Top, BOTTOM=Bottom}
+  [E-Ink] on
+    SwitchPreference | on | Flash on page change | Reduces ghosting on e-ink displays | Reduces ghosting on e-ink displays | pref_reader_flash default false
+    SliderPreference | off | Flash duration | null | null | 1 100 ms in 1..15 steps 13
+    SliderPreference | off | Flash every | null | null | 1 1 page in 1..10 steps 8
+    ListPreference | off | Flash with | %s | White and Black | pref_reader_flash_mode default BLACK {BLACK=Black, WHITE=White, WHITE_BLACK=White and Black}
+    SwitchPreference | on | 16-bit E-Ink colour mode | null | null | pref_reader_eink_mode default false
+  [Skipping] on
+    SwitchPreference | on | Skip chapters marked read | Jumps past chapters you have already read when opening a manga | Jumps past chapters you have already read when opening a manga | skip_read default false
+    SwitchPreference | on | Skip filtered chapters | Jumps past chapters hidden by your filters when opening a manga | Jumps past chapters hidden by your filters when opening a manga | skip_filtered default true
+    SwitchPreference | on | Skip duplicate chapters | Jumps past duplicate chapters when opening a manga | Jumps past duplicate chapters when opening a manga | skip_dupe default false
+    SwitchPreference | on | Always show chapter transition | Shows the chapter name page between chapters even when skipping | Shows the chapter name page between chapters even when skipping | always_show_chapter_transition default true
+  [Pager] on
+    ListPreference | on | Tap zones | %s | Disabled | reader_navigation_mode_pager default 0 {0=Default, 1=L shaped, 2=Kindle-ish, 3=Edge, 4=Right and Left, 5=Disabled}
+    ListPreference | off | Invert tap zones | %s | Both | reader_tapping_inverted default NONE {NONE=None, HORIZONTAL=Horizontal, VERTICAL=Vertical, BOTH=Both}
+    ListPreference | on | Image scaling | %s | Smart fit | pref_image_scale_type_key default 1 {1=Fit screen, 2=Stretch, 3=Fit width, 4=Fit height, 5=Original size, 6=Smart fit}
+    ListPreference | on | Zoom start position | %s | Center | pref_zoom_start_key default 1 {1=Automatic, 2=Left, 3=Right, 4=Center}
+    SwitchPreference | on | Crop borders | null | null | crop_borders default false
+    SwitchPreference | on | Animate page transitions | null | null | pref_enable_transitions_pager_key default true
+    SwitchPreference | off | Pan wide images | null | null | navigate_pan default true
+  [Pager zoom] on
+    SwitchPreference | off | Automatically zoom into wide images | null | null | landscape_zoom default true
+    ListPreference | off | Wide images zoom mode | %s | Double zoom | landscape_zoom_type default FIT {FIT=Fit screen, DOUBLE=Double zoom}
+    SwitchPreference | on | Disable zoom in | Turns off pinch and double-tap zoom in | Turns off pinch and double-tap zoom in | paged_disable_zoom_in default false
+    SwitchPreference | off | Double tap to zoom | null | null | pref_enable_double_tap_zoom_paged default true
+  [Dual pages] on
+    ListPreference | on | Page layout | While using automatic page layout, you can still switch between layouts while reading without overriding this setting | While using automatic page layout, you can still switch between layouts while reading without overriding this setting | page_layout default 2 {0=Single page, 1=Double pages, 2=Automatic (based on orientation)}
+    SwitchPreference | on | Split wide pages | null | null | pref_dual_page_split default false
+    SwitchPreference | on | Rotate wide pages to fit | null | null | pref_dual_page_rotate default false
+    SwitchPreference | on | Flip orientation of rotated wide pages | null | null | pref_dual_page_rotate_invert default false
+    SwitchPreference | on | Invert double pages | Swaps the two pages shown side by side | Swaps the two pages shown side by side | invert_double_pages default false
+    ListPreference | on | Center margin | Insert spacer to accommodate deadspace on foldable devices. | Insert spacer to accommodate deadspace on foldable devices. | center_margin_type default 0 {0=None, 1=Add to double Page, 2=Add to wide Page, 3=Add to both}
+  [Webtoon] on
+    ListPreference | on | Tap zones | %s | Disabled | reader_navigation_mode_webtoon default 0 {0=Default, 1=L shaped, 2=Kindle-ish, 3=Edge, 4=Right and Left, 5=Disabled}
+    ListPreference | off | Invert tap zones | %s | Both | reader_tapping_inverted_webtoon default NONE {NONE=None, HORIZONTAL=Horizontal, VERTICAL=Vertical, BOTH=Both}
+    ListPreference | on | Image scaling | %s | 20:9 | pref_webtoon_scale_type_key default FIT {FIT=Fit screen, R4_3=4:3, R3_2=3:2, R16_9=16:9, R20_9=20:9}
+    SwitchPreference | on | Smart scale images with gaps | null | null | pref_webtoon_smart_scale_long_strip_gap default false
+    SliderPreference | on | Side padding | null | null | 0 0% in 0..25 steps 24
+    SwitchPreference | on | Crop borders | null | null | crop_borders_webtoon default false
+    SwitchPreference | on | Auto Webtoon Mode | Use auto webtoon mode for entries that are detected to likely use the long strip format | Use auto webtoon mode for entries that are detected to likely use the long strip format | eh_use_auto_webtoon default true
+    SwitchPreference | on | Split tall pages | null | null | pref_reader_split_tall_pages default true
+  [Webtoon dual pages] on
+    SwitchPreference | on | Split wide pages | null | null | pref_dual_page_split_webtoon default false
+    SwitchPreference | off | Invert split page placement | If the placement of the split wide pages don't match reading direction | If the placement of the split wide pages don't match reading direction | pref_dual_page_invert_webtoon default false
+    SwitchPreference | on | Rotate wide pages to fit | null | null | pref_dual_page_rotate_webtoon default false
+    SwitchPreference | on | Flip orientation of rotated wide pages | null | null | pref_dual_page_rotate_invert_webtoon default false
+  [Webtoon zoom & transitions] on
+    SwitchPreference | on | Double tap to zoom | null | null | pref_enable_double_tap_zoom_webtoon default true
+    SwitchPreference | on | Pinch to zoom | null | null | pref_enable_pinch_to_zoom_webtoon default true
+    SwitchPreference | on | Disable zoom out | Prevents zooming out below normal size | Prevents zooming out below normal size | webtoon_disable_zoom_out default false
+    SwitchPreference | on | Animate page transitions | null | null | pref_enable_transitions_webtoon_key default true
+  [Vertical] on
+    SwitchPreference | on | Crop borders | null | null | crop_borders_continues_vertical default false
+  [Navigation & actions] on
+    SwitchPreference | on | Volume keys turn pages | null | null | reader_volume_keys default false
+    SwitchPreference | off | Invert volume keys | Swaps which volume key turns the page | Swaps which volume key turns the page | reader_volume_keys_inverted default false
+    SwitchPreference | on | Show actions on long tap | null | null | reader_long_tap default true
+    SwitchPreference | on | Save pages into separate folders | Creates folders according to entries' title | Creates folders according to entries' title | create_folder_per_manga default false
+    MultiSelectListPreference | on | Reader bottom buttons | Customize what buttons appear at the bottom of the reader | Customize what buttons appear at the bottom of the reader | reader_bottom_buttons default [cbc, cbp, pl, vc, wb] {vc=View chapters, wb=Open in WebView, br=Open in browser, sh=Share, rm=Reading mode, rot=Rotation, cbp=Crop borders Pager, cbc=Crop borders Continuous Vertical, cbw=Crop borders Webtoon, pl=Page layout}
+  [Advanced] on
+    ListPreference | on | Preload pages ahead | The amount of pages to preload when reading. Higher values will result in a smoother reading experience, at the cost of higher cache usage, it is recommended to increase the amount of cache you allocate when using larger values | The amount of pages to preload when reading. Higher values will result in a smoother reading experience, at the cost of higher cache usage, it is recommended to increase the amount of cache you allocate when using larger values | eh_preload_size default 3 {3=3 Pages, 4=4 Pages, 6=6 Pages, 8=8 Pages, 10=10 Pages, 12=12 Pages, 14=14 Pages, 16=16 Pages, 20=20 Pages}
+    ListPreference | on | Page download threads | Higher values can speed up image downloading significantly, but can also trigger bans. Recommended value is 2 or 3. Current value is: %s | Higher values can speed up image downloading significantly, but can also trigger bans. Recommended value is 2 or 3. Current value is: 4 | eh_reader_threads default 2 {1=1, 2=2, 3=3, 4=4}
+    ListPreference | on | Page cache size | The amount of images to save on device while reading. Higher values will result in a smoother reading experience, at the cost of higher disk space usage | The amount of images to save on device while reading. Higher values will result in a smoother reading experience, at the cost of higher disk space usage | eh_cache_size default 75 {50=50 MB, 75=75 MB, 100=100 MB, 150=150 MB, 250=250 MB, 500=500 MB, 750=750 MB, 1000=1 GB, 1500=1.5 GB, 2000=2 GB, 2500=2.5 GB, 3000=3 GB, 3500=3.5 GB, 4000=4 GB, 4500=4.5 GB, 5000=5 GB}
+    SwitchPreference | on | Aggressively load pages | Slowly download the entire chapter while reading instead of just loading the pages you are viewing. | Slowly download the entire chapter while reading instead of just loading the pages you are viewing. | eh_aggressive_page_loading default false
+    SwitchPreference | on | Skip queue on retry | Normally, pressing the retry button on a failed download will wait until the downloader has finished downloading the last page before beginning to re-download the failed page. Enabling this will force the downloader to begin re-downloading the failed page as soon as you press the retry button. | Normally, pressing the retry button on a failed download will wait until the downloader has finished downloading the last page before beginning to re-download the failed page. Enabling this will force the downloader to begin re-downloading the failed page as soon as you press the retry button. | eh_reader_instant_retry default true
+    SwitchPreference | on | Preserve reading position on read entries | Reopens finished chapters at the page you left off | Reopens finished chapters at the page you left off | eh_preserve_reading_position default false
+    ListPreference | on | Open archives as | The way in which images inside archives, such as CBZ or CBR, are being loaded | The way in which images inside archives, such as CBZ or CBR, are being loaded | archive_reader_mode default 0 {0=Load from file, 1=Load into memory, 2=Copy to disk}
+Turned over: TsuzukiSettingsDownloadScreen
+  [Download rules] on
+    SwitchPreference | on | Download only on Wi-Fi | null | null | pref_download_only_over_wifi_key default true
+    SwitchPreference | on | Save as CBZ archive | null | null | save_chapter_as_cbz default true
+    SwitchPreference | on | Split tall images | Improves reader performance | Improves reader performance | split_tall_images default true
+    SliderPreference | on | Concurrent source downloads | null | null | 5 null in 1..10 steps 8
+    SliderPreference | on | Concurrent page downloads | Pages downloaded simultaneously per source | Pages downloaded simultaneously per source | 4 null in 1..15 steps 13
+  [Auto-download] on
+    SwitchPreference | on | Download new chapters | null | null | download_new default false
+    SwitchPreference | off | Skip downloading duplicate read chapters | null | null | download_new_unread_chapters_only default false
+    TextPreference | off | Categories | Include: Plan to read\nExclude: Reading | Include: Plan to read\nExclude: Reading |
+  [Download ahead] on
+    ListPreference | on | Auto download while reading | %s | Next 10 unread chapters | auto_download_while_reading default 0 {0=Disabled, 2=Next 2 unread chapters, 3=Next 3 unread chapters, 5=Next 5 unread chapters, 10=Next 10 unread chapters}
+    InfoPreference | on | Only works if the current chapter + the next one are already downloaded. | null | null |
+  [Auto-delete] on
+    SwitchPreference | on | Delete chapters you mark as read | null | null | pref_remove_after_marked_as_read_key default false
+    ListPreference | on | Delete after finishing | Deletes downloaded chapters as you read on — %s is the one removed | Fifth to last read chapter | remove_after_read_slots default -1 {-1=Disabled, 0=Last read chapter, 1=Second to last read chapter, 2=Third to last read chapter, 3=Fourth to last read chapter, 4=Fifth to last read chapter}
+    SwitchPreference | on | Also delete bookmarked chapters | null | null | pref_remove_bookmarked default false
+    MultiSelectListPreference | on | Excluded categories | %s | Default, Reading, Plan to read, Finished | remove_exclude_categories default [] {0=Default, 1=Reading, 2=Plan to read, 3=Finished}
+  [Storage] on
+    CustomPreference | on | Storage location | null | null |
+    InfoPreference | on | Used for automatic backups, chapter downloads, and local source. | null | null |
+    CustomPreference | on | Storage usage | null | null |
+    TextPreference | on | Clear chapter cache | Used: 31 B | Used: 31 B |
+    SwitchPreference | on | Clear chapter cache on app launch | null | null | auto_clear_chapter_cache default false
+    ListPreference | on | Automatic download reindexing | %s | 1 day | download_cache_renew_interval default 1 {-1=Manual, 1=1 hour, 2=2 hours, 6=6 hours, 12=12 hours, 24=1 day}
+    TextPreference | on | Reindex downloads now | Force app to recheck downloaded chapters | Force app to recheck downloaded chapters |
+Turned over: TsuzukiSettingsBrowseScreen
+  [Related manga] on
+    SwitchPreference | on | Suggestions | Show source-website's Suggestions while viewing entry | Show source-website's Suggestions while viewing entry | related_mangas default true
+    SwitchPreference | off | Expand Suggestions | If turned off, Suggestions won't automatically load & show expanded | If turned off, Suggestions won't automatically load & show expanded | expand_related_mangas default true
+  [Sources] on
+    TextPreference | on | Edit source categories | 0 categories | 0 categories |
+    SwitchPreference | on | Filter sources in categories | Hide grouped sources from Other installed sources | Hide grouped sources from Other installed sources | sources_tab_categories_filter default false
+    SwitchPreference | on | Replace latest button | Replace latest button with a custom browse view that includes both latest and browse | Replace latest button with a custom browse view that includes both latest and browse | use_new_source_navigation default true
+    SwitchPreference | on | Local source hidden folders | Allow local source to read hidden folders | Allow local source to read hidden folders | allow_local_source_hidden_folders default false
+    TextPreference | on | Extension stores | 0 stores | 0 stores |
+  [Feed] on
+    SwitchPreference | on | Hide titles already in your library | null | null | feed_hide_in_library_items default false
+  [Browse] on
+    SwitchPreference | on | Hide in-library items in Browse | null | null | browse_hide_in_library_items default false
+    SwitchPreference | on | Expand filter panels | null | null | eh_expand_filters default false
+  [NSFW (18+) sources] on
+    SwitchPreference | on | Show in sources and extensions lists | Requires app restart to take effect | Requires app restart to take effect | show_nsfw_source default true
+    InfoPreference | on | This does not prevent unofficial or potentially incorrectly flagged extensions from surfacing NSFW (18+) content within the app. | null | null |
+What a switch of the reader changes besides itself
+    pref_show_reading_mode: true, off []
+    reader_navigation_overlay_on_start: true, off []
+    reader_navigation_smaller_tap_zone: true, off []
+    pref_force_horz_seekbar: true, off []
+    pref_show_vert_seekbar_landscape: true, off []
+    pref_left_handed_vertical_seekbar: true, off []
+    fullscreen: true, off []
+    cutout_short: true, off []
+    pref_keep_screen_on_key: true, off []
+    pref_show_page_number_key: true, off []
+    pref_reader_flash: true, off []
+    pref_reader_eink_mode: true, off []
+    skip_read: true, off []
+    skip_filtered: true, off []
+    skip_dupe: true, off []
+    always_show_chapter_transition: true, off []
+    crop_borders: true, off []
+    pref_enable_transitions_pager_key: true, off []
+    navigate_pan: true, off []
+    landscape_zoom: true, off []
+    paged_disable_zoom_in: true, off []
+    pref_enable_double_tap_zoom_paged: true, off []
+    pref_dual_page_split: true, off [pref_dual_page_rotate]
+    pref_dual_page_rotate: true, off [pref_dual_page_split]
+    pref_dual_page_rotate_invert: true, off []
+    invert_double_pages: true, off []
+    pref_webtoon_smart_scale_long_strip_gap: true, off []
+    crop_borders_webtoon: true, off []
+    eh_use_auto_webtoon: true, off []
+    pref_reader_split_tall_pages: true, off []
+    pref_dual_page_split_webtoon: true, off [pref_dual_page_rotate_webtoon]
+    pref_dual_page_invert_webtoon: true, off []
+    pref_dual_page_rotate_webtoon: true, off [pref_dual_page_split_webtoon]
+    pref_dual_page_rotate_invert_webtoon: true, off []
+    pref_enable_double_tap_zoom_webtoon: true, off []
+    pref_enable_pinch_to_zoom_webtoon: true, off []
+    webtoon_disable_zoom_out: true, off []
+    pref_enable_transitions_webtoon_key: true, off []
+    crop_borders_continues_vertical: true, off []
+    reader_volume_keys: true, off []
+    reader_volume_keys_inverted: true, off []
+    reader_long_tap: true, off []
+    create_folder_per_manga: true, off []
+    eh_aggressive_page_loading: true, off []
+    eh_reader_instant_retry: true, off []
+    eh_preserve_reading_position: true, off []

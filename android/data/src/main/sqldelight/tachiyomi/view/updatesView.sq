@@ -62,7 +62,7 @@ SELECT * FROM (
     WHERE mangas.favorite = 1 AND mangas.source <> 6969
     AND chapters.date_fetch > mangas.date_added
     AND chapters.date_upload > :after
-    ORDER BY chapters.date_fetch DESC
+    ORDER BY chapters.date_fetch DESC, chapters._id DESC, mangas._id DESC
     LIMIT :limit
 )
 UNION ALL
@@ -88,7 +88,7 @@ SELECT * FROM (
     LEFT JOIN (
         SELECT merged.manga_id,merged.merge_id
         FROM merged
-        GROUP BY merged.merge_id
+        GROUP BY merged.merge_id, merged.manga_id
     ) AS ME
     ON ME.merge_id = mangas._id
     JOIN chapters
@@ -99,7 +99,7 @@ SELECT * FROM (
     WHERE mangas.favorite = 1 AND mangas.source = 6969
     AND chapters.date_fetch > mangas.date_added
     AND chapters.date_upload > :after
-    ORDER BY chapters.date_fetch DESC
+    ORDER BY chapters.date_fetch DESC, chapters._id DESC, mangas._id DESC
     LIMIT :limit
 )
 ORDER BY datefetch DESC, chapterId DESC, mangaId DESC
@@ -178,7 +178,7 @@ SELECT * FROM (
     AND (
         (excluded_scanlators.scanlator IS NULL OR :hideExcludedScanlators = 0)
     )
-    ORDER BY chapters.date_fetch DESC
+    ORDER BY chapters.date_fetch DESC, chapters._id DESC, mangas._id DESC
     LIMIT :limit
 )
 UNION ALL
@@ -204,7 +204,7 @@ SELECT * FROM (
     LEFT JOIN (
         SELECT merged.manga_id,merged.merge_id
         FROM merged
-        GROUP BY merged.merge_id
+        GROUP BY merged.merge_id, merged.manga_id
     ) AS ME
     ON ME.merge_id = mangas._id
     JOIN chapters
@@ -225,11 +225,31 @@ SELECT * FROM (
     AND (
         (excluded_scanlators.scanlator IS NULL OR :hideExcludedScanlators = 0)
     )
-    ORDER BY chapters.date_fetch DESC
+    ORDER BY chapters.date_fetch DESC, chapters._id DESC, mangas._id DESC
     LIMIT :limit
 )
 ORDER BY datefetch DESC, chapterId DESC, mangaId DESC
 LIMIT :limit;
+
+-- Unified Feed has no started or bookmark filter. Retain the displayed parent
+-- for both the scanlator policy and the reader's custom title search.
+getFeedChapterIds:
+WITH owners(display_id, child_id) AS (
+    SELECT _id, _id FROM mangas WHERE favorite = 1 AND source <> 6969
+    UNION ALL
+    SELECT DISTINCT M._id, ME.manga_id
+    FROM mangas M JOIN merged ME ON ME.merge_id = M._id
+    WHERE M.favorite = 1 AND M.source = 6969
+)
+SELECT C._id AS chapterId, M._id AS mangaId, M.title AS mangaTitle
+FROM owners O
+JOIN mangas M ON M._id = O.display_id
+JOIN chapters C ON C.manga_id = O.child_id
+WHERE C.read = 0 AND C.date_fetch > M.date_added AND C.date_upload > :after
+AND (:hideExcludedScanlators = 0 OR NOT EXISTS (
+    SELECT 1 FROM excludedScanlatorsView ES
+    WHERE ES.manga_id = M._id AND ES.scanlator = C.scanlator
+));
 
 getUpdatesByReadStatus:
 WITH RECURSIVE
@@ -295,7 +315,7 @@ SELECT * FROM (
     AND chapters.date_fetch > mangas.date_added
     AND chapters.date_upload > :after
     AND chapters.read = :read
-    ORDER BY chapters.date_fetch DESC
+    ORDER BY chapters.date_fetch DESC, chapters._id DESC, mangas._id DESC
     LIMIT :limit
 )
 UNION ALL
@@ -321,7 +341,7 @@ SELECT * FROM (
     LEFT JOIN (
         SELECT merged.manga_id,merged.merge_id
         FROM merged
-        GROUP BY merged.merge_id
+        GROUP BY merged.merge_id, merged.manga_id
     ) AS ME
     ON ME.merge_id = mangas._id
     JOIN chapters
@@ -333,7 +353,7 @@ SELECT * FROM (
     AND chapters.date_fetch > mangas.date_added
     AND chapters.date_upload > :after
     AND chapters.read = :read
-    ORDER BY chapters.date_fetch DESC
+    ORDER BY chapters.date_fetch DESC, chapters._id DESC, mangas._id DESC
     LIMIT :limit
 )
 ORDER BY datefetch DESC, chapterId DESC, mangaId DESC

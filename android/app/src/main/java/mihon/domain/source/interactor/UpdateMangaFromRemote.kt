@@ -1,27 +1,50 @@
 package mihon.domain.source.interactor
 
+import dev.errnolink.tsuzuki.data.library.PartialMergeUpdate
+import dev.errnolink.tsuzuki.data.merge.store.MergeFolders
+import dev.errnolink.tsuzuki.data.merge.use.asOriginManga
+import dev.errnolink.tsuzuki.data.merge.use.isMergeUseEnabled
 import eu.kanade.domain.chapter.interactor.SyncChaptersWithSource
 import eu.kanade.domain.chapter.model.toSChapter
+import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.manga.model.hasCustomCover
 import eu.kanade.domain.manga.model.toSManga
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.SManga
+import eu.kanade.tachiyomi.source.model.copy
 import eu.kanade.tachiyomi.source.online.all.MergedSource
+import exh.md.handlers.MangaDexDynamicCovers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import logcat.LogPriority
 import mihon.domain.source.models.RemoteMangaUpdate
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.model.NoChaptersException
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.library.service.LibraryPreferences
+import tachiyomi.domain.manga.model.ConvertedMergeInfo
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaUpdate
+import tachiyomi.domain.manga.model.MergeOrigin
 import tachiyomi.domain.manga.repository.MangaRepository
+import tachiyomi.domain.manga.repository.MergeOriginRepository
+import tachiyomi.domain.source.model.SourceNotInstalledException
+import tachiyomi.domain.source.model.StubSource
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.source.local.isLocal
 import java.time.Instant
+import java.time.ZonedDateTime
+import java.util.concurrent.ConcurrentLinkedQueue
 
 class UpdateMangaFromRemote(
     private val sourceManager: SourceManager,
@@ -31,6 +54,8 @@ class UpdateMangaFromRemote(
     private val coverCache: CoverCache,
     private val libraryPreferences: LibraryPreferences,
     private val downloadManager: DownloadManager,
+    private val mergeOriginRepository: MergeOriginRepository? = null,
+    private val updateManga: UpdateManga? = null,
 ) {
     /**
      * @param manualFetch Default: `false`. If `true`, it will update cover's last modified date & fetchInterval.
@@ -86,6 +111,21 @@ class UpdateMangaFromRemote(
         // SY <--
     ): Result<RemoteMangaUpdate> {
         return try {
+            if (isMergeUseEnabled() && source !is MergedSource && mergeOriginRepository != null) {
+                val converted = mergeOriginRepository.getConvertedInfo(manga.id)
+                if (converted != null) {
+                    val result = updateConvertedManga(
+                        manga = manga,
+                        converted = converted,
+                        fetchDetails = fetchDetails,
+                        fetchChapters = fetchChapters,
+                        manualFetch = manualFetch,
+                        fetchWindow = fetchWindow,
+                        throttleFunc = throttleFunc,
+                    )
+                    return Result.success(result)
+                }
+            }
             val chapters = chapterRepository.getChapterByMangaId(manga.id)
                 .sortedBy { it.sourceOrder }
             val update = withIOContext {
@@ -119,8 +159,10 @@ class UpdateMangaFromRemote(
                 RemoteMangaUpdate(manga = updatedManga, newChapters = newChapters)
             }
             Result.success(updateResult)
+            // Throwable, not Exception: an Error from the extension (TODO(), a class missing from the app) would escape
+            // the Result and crash the callers that only read it, such as adding a title to the library from browse
+        } catch (e: Throwable) {
             // KMK <--
-        } catch (e: Exception) {
             logcat(LogPriority.ERROR, e)
             Result.failure(e)
         }
@@ -130,6 +172,7 @@ class UpdateMangaFromRemote(
         localManga: Manga,
         remoteManga: SManga,
         manualFetch: Boolean,
+        renameDownloads: Boolean = true,
     ): Boolean {
         val remoteTitle = try {
             remoteManga.title
@@ -178,9 +221,139 @@ class UpdateMangaFromRemote(
                 memo = remoteManga.memo,
             ),
         )
-        if (success && title != null) {
+        if (renameDownloads && success && title != null) {
             downloadManager.renameManga(localManga, title)
         }
         return success
+    }
+
+    private suspend fun updateConvertedManga(
+        manga: Manga,
+        converted: ConvertedMergeInfo,
+        fetchDetails: Boolean,
+        fetchChapters: Boolean,
+        manualFetch: Boolean,
+        fetchWindow: Pair<Long, Long>,
+        throttleFunc: suspend () -> Unit,
+    ): RemoteMangaUpdate {
+        val originRepo = requireNotNull(mergeOriginRepository)
+        val failures = ConcurrentLinkedQueue<Exception>()
+        val pinnedOrigins = converted.activeOrigins.associateByTo(HashMap()) { it.id }
+        val infoOrigin = if (fetchDetails) converted.infoOrigin() else null
+        if (infoOrigin != null) {
+            try {
+                val infoSource = sourceManager.getOrStub(infoOrigin.source)
+                if (infoSource !is StubSource) {
+                    // The files stay under the name they have now for every origin (primary, info,
+                    // and attached), also when the source renames the title.
+                    for (origin in converted.activeOrigins) {
+                        pinnedOrigins[origin.id] = originRepo.withFolders(origin, manga)
+                    }
+                    val pinnedInfo = pinnedOrigins[infoOrigin.id] ?: infoOrigin
+                    val infoManga = pinnedInfo.asOriginManga(manga)
+                    val remoteInfo = withIOContext {
+                        throttleFunc()
+                        infoSource.getMangaUpdate(
+                            manga = infoManga.toSManga(),
+                            chapters = emptyList(),
+                            fetchDetails = true,
+                            fetchChapters = false,
+                        ).manga
+                    }.copy(url = manga.url).also { info ->
+                        MangaDexDynamicCovers.followed(manga.id)?.let { info.thumbnail_url = it }
+                    }
+                    awaitUpdateFromSource(manga, remoteInfo, manualFetch, renameDownloads = false)
+                    val remoteTitle = runCatching { remoteInfo.title }.getOrDefault("")
+                    if (remoteTitle.isNotEmpty() && remoteTitle != pinnedInfo.title) {
+                        originRepo.updateOriginTitle(pinnedInfo.id, remoteTitle)
+                        pinnedOrigins[pinnedInfo.id] = pinnedInfo.copy(title = remoteTitle)
+                    }
+                }
+            } catch (e: Exception) {
+                // The source of the details is one of several: the others still look for chapters.
+                if (e is CancellationException || !fetchChapters) throw e
+                failures.add(e)
+            }
+        }
+
+        val newChapters = if (fetchChapters) {
+            val activeToUpdate = converted.activeOrigins.filter { it.update }
+            val semaphore = Semaphore(5)
+            val writeLock = Mutex()
+            val succeededAny = java.util.concurrent.atomic.AtomicBoolean(false)
+
+            val collected = supervisorScope {
+                activeToUpdate.groupBy { it.source }.map { (_, originsForSource) ->
+                    async {
+                        semaphore.withPermit {
+                            originsForSource.flatMap { listed ->
+                                try {
+                                    val originSource = sourceManager.getOrStub(listed.source)
+                                    if (originSource is StubSource) {
+                                        throw SourceNotInstalledException()
+                                    }
+                                    val origin = originRepo.withFolders(pinnedOrigins[listed.id] ?: listed, manga)
+                                    val originManga = origin.asOriginManga(manga)
+                                    val existing = originRepo.getChaptersByOriginId(manga.id, origin.id)
+                                        .sortedBy { it.sourceOrder }
+                                    val remote = withIOContext {
+                                        throttleFunc()
+                                        originSource.getMangaUpdate(
+                                            manga = originManga.toSManga(),
+                                            chapters = existing.map(Chapter::toSChapter),
+                                            fetchDetails = false,
+                                            fetchChapters = true,
+                                        )
+                                    }
+                                    val synced = writeLock.withLock {
+                                        syncChaptersWithSource.awaitOrigin(
+                                            rawSourceChapters = remote.chapters,
+                                            owner = manga,
+                                            origin = origin,
+                                            source = originSource,
+                                        )
+                                    }
+                                    succeededAny.set(true)
+                                    synced
+                                } catch (e: Exception) {
+                                    if (e is CancellationException) throw e
+                                    failures.add(e)
+                                    emptyList()
+                                }
+                            }
+                        }
+                    }
+                }.awaitAll().flatten()
+            }
+
+            if (succeededAny.get()) {
+                val now = ZonedDateTime.now()
+                if (collected.isNotEmpty()) {
+                    updateManga?.awaitUpdateFetchIntervalAndLastUpdate(manga, now, fetchWindow)
+                } else if (manualFetch || manga.fetchInterval == 0 || manga.nextUpdate < fetchWindow.first) {
+                    updateManga?.awaitUpdateFetchInterval(manga, now, fetchWindow)
+                }
+            }
+
+            (failures.firstOrNull { it !is NoChaptersException } ?: failures.peek())?.let { error ->
+                if (collected.isEmpty()) throw error
+                throw PartialMergeUpdate(collected, error)
+            }
+            collected
+        } else {
+            emptyList()
+        }
+
+        val updatedManga = mangaRepository.getMangaById(manga.id)
+        return RemoteMangaUpdate(manga = updatedManga, newChapters = newChapters)
+    }
+
+    /** A listing whose source was missing when the title was merged has no folder names yet. They are noted once it is back. */
+    private suspend fun MergeOriginRepository.withFolders(origin: MergeOrigin, owner: Manga): MergeOrigin {
+        if (origin.sourceDir != null && origin.titleDir != null) return origin
+        val (sourceDir, titleDir) = MergeFolders.tokens.of(origin.source, origin.asOriginManga(owner).ogTitle)
+        val named = origin.copy(sourceDir = origin.sourceDir ?: sourceDir, titleDir = origin.titleDir ?: titleDir)
+        if (named != origin) updateOriginDirs(origin.id, named.sourceDir, named.titleDir)
+        return named
     }
 }

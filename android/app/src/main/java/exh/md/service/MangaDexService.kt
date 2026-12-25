@@ -170,6 +170,10 @@ class MangaDexService(
         ).awaitSuccess().parseAs()
     }
 
+    suspend fun viewChaptersById(ids: List<String>): ChapterListDto = with(MdUtil.jsonParser) {
+        client.newCall(MangaDexBackground.tagIfBackground(MangaDexFeatureRequests.chapters(ids))).awaitSuccess().parseAs()
+    }
+
     suspend fun viewChapter(id: String): ChapterDto {
         return with(MdUtil.jsonParser) {
             client.newCall(MangaDexFeatureRequests.chapter(id))

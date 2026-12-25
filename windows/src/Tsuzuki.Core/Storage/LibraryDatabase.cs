@@ -9,9 +9,14 @@ public sealed class LibraryDatabase : IDisposable
     private readonly SemaphoreSlim _writeGate = new(1, 1);
     private readonly string _connectionString;
 
-    public LibraryDatabase(string path)
+    public LibraryDatabase(string path) : this(path, MergeStoreSwitch.Enabled)
+    {
+    }
+
+    internal LibraryDatabase(string path, bool mergeStore)
     {
         Path = path;
+        MergeStore = mergeStore;
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = path,
@@ -21,6 +26,10 @@ public sealed class LibraryDatabase : IDisposable
     }
 
     public string Path { get; }
+
+    internal bool MergeStore { get; }
+
+    internal Library.LibraryActivity Activity { get; } = new();
 
     internal long WriteEpoch => RenderCache.Epoch;
 
@@ -38,6 +47,7 @@ public sealed class LibraryDatabase : IDisposable
         db.ExecuteNonQuery("PRAGMA synchronous = NORMAL");
         db.ExecuteNonQuery("PRAGMA foreign_keys = ON");
         db.ExecuteNonQuery(Schema);
+        if (MergeStore) db.ExecuteNonQuery(MergeStoreSwitch.Schema);
         var storedSchema = db.Scalar<string?>("SELECT value FROM meta WHERE key = 'schema_version'");
         if (storedSchema is null)
         {
@@ -68,13 +78,32 @@ public sealed class LibraryDatabase : IDisposable
         return db;
     }
 
-    public async Task<T> ReadAsync<T>(Func<SqliteConnection, T> fn)
+    public async Task<T> ReadAsync<T>(Func<SqliteConnection, T> fn, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         return await Task.Run(() =>
         {
+            ct.ThrowIfCancellationRequested();
             using var db = Open();
-            return fn(db);
-        });
+            if (!ct.CanBeCanceled) return fn(db);
+            var handle = db.Handle!;
+            SQLitePCL.raw.sqlite3_progress_handler(handle, 1000, static state => ((CancellationToken)state).IsCancellationRequested ? 1 : 0, ct);
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                var result = fn(db);
+                ct.ThrowIfCancellationRequested();
+                return result;
+            }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == SQLitePCL.raw.SQLITE_INTERRUPT && ct.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(null, ex, ct);
+            }
+            finally
+            {
+                SQLitePCL.raw.sqlite3_progress_handler(handle, 0, null, null);
+            }
+        }, ct).ConfigureAwait(false);
     }
 
     public async Task<T> WriteAsync<T>(Func<SqliteConnection, T> fn, Action<T>? afterCommit = null)
@@ -243,6 +272,17 @@ public sealed class LibraryDatabase : IDisposable
             cursor INTEGER NOT NULL DEFAULT 0,
             last_seen INTEGER NOT NULL DEFAULT 0,
             protocol INTEGER NOT NULL DEFAULT 2
+        );
+        CREATE TABLE IF NOT EXISTS track_unlinked(
+            manga_id INTEGER NOT NULL,
+            sync_id INTEGER NOT NULL,
+            PRIMARY KEY(manga_id, sync_id)
+        );
+        CREATE TABLE IF NOT EXISTS track_removed(
+            manga_id INTEGER NOT NULL,
+            sync_id INTEGER NOT NULL,
+            remote_id INTEGER NOT NULL,
+            PRIMARY KEY(manga_id, sync_id, remote_id)
         );
         """;
 }

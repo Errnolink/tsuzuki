@@ -5,6 +5,7 @@ using System.Xml;
 using Tsuzuki.Core.Images;
 using Tsuzuki.Core.Library;
 using Tsuzuki.Core.Sources;
+using Tsuzuki.Core.Storage;
 
 namespace Tsuzuki.Core.Downloads;
 
@@ -209,7 +210,7 @@ internal sealed class ChapterDownloader(IImageCache pages, IImageCache covers, D
         }
         try
         {
-            var path = await covers.GetFileAsync(ImageRequest.Cover(job.Source.Id, url), ImagePriority.Background, ct).ConfigureAwait(false);
+            var path = await covers.GetFileAsync(ImageRequest.Cover(MergeStoreSwitch.IsConverted(job.Manga) ? job.Manga.CoverSource : job.Source.Id, url), ImagePriority.Background, ct).ConfigureAwait(false);
             var temp = cover + DownloadNames.TempSuffix;
             File.Copy(path, temp, overwrite: true);
             File.Move(temp, cover, overwrite: true);

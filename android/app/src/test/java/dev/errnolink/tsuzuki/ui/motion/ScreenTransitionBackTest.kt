@@ -44,6 +44,13 @@ class ScreenTransitionBackTest {
     }
 
     @Test
+    fun `a page that has all but arrived takes touches, one that leaves never does`() {
+        assertTrue(layerInteractive(moving = true, motion = StageMotion.Push, isFront = true, arrived = true))
+        assertFalse(layerInteractive(moving = true, motion = StageMotion.Push, isFront = false, arrived = true))
+        assertFalse(layerInteractive(moving = true, motion = StageMotion.Pop, isFront = true, arrived = true))
+    }
+
+    @Test
     fun `the top layer owns back whenever the stage is still`() {
         assertTrue(layerInteractive(moving = false, motion = StageMotion.Push, isFront = true))
         assertTrue(layerInteractive(moving = false, motion = StageMotion.Replace, isFront = true))

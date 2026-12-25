@@ -1,20 +1,16 @@
 package dev.errnolink.tsuzuki.ui.details
 
 import androidx.compose.animation.Crossfade
-
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.shadow
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
-import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,42 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import dev.errnolink.tsuzuki.designsystem.M3Motion
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import coil3.compose.AsyncImage
-import coil3.compose.rememberConstraintsSizeResolver
-import coil3.decode.DataSource
-import dev.icerock.moko.resources.StringResource
-import coil3.request.ImageRequest
-import coil3.request.crossfade
-import coil3.size.Precision
-import eu.kanade.tachiyomi.data.cache.CoverCache
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
-import dev.errnolink.tsuzuki.designsystem.Copy
-import dev.errnolink.tsuzuki.designsystem.CoverImage
-import dev.errnolink.tsuzuki.designsystem.coverShape
-import dev.errnolink.tsuzuki.designsystem.GlassMenu
-import dev.errnolink.tsuzuki.designsystem.RefreshCw
-import dev.errnolink.tsuzuki.designsystem.Search
-import dev.errnolink.tsuzuki.designsystem.StarFilled
-import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
-import dev.errnolink.tsuzuki.designsystem.ChevronRight
-import dev.errnolink.tsuzuki.designsystem.rememberCoverArrivalState
-import dev.errnolink.tsuzuki.mangadex.MangaDexHeroStats
-import dev.errnolink.tsuzuki.mangadex.rememberMangaDexHeroStats
-import dev.errnolink.tsuzuki.ui.shell.LocalShellArrivals
-import dev.errnolink.tsuzuki.reader.readerFallbackOrigin
-import dev.errnolink.tsuzuki.ui.motion.mangaHeroTarget
-import tachiyomi.domain.manga.model.asMangaCover
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.getValue
@@ -67,25 +29,63 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import coil3.compose.rememberConstraintsSizeResolver
+import coil3.decode.DataSource
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import coil3.size.Precision
+import dev.errnolink.tsuzuki.designsystem.ChevronRight
 import dev.errnolink.tsuzuki.designsystem.ContextMenu
 import dev.errnolink.tsuzuki.designsystem.ContextMenuAction
+import dev.errnolink.tsuzuki.designsystem.CoverImage
+import dev.errnolink.tsuzuki.designsystem.GlassMenu
+import dev.errnolink.tsuzuki.designsystem.M3Motion
+import dev.errnolink.tsuzuki.designsystem.MaterialSymbols
+import dev.errnolink.tsuzuki.designsystem.MenuSymbols
+import dev.errnolink.tsuzuki.designsystem.RefreshCw
+import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
+import dev.errnolink.tsuzuki.designsystem.TsuzukiLayout
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
+import dev.errnolink.tsuzuki.ui.details.covers.coverOrigin
+import dev.errnolink.tsuzuki.designsystem.coverShape
+import dev.errnolink.tsuzuki.designsystem.rememberCoverArrivalState
+import dev.errnolink.tsuzuki.mangadex.rememberMangaDexHeroStats
+import dev.errnolink.tsuzuki.reader.readerFallbackOrigin
+import dev.errnolink.tsuzuki.ui.motion.mangaHeroTarget
+import dev.errnolink.tsuzuki.ui.shell.LocalShellArrivals
+import dev.errnolink.tsuzuki.ui.shell.fitsWide
+import dev.icerock.moko.resources.StringResource
+import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.util.system.copyToClipboard
-import eu.kanade.presentation.util.relativeTimeSpanString
-import tachiyomi.domain.manga.model.Manga
-import tachiyomi.i18n.MR
-import tachiyomi.presentation.core.i18n.stringResource
-import tachiyomi.presentation.core.i18n.pluralStringResource
 import java.util.Locale
-
-private val RatingStarDark = Color(0xFFFFB84D)
-private val RatingStarLight = Color(0xFFC97A10)
+import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.model.asMangaCover
+import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.i18n.pluralStringResource
+import tachiyomi.presentation.core.i18n.stringResource
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 
 @Composable
 fun MangaInfoBox(
@@ -93,7 +93,6 @@ fun MangaInfoBox(
     appBarPadding: Dp,
     manga: Manga,
     sourceName: String,
-    sourceLanguage: String,
     isStubSource: Boolean,
     isSourceIncognito: Boolean,
     onCoverClick: () -> Unit,
@@ -104,20 +103,31 @@ fun MangaInfoBox(
     coverRatio: MutableFloatState,
     showMangaDexRating: Boolean = false,
     mergedSourceCount: Int = 0,
-    chapterCount: Int? = null,
-    lastChapterUpdate: Long = 0L,
     onRatingClick: () -> Unit = {},
     onCoverLoaded: () -> Unit = {},
+    /** The width of the pane this stands in, where that is not the screen's. */
+    paneWidth: Dp? = null,
+    /** Directly under the words, where their column is wide enough for it; as long as the cover leaves room. */
+    story: (@Composable () -> Unit)? = null,
+    /** Stands at the foot of the cover, under the [story]. */
+    foot: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val inner = (paneWidth ?: LocalConfiguration.current.screenWidthDp.dp) - TsuzukiTheme.spacing.gutter * 2
+    val wished = besideCoverWidth(inner, LocalDensity.current.fontScale)
+    // A low screen has to show the actions under the cover too.
+    val coverWidth = if (fitsWide()) minOf(wished, LocalConfiguration.current.screenHeightDp.dp * 0.4f, if (paneWidth == null) 232.dp else wished) else wished
+    val wordsWidth = inner - coverWidth - TsuzukiLayout.besideGap
     Row(
-        modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 20.dp, end = 20.dp, top = appBarPadding + 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        modifier.fillMaxWidth().then(if (foot == null) Modifier.height(IntrinsicSize.Min) else Modifier)
+            .padding(start = TsuzukiTheme.spacing.gutter, end = TsuzukiTheme.spacing.gutter, top = appBarPadding + 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(TsuzukiLayout.besideGap),
+        // In a pane of its own the words end with the cover, so the actions follow both.
+        verticalAlignment = if (paneWidth != null) Alignment.Bottom else Alignment.Top,
     ) {
         val knownRatio = remember(manga.id) { knownCoverRatio(manga.id) }
         var ratio by remember(manga.id) { mutableFloatStateOf(detailsCoverRatio(knownRatio)) }
-        DetailsCoverSlot(centered = false, ratio = ratio) { slot ->
+        DetailsCoverSlot(centered = false, ratio = ratio, besideWidth = coverWidth) { slot ->
             DetailsCover(
                 cover = manga.asMangaCover(),
                 title = manga.title,
@@ -131,20 +141,22 @@ fun MangaInfoBox(
                 onLoaded = onCoverLoaded,
             )
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TsuzukiTheme.spacing.small)) {
+        WordsBesideCover(if (foot == null) 0.dp else coverWidth / ratio.coerceAtLeast(2f / 3f), story, foot, Modifier.weight(1f)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             var titleExpanded by rememberSaveable(manga.id) { mutableStateOf(false) }
             ContextMenu(
                 manga.title,
                 listOf(
-                    ContextMenuAction(stringResource(MR.strings.tsuzuki_search_library), icon = { Icon(TsuzukiIcons.Library, null, tint = TsuzukiTheme.colors.text) }) { librarySearch(manga.title) },
-                    ContextMenuAction(stringResource(MR.strings.tsuzuki_search_all_sources), icon = { Icon(TsuzukiIcons.Globe, null, tint = TsuzukiTheme.colors.text) }) { doSearch(manga.title, true) },
+                    ContextMenuAction(stringResource(MR.strings.tsuzuki_copy_title), icon = { Icon(MenuSymbols.Copy, null, tint = TsuzukiTheme.colors.text) }) { context.copyToClipboard(manga.title, manga.title) },
+                    ContextMenuAction(stringResource(MR.strings.tsuzuki_search_library), icon = { Icon(MenuSymbols.LibraryBooks, null, tint = TsuzukiTheme.colors.text) }) { librarySearch(manga.title) },
+                    ContextMenuAction(stringResource(MR.strings.tsuzuki_search_all_sources), icon = { Icon(MenuSymbols.Globe, null, tint = TsuzukiTheme.colors.text) }) { doSearch(manga.title, true) },
                 ),
                 onClick = { titleExpanded = !titleExpanded },
             ) {
                 TsuzukiText(
                     manga.title,
-                    style = TsuzukiTheme.typography.title3,
-                    maxLines = if (titleExpanded) Int.MAX_VALUE else 2,
+                    style = fittingTitle(manga.title, wordsWidth),
+                    maxLines = if (titleExpanded) Int.MAX_VALUE else TitleLines + 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = LocalHeroTitleAnchor.current?.title() ?: Modifier,
                 )
@@ -157,34 +169,87 @@ fun MangaInfoBox(
                     artist = artist?.let(::titleCaseAllCapsWords),
                     onBrowse = { doSearch(it, true) },
                     onCopy = { context.copyToClipboard(it, it) },
+                    color = TsuzukiTheme.colors.text,
                 )
             }
-            if (showMangaDexRating) {
-                RatingLine(mangaId = manga.id, onClick = onRatingClick)
+            // The list below counts the chapters and dates them, so neither is said here.
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                mangaStatusRes(manga)?.let {
+                    TsuzukiText(stringResource(it), style = TsuzukiTheme.typography.subhead, color = TsuzukiTheme.colors.secondary, maxLines = 1)
+                }
+                if (showMangaDexRating) RatingFact(manga.id, onRatingClick)
+                if (isSourceIncognito) TsuzukiText(stringResource(MR.strings.pref_incognito_mode), style = TsuzukiTheme.typography.subhead, color = TsuzukiTheme.colors.secondary)
+                SourceLine(sourceFact(sourceName, mergedSourceCount, isStubSource), onSourceClick, wordsWidth.takeIf { fitsWide() })
             }
-            val statusRes = mangaStatusRes(manga)
-            StatusChaptersRow(
-                statusText = statusRes?.let { stringResource(it) },
-                statusColor = mangaStatusColor(statusRes),
-                chapterCount = chapterCount,
-            )
-            TsuzukiText(
-                if (lastChapterUpdate > 0L) stringResource(MR.strings.tsuzuki_updated_relative, relativeTimeSpanString(lastChapterUpdate)) else " ",
-                style = TsuzukiTheme.typography.subhead,
-                color = TsuzukiTheme.colors.secondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (isSourceIncognito) TsuzukiText(stringResource(MR.strings.pref_incognito_mode), style = TsuzukiTheme.typography.caption1, color = TsuzukiTheme.colors.secondary)
-            SourceLine(
-                label = sourceLineLabel(sourceName, sourceLanguage, mergedSourceCount, isStubSource),
-                onClick = onSourceClick,
-            )
+        }
         }
     }
 }
 
-private fun mangaStatusRes(manga: Manga) = when (manga.status.toInt()) {
+/** The facts, the story under them with as many lines as the cover is high, and the actions at its foot. */
+@Composable
+private fun WordsBesideCover(
+    coverHeight: Dp,
+    story: (@Composable () -> Unit)?,
+    foot: (@Composable () -> Unit)?,
+    modifier: Modifier,
+    facts: @Composable () -> Unit,
+) {
+    val gap = 16.dp
+    // Beside a large cover a short story would leave a hole over the actions: the words end with the cover, as in two panes.
+    val atFoot = fitsWide()
+    // A low cover still leaves the story this much.
+    val leastStory = with(LocalDensity.current) { TsuzukiTheme.typography.callout.lineHeight.toDp() } * 6
+    Layout(listOf(facts, story ?: {}, foot ?: {}), modifier) { (facts, story, foot), constraints ->
+        val wide = constraints.copy(minHeight = 0)
+        val top = facts.map { it.measure(wide) }
+        val end = foot.map { it.measure(wide) }
+        val between = gap.roundToPx()
+        val used = top.sumOf { it.height } + end.sumOf { it.height + between }
+        val room = coverHeight.roundToPx() - used - between
+        val middle = story.map { it.measure(wide.copy(maxHeight = maxOf(room, leastStory.roundToPx()))) }
+        val height = maxOf(used + middle.sumOf { it.height + between }, coverHeight.roundToPx(), constraints.minHeight)
+        layout(constraints.maxWidth, height) {
+            var y = if (atFoot) height - used - middle.sumOf { it.height + between } else 0
+            top.forEach { it.placeRelative(0, y); y += it.height }
+            middle.forEach { it.placeRelative(0, y + between); y += between + it.height }
+            y = height - end.sumOf { it.height }
+            end.forEach { it.placeRelative(0, y); y += it.height }
+        }
+    }
+}
+
+/** The largest title size at which the longest word stays whole and the title fits [TitleLines] lines. */
+@Composable
+internal fun fittingTitle(title: String, width: Dp): TextStyle {
+    val type = TsuzukiTheme.typography
+    val measurer = rememberTextMeasurer()
+    val room = with(LocalDensity.current) { width.toPx() }
+    val density = LocalDensity.current
+    return remember(title, room, density, type) {
+        val longest = title.split(' ', '\u3000').maxByOrNull { it.length }.orEmpty()
+        val steps = listOf(type.title1, type.title2, type.title3, type.headline)
+        steps.firstOrNull {
+            measurer.measure(longest, it, softWrap = false, maxLines = 1).size.width <= room &&
+                measurer.measure(title, it, constraints = Constraints(maxWidth = room.toInt().coerceAtLeast(1))).lineCount <= TitleLines
+        } ?: steps.last()
+    }
+}
+
+private const val TitleLines = 5
+
+/** The first of [steps] at which [text] is one line in [room], or the first of all where none is. */
+@Composable
+private fun oneLineStyle(text: String, room: Dp, steps: List<TextStyle>): TextStyle {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(text, room, density, steps) {
+        val width = with(density) { room.toPx() }
+        steps.firstOrNull { measurer.measure(text, it, softWrap = false, maxLines = 1).size.width <= width } ?: steps.first()
+    }
+}
+
+internal fun mangaStatusRes(manga: Manga) = when (manga.status.toInt()) {
     SManga.ONGOING -> MR.strings.ongoing
     SManga.COMPLETED -> MR.strings.completed
     SManga.LICENSED -> MR.strings.licensed
@@ -214,27 +279,6 @@ private fun sourceLineLabel(
     mergedSourceCount > 1 -> pluralStringResource(MR.plurals.tsuzuki_merged_from_sources, mergedSourceCount, mergedSourceCount)
     else -> listOfNotNull(sourceName.takeIf { it.isNotBlank() }, sourceLanguage.takeIf { it.isNotBlank() }).joinToString(" · ")
 } + if (isStubSource) " · " + stringResource(MR.strings.tsuzuki_unavailable) else ""
-
-@Composable
-private fun StatusChaptersRow(statusText: String?, statusColor: Color, chapterCount: Int?) {
-    val colors = TsuzukiTheme.colors
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(TsuzukiTheme.spacing.tiny)) {
-        statusText?.let {
-            TsuzukiText(
-                it,
-                Modifier.weight(1f, fill = false),
-                style = TsuzukiTheme.typography.subhead,
-                color = statusColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (chapterCount != null || statusText != null) {
-            if (statusText != null) TsuzukiText("·", style = TsuzukiTheme.typography.subhead, color = colors.secondary)
-            ChapterCountText(chapterCount)
-        }
-    }
-}
 
 /**
  * N12: the chapter-count segment of a metadata line. Known → the count; unknown → its slot is
@@ -306,13 +350,13 @@ fun MangaInfoHeaderApple(
     val context = LocalContext.current
     val colors = TsuzukiTheme.colors
     Column(
-        Modifier.fillMaxWidth().padding(top = appBarPadding + 12.dp),
+        Modifier.fillMaxWidth().padding(top = appBarPadding + 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(TsuzukiTheme.spacing.medium),
+        verticalArrangement = Arrangement.spacedBy(TsuzukiTheme.spacing.small),
     ) {
         val knownRatio = remember(manga.id) { knownCoverRatio(manga.id) }
         var ratio by remember(manga.id) { mutableFloatStateOf(detailsCoverRatio(knownRatio)) }
-        DetailsCoverSlot(centered = true, ratio = ratio, modifier = Modifier.padding(horizontal = 20.dp)) { slot ->
+        DetailsCoverSlot(centered = true, ratio = ratio, modifier = Modifier.padding(horizontal = TsuzukiTheme.spacing.gutter)) { slot ->
             DetailsCover(
                 cover = manga.asMangaCover(),
                 title = manga.title,
@@ -330,10 +374,11 @@ fun MangaInfoHeaderApple(
         ContextMenu(
             manga.title,
             listOf(
-                ContextMenuAction(stringResource(MR.strings.tsuzuki_search_library), icon = { Icon(TsuzukiIcons.Library, null, tint = colors.text) }) { librarySearch(manga.title) },
-                ContextMenuAction(stringResource(MR.strings.tsuzuki_search_all_sources), icon = { Icon(TsuzukiIcons.Globe, null, tint = colors.text) }) { doSearch(manga.title, true) },
+                ContextMenuAction(stringResource(MR.strings.tsuzuki_copy_title), icon = { Icon(MenuSymbols.Copy, null, tint = colors.text) }) { context.copyToClipboard(manga.title, manga.title) },
+                ContextMenuAction(stringResource(MR.strings.tsuzuki_search_library), icon = { Icon(MenuSymbols.LibraryBooks, null, tint = colors.text) }) { librarySearch(manga.title) },
+                ContextMenuAction(stringResource(MR.strings.tsuzuki_search_all_sources), icon = { Icon(MenuSymbols.Globe, null, tint = colors.text) }) { doSearch(manga.title, true) },
             ),
-            modifier = Modifier.padding(horizontal = 20.dp),
+            modifier = Modifier.padding(horizontal = TsuzukiTheme.spacing.gutter),
             onClick = { titleExpanded = !titleExpanded },
         ) {
             TsuzukiText(
@@ -353,7 +398,7 @@ fun MangaInfoHeaderApple(
                 onBrowse = { doSearch(it, true) },
                 onCopy = { context.copyToClipboard(it, it) },
                 color = ContinueActionColor.readableOn(accent ?: colors.accent, colors.background),
-                modifier = Modifier.padding(horizontal = 20.dp),
+                modifier = Modifier.padding(horizontal = TsuzukiTheme.spacing.gutter),
             )
         }
         val statusRes = mangaStatusRes(manga)
@@ -363,12 +408,12 @@ fun MangaInfoHeaderApple(
             chapterCount = chapterCount,
             sourceLabel = sourceLineLabel(sourceName, sourceLanguage, mergedSourceCount, isStubSource),
             onSourceClick = onSourceClick,
-            modifier = Modifier.padding(horizontal = 20.dp),
+            modifier = Modifier.padding(horizontal = TsuzukiTheme.spacing.gutter),
         )
         if (isSourceIncognito) {
             TsuzukiText(
                 stringResource(MR.strings.pref_incognito_mode),
-                modifier = Modifier.padding(horizontal = 20.dp),
+                modifier = Modifier.padding(horizontal = TsuzukiTheme.spacing.gutter),
                 style = TsuzukiTheme.typography.caption1,
                 color = colors.secondary,
             )
@@ -434,8 +479,11 @@ internal fun titleCaseAllCapsWords(name: String): String =
     }
 
 @Composable
-private fun SourceLine(label: String, onClick: () -> Unit) {
+private fun SourceLine(label: String, onClick: () -> Unit, room: Dp? = null) {
     val colors = TsuzukiTheme.colors
+    // Beside a cover on a wide page the pane is narrow and often low as well: a smaller size keeps the line one line.
+    val type = TsuzukiTheme.typography
+    val style = if (room == null) type.subhead else oneLineStyle(label, room - 16.dp, listOf(type.subhead, type.footnote, type.caption1))
     Row(
         Modifier
             .clip(RoundedCornerShape(6.dp))
@@ -447,9 +495,10 @@ private fun SourceLine(label: String, onClick: () -> Unit) {
         TsuzukiText(
             label,
             Modifier.weight(1f, fill = false),
-            style = TsuzukiTheme.typography.subhead,
+            style = style,
             color = colors.secondary,
-            maxLines = 1,
+            // Beside a cover the column is narrow, and there is height to spare.
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
         Icon(TsuzukiIcons.ChevronRight, null, Modifier.size(14.dp), tint = colors.secondary)
@@ -483,42 +532,51 @@ private fun Byline(
             label,
             buildList {
                 author?.let {
-                    add(ContextMenuAction(stringResource(MR.strings.tsuzuki_browse_author), icon = { Icon(TsuzukiIcons.Search, null, tint = TsuzukiTheme.colors.text) }) { onBrowse(it) })
+                    add(ContextMenuAction(stringResource(MR.strings.tsuzuki_browse_author), icon = { Icon(MaterialSymbols.Search, null, tint = TsuzukiTheme.colors.text) }) { onBrowse(it) })
                 }
                 artist?.let {
-                    add(ContextMenuAction(stringResource(MR.strings.tsuzuki_browse_artist), icon = { Icon(TsuzukiIcons.Search, null, tint = TsuzukiTheme.colors.text) }) { onBrowse(it) })
+                    add(ContextMenuAction(stringResource(MR.strings.tsuzuki_browse_artist), icon = { Icon(MaterialSymbols.Search, null, tint = TsuzukiTheme.colors.text) }) { onBrowse(it) })
                 }
-                add(ContextMenuAction(stringResource(MR.strings.tsuzuki_copy_name), icon = { Icon(TsuzukiIcons.Copy, null, tint = TsuzukiTheme.colors.text) }) { onCopy(label) })
+                add(ContextMenuAction(stringResource(MR.strings.tsuzuki_copy_name), icon = { Icon(MenuSymbols.Copy, null, tint = TsuzukiTheme.colors.text) }) { onCopy(label) })
             },
             onDismissRequest = { expanded = false },
         )
     }
 }
 
+/** "MangaDex +1": where the chapters come from, and how many other places. */
 @Composable
-private fun RatingLine(mangaId: Long, onClick: () -> Unit) {
+private fun sourceFact(sourceName: String, mergedSourceCount: Int, isStubSource: Boolean): String {
+    val first = sourceName.substringBefore(',').trim().replace(BracketedFlag, "")
+    return when {
+        isStubSource -> stringResource(MR.strings.tsuzuki_unavailable)
+        mergedSourceCount > 1 -> "$first +${mergedSourceCount - 1}"
+        // The language never stands on a line of its own.
+        first.endsWith(')') && ' ' in first -> first.substringBeforeLast(' ') + "\u00A0" + first.substringAfterLast(' ')
+        else -> first
+    }
+}
+
+/** The flag a source's name ends with in lists of several languages; on its own title page it says nothing. */
+private val BracketedFlag = Regex("""\s*\([^\p{L}\p{N}]+\)$""")
+
+/** "9.55 from 143K": the rating and how many follow the title, once they are known. */
+@Composable
+private fun RatingFact(mangaId: Long, onClick: () -> Unit) {
     val stats = rememberMangaDexHeroStats(mangaId = mangaId)
-    if (stats == null) {
-        TsuzukiText(" ", style = TsuzukiTheme.typography.subhead)
-        return
-    }
-    Row(
-        Modifier.clickable(onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(TsuzukiTheme.spacing.tiny),
-    ) {
-        Icon(TsuzukiIcons.StarFilled, null, Modifier.size(14.dp), tint = if (TsuzukiTheme.colors.isDark) RatingStarDark else RatingStarLight)
-        stats.rating?.let { TsuzukiText(String.format("%.2f", it), style = TsuzukiTheme.typography.subhead, maxLines = 1) }
-        stats.follows?.let { follows ->
-            TsuzukiText(
-                (if (stats.rating != null) "· " else "") + stringResource(MR.strings.tsuzuki_follows, formatFollowsCompact(follows)),
-                style = TsuzukiTheme.typography.subhead,
-                color = TsuzukiTheme.colors.secondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
+    val rating = stats?.rating?.let { String.format(java.util.Locale.getDefault(), "%.2f", it) }
+    val follows = stats?.follows?.let(::formatFollowsCompact)
+    TsuzukiText(
+        when {
+            rating != null && follows != null -> stringResource(MR.strings.tsuzuki_rating_from, rating, follows)
+            follows != null -> stringResource(MR.strings.tsuzuki_follows, follows)
+            else -> rating ?: " "
+        },
+        Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = stats != null, onClick = onClick),
+        style = TsuzukiTheme.typography.subhead,
+        color = TsuzukiTheme.colors.secondary,
+        maxLines = 1,
+    )
 }
 
 internal fun formatFollowsCompact(follows: Long): String = when {
@@ -526,7 +584,7 @@ internal fun formatFollowsCompact(follows: Long): String = when {
         // C-follows: millions are divided by a million — the old 100_000f printed 1 234 567
         // follows as "12.3M".
         val millions = follows / 1_000_000f
-        if (millions % 1f == 0f) "${millions.toInt()}M" else String.format("%.1fM", millions)
+        if (millions % 1f == 0f) "${millions.toInt()}M" else String.format(java.util.Locale.getDefault(), "%.1fM", millions)
     }
     follows >= 1_000 -> "${follows / 1_000}K"
     else -> follows.toString()
@@ -589,6 +647,7 @@ private fun DetailsCover(
         modifier
             .readerFallbackOrigin()
             .mangaHeroTarget(cover.mangaId)
+            .coverOrigin(cover.mangaId)
             .shadow(6.dp, coverShape()),
     ) {
         CoverImage(
@@ -674,9 +733,9 @@ internal fun TagChip(
             expanded,
             label,
             listOf(
-                ContextMenuAction(stringResource(MR.strings.tsuzuki_search_this_source), icon = { Icon(TsuzukiIcons.Search, null, tint = colors.text) }) { onSearch(query) },
-                ContextMenuAction(stringResource(MR.strings.tsuzuki_search_all_sources), icon = { Icon(TsuzukiIcons.Globe, null, tint = colors.text) }) { onGlobalSearch(query, true) },
-                ContextMenuAction(stringResource(MR.strings.tsuzuki_copy_tag), icon = { Icon(TsuzukiIcons.Copy, null, tint = colors.text) }) { onCopy(query) },
+                ContextMenuAction(stringResource(MR.strings.tsuzuki_search_this_source), icon = { Icon(MaterialSymbols.Search, null, tint = colors.text) }) { onSearch(query) },
+                ContextMenuAction(stringResource(MR.strings.tsuzuki_search_all_sources), icon = { Icon(MenuSymbols.Globe, null, tint = colors.text) }) { onGlobalSearch(query, true) },
+                ContextMenuAction(stringResource(MR.strings.tsuzuki_copy_tag), icon = { Icon(MenuSymbols.Copy, null, tint = colors.text) }) { onCopy(query) },
             ),
             onDismissRequest = { expanded = false },
         )

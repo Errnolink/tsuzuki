@@ -16,6 +16,7 @@ object WebViewUtil {
     private const val SYSTEM_SETTINGS_PACKAGE = "com.android.settings"
 
     const val MINIMUM_WEBVIEW_VERSION = 118
+    private const val FALLBACK_CHROME_VERSION = 141
 
     /**
      * Uses the WebView's user agent string to create something similar to what Chrome on Android
@@ -32,6 +33,24 @@ object WebViewUtil {
             .getDefaultUserAgentString()
             .replace("; Android .*?\\)".toRegex(), "; Android 10; K)")
             .replace("Version/.* Chrome/".toRegex(), "Chrome/")
+    }
+
+    /** The installed WebView's version, read from its package so that WebView itself does not have to start. */
+    fun installedVersion(): String? = try {
+        WebView.getCurrentWebViewPackage()?.versionName
+    } catch (e: Throwable) {
+        logcat(LogPriority.ERROR, e)
+        null
+    }
+
+    /**
+     * What Chrome on Android sends for the WebView [version]. Sites compare it with the browser they see, so a fixed
+     * version gets blocked. Versions too old to be Chrome's, or missing, use a recent one.
+     */
+    fun chromeUserAgent(version: String?): String {
+        val major = version?.substringBefore('.')?.toIntOrNull()?.takeIf { it >= MINIMUM_WEBVIEW_VERSION }
+            ?: FALLBACK_CHROME_VERSION
+        return "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$major.0.0.0 Mobile Safari/537.36"
     }
 
     fun getVersion(context: Context): String {
@@ -92,7 +111,7 @@ fun WebView.setDefaultSettings() {
         displayZoomControls = false
     }
 
-    CookieManager.getInstance().acceptThirdPartyCookies(this)
+    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 }
 
 private fun WebView.getWebViewMajorVersion(): Int {

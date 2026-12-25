@@ -2,6 +2,10 @@ package eu.kanade.tachiyomi.data.track.bangumi
 
 import android.net.Uri
 import androidx.core.net.toUri
+import dev.errnolink.tsuzuki.data.track.TrackerApps
+import dev.errnolink.tsuzuki.data.track.TrackerClient
+import dev.errnolink.tsuzuki.data.track.readingToken
+import dev.errnolink.tsuzuki.data.track.trying
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.bangumi.dto.BGMCollectionResponse
 import eu.kanade.tachiyomi.data.track.bangumi.dto.BGMOAuth
@@ -128,10 +132,10 @@ class BangumiApi(
         }
     }
 
-    suspend fun getCurrentUser(): BGMUser {
+    suspend fun getCurrentUser(trial: BGMOAuth? = null): BGMUser {
         return withIOContext {
             with(json) {
-                authClient.newCall(GET("$API_URL/v0/me"))
+                authClient.newCall(GET("$API_URL/v0/me").trying(trial))
                     .awaitSuccess()
                     .parseAs<BGMUser>()
             }
@@ -193,61 +197,52 @@ class BangumiApi(
     // SY <--
 
     suspend fun accessToken(code: String): BGMOAuth {
+        val app = TrackerApps.current.bangumi.signIn
         return withIOContext {
             val body = FormBody.Builder()
                 .add("grant_type", "authorization_code")
-                .add("client_id", CLIENT_ID)
-                .add("client_secret", CLIENT_SECRET)
+                .add("client_id", app.id)
+                .add("client_secret", app.secret)
                 .add("code", code)
-                .add("redirect_uri", REDIRECT_URL)
+                .add("redirect_uri", app.callback)
                 .build()
             with(json) {
                 client.newCall(POST(OAUTH_URL, body = body))
                     .awaitSuccess()
-                    .parseAs<BGMOAuth>()
-            }
-        }
-    }
-
-    suspend fun getUsername(): String {
-        return withIOContext {
-            with(json) {
-                authClient.newCall(GET("$API_URL/v0/me"))
-                    .awaitSuccess()
-                    .parseAs<BGMUser>()
-                    .username
+                    .let { readingToken { it.parseAs<BGMOAuth>() } }
+                    .copy(clientId = app.id)
             }
         }
     }
 
     companion object {
-        private const val CLIENT_ID = "bgm31586666817a5d03b"
-        private const val CLIENT_SECRET = "3dad27cf8edcac6f55361d7971d219e1"
+        internal const val CLIENT_ID = "bgm31586666817a5d03b"
+        internal const val CLIENT_SECRET = "3dad27cf8edcac6f55361d7971d219e1"
 
         private const val API_URL = "https://api.bgm.tv"
         private const val OAUTH_URL = "https://bgm.tv/oauth/access_token"
         private const val LOGIN_URL = "https://bgm.tv/oauth/authorize"
 
-        private const val REDIRECT_URL = "komikku://bangumi-auth"
+        internal const val REDIRECT_URL = "komikku://bangumi-auth"
 
         private const val APP_JSON = "application/json"
 
         fun authUrl(): Uri =
             LOGIN_URL.toUri().buildUpon()
-                .appendQueryParameter("client_id", CLIENT_ID)
+                .appendQueryParameter("client_id", TrackerApps.current.bangumi.signIn.id)
                 .appendQueryParameter("response_type", "code")
-                .appendQueryParameter("redirect_uri", REDIRECT_URL)
+                .appendQueryParameter("redirect_uri", TrackerApps.current.bangumi.signIn.callback)
                 .appendQueryParameter("state", dev.errnolink.tsuzuki.data.track.TrackerOAuth.instance.begin("bangumi-auth").state)
                 .build()
 
-        fun refreshTokenRequest(token: String) = POST(
+        fun refreshTokenRequest(app: TrackerClient, token: String) = POST(
             OAUTH_URL,
             body = FormBody.Builder()
                 .add("grant_type", "refresh_token")
-                .add("client_id", CLIENT_ID)
-                .add("client_secret", CLIENT_SECRET)
+                .add("client_id", app.id)
+                .add("client_secret", app.secret)
                 .add("refresh_token", token)
-                .add("redirect_uri", REDIRECT_URL)
+                .add("redirect_uri", app.callback)
                 .build(),
         )
     }

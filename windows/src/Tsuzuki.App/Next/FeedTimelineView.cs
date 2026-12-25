@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -6,6 +8,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using Tsuzuki.Presentation;
 
 namespace Tsuzuki.App.Next;
 
@@ -36,7 +39,7 @@ public sealed class FeedGroup : List<FeedCardItem>
         get
         {
             var titles = Titles == 1 ? "1 title" : $"{Titles} titles";
-            return $"{titles} · {(Chapters == 1 ? "1 ch." : $"{Chapters} ch.")}";
+            return $"{titles}, {(Chapters == 1 ? "1 ch." : $"{Chapters} ch.")}";
         }
     }
 
@@ -48,8 +51,8 @@ public sealed class FeedGroup : List<FeedCardItem>
 public sealed partial class FeedTimelineView : Grid
 {
     private const string Presentation = "xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'";
-    private const double RailCenter = 11;
-    private const double CardIndent = 30;
+    private static double RailCenter => Design.Tz.Size.Badge / 2;
+    private static double CardIndent => Design.Tz.Space.Block;
 
     private static readonly DataTemplate SlotTemplate = (DataTemplate)XamlReader.Load($"<DataTemplate {Presentation}><Grid Margin='{CardIndent},0,0,10'/></DataTemplate>");
 
@@ -85,8 +88,11 @@ public sealed partial class FeedTimelineView : Grid
 
     private readonly CollectionViewSource source = new() { IsSourceGrouped = true };
     private readonly ListView list;
+    private readonly LiveFeedGroups live = [];
     private readonly Dictionary<DependencyObject, FeedCard> cardByContainer = [];
     private readonly Dictionary<ListViewBaseHeaderItem, DayHeader> headers = [];
+    private readonly Dictionary<ListViewBaseHeaderItem, string> headerKeys = [];
+    private readonly Dictionary<string, FeedGroup> latest = [];
     private IReadOnlyList<string> signature = [];
     private ScrollViewer? scroller;
 
@@ -94,7 +100,7 @@ public sealed partial class FeedTimelineView : Grid
     {
         var rail = new Rectangle
         {
-            Width = 2,
+            Width = Design.Tz.Size.Rule,
             Fill = Brush("TzStrokeStrong"),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Stretch,
@@ -107,11 +113,12 @@ public sealed partial class FeedTimelineView : Grid
             ItemTemplate = SlotTemplate,
             ItemsPanel = PanelTemplate,
             ItemContainerStyle = ContainerStyle,
-            Padding = new Thickness(0, 0, 20, 8),
+            ItemContainerTransitions = Tsuzuki.App.Design.ListMotion.ItemTransitions(),
+            Padding = new Thickness(0, 0, Design.Tz.Space.Large, Design.Tz.Space.Small),
             TabNavigation = KeyboardNavigationMode.Once,
         };
         list.GroupStyle.Add(new GroupStyle { HidesIfEmpty = true, HeaderContainerStyle = HeaderItemStyle });
-        source.Source = new List<FeedGroup>();
+        source.Source = live;
         list.ItemsSource = source.View;
         list.ContainerContentChanging += OnContainerChanging;
         list.ChoosingGroupHeaderContainer += OnChoosingHeader;
@@ -142,14 +149,107 @@ public sealed partial class FeedTimelineView : Grid
         var scroll = scroller ?? FindDescendant<ScrollViewer>(list);
         var offset = scroll?.VerticalOffset ?? 0;
         signature = next;
-        source.Source = groups;
-        list.ItemsSource = source.View;
-        if (scroll is not null && offset > 0)
+        foreach (var group in groups)
         {
-            list.UpdateLayout();
-            scroll.ChangeView(null, offset, null, true);
+            latest[group.Header] = group;
+        }
+        var current = live.Select(g => new GroupSnapshot<FeedCardItem>(g.Key, g.ToList())).ToList();
+        var target = groups.Select(g => new GroupSnapshot<FeedCardItem>(g.Header, g.ToList())).ToList();
+        var changes = Tsuzuki.Presentation.GroupedMotion.Patch(current, target, item => item.Signature);
+        var pools = groups.ToDictionary(g => g.Header, g => g.ToLookup(item => item.Signature));
+        var animate = live.Count > 0;
+        if (!animate)
+        {
+            live.Silent = true;
+            foreach (var group in live)
+            {
+                group.Silent = true;
+            }
+        }
+        ApplyChanges(changes, pools);
+        if (!animate)
+        {
+            foreach (var group in live)
+            {
+                group.Silent = false;
+            }
+            live.Silent = false;
+            live.Reset();
+        }
+        if (animate)
+        {
+            foreach (var (container, header) in headers)
+            {
+                if (headerKeys.TryGetValue(container, out var key) && latest.TryGetValue(key, out var group))
+                {
+                    header.Bind(group);
+                }
+            }
+            if (scroll is not null && offset > 0)
+            {
+                list.UpdateLayout();
+                scroll.ChangeView(null, offset, null, true);
+            }
         }
         return true;
+    }
+
+    private void ApplyChanges(IReadOnlyList<Tsuzuki.Presentation.ListChange> changes, Dictionary<string, ILookup<string, FeedCardItem>> pools)
+    {
+        foreach (var change in changes)
+        {
+            switch (change.Kind)
+            {
+                case Tsuzuki.Presentation.ListChangeKind.GroupInsert:
+                    live.Insert(Math.Min(change.Index, live.Count), new LiveFeedGroup(change.GroupKey));
+                    break;
+                case Tsuzuki.Presentation.ListChangeKind.GroupRemove:
+                    var groupIndex = IndexOfKey(change.GroupKey);
+                    if (groupIndex >= 0)
+                    {
+                        live.RemoveAt(groupIndex);
+                    }
+                    break;
+                case Tsuzuki.Presentation.ListChangeKind.GroupMove:
+                    if (change.FromIndex < live.Count && change.Index < live.Count)
+                    {
+                        live.Move(change.FromIndex, change.Index);
+                    }
+                    break;
+                case Tsuzuki.Presentation.ListChangeKind.ItemAdd:
+                    if (GroupOf(change.GroupKey) is { } addGroup && pools.TryGetValue(change.GroupKey, out var pool) && pool[change.ItemSignature].FirstOrDefault() is { } added && change.Index <= addGroup.Count)
+                    {
+                        addGroup.Insert(change.Index, added);
+                    }
+                    break;
+                case Tsuzuki.Presentation.ListChangeKind.ItemRemove:
+                    if (GroupOf(change.GroupKey) is { } removeGroup && change.Index < removeGroup.Count && removeGroup[change.Index].Signature == change.ItemSignature)
+                    {
+                        removeGroup.RemoveAt(change.Index);
+                    }
+                    break;
+                case Tsuzuki.Presentation.ListChangeKind.ItemMove:
+                    if (GroupOf(change.GroupKey) is { } moveGroup && change.FromIndex < moveGroup.Count && change.Index < moveGroup.Count)
+                    {
+                        moveGroup.Move(change.FromIndex, change.Index);
+                    }
+                    break;
+            }
+        }
+    }
+
+    private LiveFeedGroup? GroupOf(string key) => live.FirstOrDefault(g => g.Key == key);
+
+    private int IndexOfKey(string key)
+    {
+        for (var i = 0; i < live.Count; i++)
+        {
+            if (live[i].Key == key)
+            {
+                return i;
+            }
+        }
+        return -1;
     }
 
     public IEnumerable<FrameworkElement> CoversOf(long mangaId) =>
@@ -165,8 +265,9 @@ public sealed partial class FeedTimelineView : Grid
             headers[container] = header;
             container.Tag = header.Root;
         }
-        if (args.Group is FeedGroup group)
+        if (args.Group is LiveFeedGroup { Key: var key } && latest.TryGetValue(key, out var group))
         {
+            headerKeys[container] = key;
             header.Bind(group);
         }
         args.GroupHeaderContainer = container;
@@ -189,7 +290,7 @@ public sealed partial class FeedTimelineView : Grid
             slot.Children.Add(new Rectangle
             {
                 Width = CardIndent - RailCenter,
-                Height = 2,
+                Height = Design.Tz.Size.Rule,
                 Fill = Brush("TzStrokeStrong"),
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -207,21 +308,21 @@ public sealed partial class FeedTimelineView : Grid
 
     private sealed class DayHeader
     {
-        private readonly Ellipse ring = new() { Width = 22, Height = 22, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        private readonly Ellipse ring = new() { Width = Design.Tz.Size.Badge, Height = Design.Tz.Size.Badge, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         private readonly Ellipse dot = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        private readonly TextBlock day = new() { Style = StyleOf("SubtitleTextBlockStyle"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(CardIndent - 2 * RailCenter + 2, 0, 0, 0) };
+        private readonly TextBlock day = new() { Style = StyleOf("TzSubtitle"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(CardIndent - 2 * RailCenter + 2, 0, 0, 0) };
         private readonly TextBlock counts = new()
         {
-            Style = StyleOf("CaptionTextBlockStyle"),
+            Style = StyleOf("TzCaption"),
             Foreground = Brush("TextFillColorSecondaryBrush"),
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(10, 3, 12, 0),
+            Margin = new Thickness(Design.Tz.Space.Small, Design.Tz.Space.Tiny, Design.Tz.Space.Medium, 0),
         };
         private readonly HyperlinkButton mark = new()
         {
             Content = "Mark read",
-            FontSize = 13,
-            Padding = new Thickness(8, 4, 8, 5),
+            FontSize = Design.Tz.Type.Small,
+            Padding = new Thickness(Design.Tz.Space.Small, Design.Tz.Space.XSmall, Design.Tz.Space.Small, Design.Tz.Space.XSmall),
             VerticalAlignment = VerticalAlignment.Center,
         };
         private FeedGroup? group;
@@ -231,7 +332,7 @@ public sealed partial class FeedTimelineView : Grid
             var dotHost = new Grid { Width = 2 * RailCenter, VerticalAlignment = VerticalAlignment.Stretch };
             dotHost.Children.Add(new Rectangle
             {
-                Width = 2,
+                Width = Design.Tz.Size.Rule,
                 Fill = Brush("TzStrokeStrong"),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Stretch,
@@ -241,7 +342,7 @@ public sealed partial class FeedTimelineView : Grid
             dotHost.Children.Add(dot);
             Root = new Grid
             {
-                Padding = new Thickness(0, 14, 0, 10),
+                Padding = new Thickness(0, Design.Tz.Space.Medium, 0, Design.Tz.Space.Small),
                 Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                 ColumnDefinitions =
                 {
@@ -311,4 +412,82 @@ public sealed partial class FeedTimelineView : Grid
     private static Brush Brush(string key) => (Brush)Application.Current.Resources[key];
 
     private static Style StyleOf(string key) => (Style)Application.Current.Resources[key];
+
+    private sealed class LiveFeedGroup(string key) : ObservableCollection<FeedCardItem>
+    {
+        public string Key { get; } = key;
+
+        public bool Silent { get; set; }
+
+        protected override void InsertItem(int index, FeedCardItem item)
+        {
+            if (Silent)
+            {
+                Items.Insert(index, item);
+                return;
+            }
+            base.InsertItem(index, item);
+        }
+
+        protected override void RemoveItem(int index)
+        {
+            if (Silent)
+            {
+                Items.RemoveAt(index);
+                return;
+            }
+            base.RemoveItem(index);
+        }
+
+        protected override void MoveItem(int oldIndex, int newIndex)
+        {
+            if (Silent)
+            {
+                var item = Items[oldIndex];
+                Items.RemoveAt(oldIndex);
+                Items.Insert(newIndex, item);
+                return;
+            }
+            base.MoveItem(oldIndex, newIndex);
+        }
+    }
+
+    private sealed class LiveFeedGroups : ObservableCollection<LiveFeedGroup>
+    {
+        public bool Silent { get; set; }
+
+        public void Reset() => OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+
+        protected override void InsertItem(int index, LiveFeedGroup item)
+        {
+            if (Silent)
+            {
+                Items.Insert(index, item);
+                return;
+            }
+            base.InsertItem(index, item);
+        }
+
+        protected override void RemoveItem(int index)
+        {
+            if (Silent)
+            {
+                Items.RemoveAt(index);
+                return;
+            }
+            base.RemoveItem(index);
+        }
+
+        protected override void MoveItem(int oldIndex, int newIndex)
+        {
+            if (Silent)
+            {
+                var item = Items[oldIndex];
+                Items.RemoveAt(oldIndex);
+                Items.Insert(newIndex, item);
+                return;
+            }
+            base.MoveItem(oldIndex, newIndex);
+        }
+    }
 }

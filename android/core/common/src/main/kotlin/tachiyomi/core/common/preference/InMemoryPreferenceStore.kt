@@ -4,7 +4,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
 /**
@@ -81,29 +82,31 @@ class InMemoryPreferenceStore(
 
     class InMemoryPreference<T>(
         private val key: String,
-        private var data: T?,
+        data: T?,
         private val defaultValue: T,
     ) : Preference<T> {
         override fun key(): String = key
 
-        override fun get(): T = data ?: defaultValue()
+        private val value = MutableStateFlow(data)
 
-        override fun isSet(): Boolean = data != null
+        override fun get(): T = value.value ?: defaultValue()
+
+        override fun isSet(): Boolean = value.value != null
 
         override fun delete() {
-            data = null
+            value.value = null
         }
 
         override fun defaultValue(): T = defaultValue
 
-        override fun changes(): Flow<T> = flow { data }
+        override fun changes(): Flow<T> = value.map { it ?: defaultValue() }
 
         override fun stateIn(scope: CoroutineScope): StateFlow<T> {
             return changes().stateIn(scope, SharingStarted.Eagerly, get())
         }
 
         override fun set(value: T) {
-            data = value
+            this.value.value = value
         }
     }
 }

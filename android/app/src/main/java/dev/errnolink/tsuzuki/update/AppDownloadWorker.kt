@@ -1,6 +1,7 @@
 package dev.errnolink.tsuzuki.update
 
 import android.content.Context
+import android.os.Build
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.work.CoroutineWorker
 import androidx.work.Data
@@ -79,6 +80,8 @@ class AppDownloadWorker(
             }
 
             notifier.cancelProgress()
+            val versionName = inputData.getString(KEY_VERSION_NAME).orEmpty()
+            if (refuse(context, apkFile, downloadUrl, versionName)) return@withContext Result.success()
             val downloadedCode = context.packageManager.getPackageArchiveInfo(apkFile.path, 0)?.let { PackageInfoCompat.getLongVersionCode(it) }
             if (downloadedCode == null || downloadedCode <= BuildConfig.VERSION_CODE.toLong()) {
                 apkFile.delete()
@@ -99,10 +102,29 @@ class AppDownloadWorker(
     companion object {
         const val TAG = "AppDownloadWorker"
         const val KEY_DOWNLOAD_URL = "download_url"
+        const val KEY_VERSION_NAME = "version_name"
 
-        fun start(context: Context, downloadUrl: String) {
+        /** Drops an APK made for a newer Android than this phone has, and remembers it so it is not fetched again. */
+        internal fun refuse(
+            context: Context,
+            apk: File,
+            downloadUrl: String,
+            versionName: String,
+            deviceSdk: Int = Build.VERSION.SDK_INT,
+            preferences: UpdatePreferences = Injekt.get(),
+        ): Boolean {
+            val sdk = AndroidRequirement.fromApk(apk) ?: return false
+            if (sdk <= deviceSdk) return false
+            preferences.learnSdk(downloadUrl, sdk)
+            apk.delete()
+            UpdateNotifier(context).sayNeedsNewerAndroid(CheckResult.NeedsNewerAndroid(versionName, sdk), preferences)
+            return true
+        }
+
+        fun start(context: Context, candidate: ReleaseCandidate) {
             val inputData = Data.Builder()
-                .putString(KEY_DOWNLOAD_URL, downloadUrl)
+                .putString(KEY_DOWNLOAD_URL, candidate.downloadUrl)
+                .putString(KEY_VERSION_NAME, candidate.versionName)
                 .build()
 
             val request = OneTimeWorkRequestBuilder<AppDownloadWorker>()

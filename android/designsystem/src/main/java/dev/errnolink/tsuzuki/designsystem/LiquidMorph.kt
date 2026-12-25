@@ -4,19 +4,13 @@ import android.os.Build
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.min
 
@@ -183,17 +177,6 @@ fun liquidCardFrame(
 ): LiquidFrame {
     val frame = liquidFrame(p, trigger, panel, pin, panelRadius, triggerRadius, opening)
     return if (opening) frame.copy(contentAlpha = ramp(0.45f, 0.85f, p.coerceIn(0f, 1f))) else frame
-}
-
-/** The liquid outline: the body's rounded rect, in panel coordinates. */
-fun liquidPath(frame: LiquidFrame): Path = Path().apply {
-    addRoundRect(RoundRect(frame.body, frame.bodyRadius, frame.bodyRadius))
-}
-
-/** Clip shape for one liquid frame (panel coordinates). */
-internal class LiquidShape(private val frame: LiquidFrame) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
-        Outline.Generic(liquidPath(frame))
 }
 
 private fun GraphicsLayerScope.blurOf(px: Float) =

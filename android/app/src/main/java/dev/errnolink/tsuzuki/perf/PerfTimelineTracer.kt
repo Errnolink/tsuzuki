@@ -38,11 +38,7 @@ object PerfTimelineTracer {
     val coilEventListenerFactory: EventListener.Factory = PerfCoilEventListener.Factory()
 
     @PublishedApi
-    internal val processStartUptime: Long = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-        Process.getStartUptimeMillis()
-    } else {
-        SystemClock.uptimeMillis()
-    }
+    internal val processStartUptime: Long = Process.getStartUptimeMillis()
 
     private val isInitialized = AtomicBoolean(false)
     private val isStopped = AtomicBoolean(false)

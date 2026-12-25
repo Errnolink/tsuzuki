@@ -65,7 +65,7 @@ import dev.errnolink.tsuzuki.designsystem.rememberTopBarSearch
 import dev.errnolink.tsuzuki.ui.settings.SettingsScaffold
 import dev.errnolink.tsuzuki.ui.shell.ShellTopAction
 import eu.kanade.presentation.util.Screen
-import eu.kanade.tachiyomi.source.online.HttpSource
+import eu.kanade.tachiyomi.source.isLocalOrStub
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.flow.update
@@ -383,7 +383,7 @@ class MigrationConfigScreen(private val mangaIds: Collection<Long>) : Screen() {
                 .getVisibleSources()
                 // KMK <--
                 .asSequence()
-                .filterIsInstance<HttpSource>()
+                .filterNot { it.isLocalOrStub() }
                 .filter { it.lang in languages }
                 .map {
                     val source = Source(

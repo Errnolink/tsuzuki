@@ -7,32 +7,41 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import dev.errnolink.tsuzuki.designsystem.SwipeActionSpec
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.errnolink.tsuzuki.designsystem.Bookmark
 import dev.errnolink.tsuzuki.designsystem.SelectionMark
+import dev.errnolink.tsuzuki.designsystem.SwipeActionSpec
+import dev.errnolink.tsuzuki.designsystem.TsuzukiCorners
 import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
@@ -91,8 +100,26 @@ internal fun swipeAction(
     )
 }
 
-/** Room the leading unread dot takes, so read and unread titles align and separators share one inset. */
+/** Constant width of the leading dot/selection slot so chapter titles never shift in selection mode (`SEL-04`). */
 internal val ChapterDotSlot = 18.dp
+
+/** Read chapters step back, and still pass 4.5:1 on their surface. */
+private const val ReadChapterInk = 0.86f
+
+/** Rows of a page with this much width say everything on one line, the date at its end. */
+internal val WideChapterRow = 600.dp
+
+/** Set by a page whose chapter rows are at least [WideChapterRow] wide. */
+internal val LocalWideChapterRows = compositionLocalOf { false }
+
+/** "Ch. 105 · Low Water" on one line, the number a shade stronger than the name. */
+internal fun numberedTitle(chapter: NumberedChapter, pattern: String): AnnotatedString = buildAnnotatedString {
+    chapter.number?.let { number -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(pattern.format(number)) } }
+    chapter.name?.let { name ->
+        if (chapter.number != null) append("  ")
+        append(name)
+    }
+}
 
 /** The current chapter's soft accent wash over its grouped row. */
 internal val CurrentChapterFill = 0.12f
@@ -105,6 +132,7 @@ internal val CurrentChapterFill = 0.12f
 @Composable
 internal fun CurrentChapterRowContent(
     title: String,
+    numbered: NumberedChapter?,
     date: String?,
     scanlator: String?,
     read: Boolean,
@@ -112,6 +140,7 @@ internal fun CurrentChapterRowContent(
     selected: Boolean,
     selectionMode: Boolean,
     downloadIndicatorEnabled: Boolean,
+    showDownload: Boolean,
     downloadStateProvider: () -> Download.State,
     downloadProgressProvider: () -> Int,
     onDownloadClick: ((ChapterDownloadAction) -> Unit)?,
@@ -119,7 +148,6 @@ internal fun CurrentChapterRowContent(
     isCurrent: Boolean,
     nested: Boolean,
     otherGroups: Int,
-    showDivider: Boolean = true,
     progress: ChapterRowProgress?,
     actions: (@Composable () -> Unit)?,
     chapterSwipeStartAction: LibraryPreferences.ChapterSwipeAction,
@@ -131,7 +159,10 @@ internal fun CurrentChapterRowContent(
     val colors = TsuzukiTheme.colors
     val strings = chapterRowStrings()
     val readingNowLabel = stringResource(MR.strings.tsuzuki_reading_now)
-    val startPad = if (nested) 40.dp else 16.dp
+    // Two lines of large text fill the row's least height; they still keep off its edges and each other.
+    val large = LocalDensity.current.fontScale > 1.15f
+    val air = if (large) 10.dp else 5.dp
+    val startPad = if (nested) TsuzukiTheme.spacing.row + 22.dp else TsuzukiTheme.spacing.row
     Column(
         Modifier.background(colors.grouped)
             .selectionFill(selected)
@@ -154,43 +185,63 @@ internal fun CurrentChapterRowContent(
             ),
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(
-                start = startPad,
-                end = 10.dp,
-                top = 10.dp,
-                bottom = 10.dp,
-            ),
+            Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = TsuzukiTheme.spacing.rowMin)
+                .padding(
+                    start = startPad,
+                    end = 10.dp,
+                    top = air,
+                    bottom = air,
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (selectionMode) {
-                SelectionMark(selected = selected, Modifier.size(24.dp))
-            }
-            if (!selectionMode) {
-                // 8 dp accent dot for unread; read rows keep the slot empty so titles align.
+            if (numbered == null) {
                 Box(Modifier.size(ChapterDotSlot), contentAlignment = Alignment.Center) {
-                    if (!read) {
-                        Box(Modifier.size(8.dp).background(colors.accent, CircleShape))
+                    if (selectionMode) {
+                        SelectionMark(selected = selected, Modifier.size(ChapterDotSlot))
+                    } else if (!read) {
+                        Box(Modifier.size(7.dp).background(colors.accent, TsuzukiCorners.pill))
                     }
                 }
             }
-            Column(
+            val oneLine = numbered != null && LocalWideChapterRows.current
+            if (oneLine) {
+                WideChapterLine(numbered!!, date, scanlator, read, unavailable, progress, otherGroups, strings, Modifier.weight(1f))
+            } else Column(
                 Modifier.weight(1f).alpha(when { unavailable -> 0.45f; else -> 1f }),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(if (large) 3.dp else 1.dp),
             ) {
+                val meta = chapterRowMeta(scanlator, date, progress, unavailable, strings.unavailable)
+                // The date leads: it is what tells two chapters apart once the line runs out of room.
+                val under = if (numbered == null) {
+                    meta
+                } else {
+                    listOfNotNull(
+                        date,
+                        if (unavailable) strings.unavailable else progress?.label,
+                        numbered.volume,
+                        scanlator?.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                }
                 TsuzukiText(
-                    title,
-                    style = TsuzukiTheme.typography.body.copy(fontWeight = FontWeight.Medium),
-                    color = if (read) colors.secondary else colors.text,
+                    if (numbered == null) AnnotatedString(title) else numberedTitle(numbered, strings.chapterShortPattern),
+                    style = if (numbered == null) {
+                        TsuzukiTheme.typography.callout.copy(fontWeight = FontWeight.Medium)
+                    } else {
+                        TsuzukiTheme.typography.subhead
+                    },
+                    color = if (!read) colors.text else if (numbered == null) colors.secondary else colors.secondary.copy(alpha = ReadChapterInk),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (under.isNotEmpty() || otherGroups > 0) Row(verticalAlignment = Alignment.CenterVertically) {
                     TsuzukiText(
-                        chapterRowMeta(scanlator, date, progress, unavailable, strings.unavailable),
+                        under,
                         Modifier.weight(1f, fill = false),
                         style = TsuzukiTheme.typography.footnote,
-                        color = colors.secondary,
+                        color = if (read && numbered != null) colors.secondary.copy(alpha = ReadChapterInk) else colors.secondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -206,7 +257,12 @@ internal fun CurrentChapterRowContent(
             }
             if (bookmark) Icon(TsuzukiIcons.Bookmark, stringResource(MR.strings.tsuzuki_bookmarked), Modifier.size(16.dp), tint = colors.accent)
             actions?.invoke()
-            ChapterDownloadIndicator(
+            // Without a slot in front, the mark takes the place of the download button, and no title moves.
+            if (numbered != null && selectionMode) {
+                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) { SelectionMark(selected = selected, Modifier.size(22.dp)) }
+            } else if (!showDownload) {
+                Spacer(Modifier.size(32.dp))
+            } else ChapterDownloadIndicator(
                 enabled = downloadIndicatorEnabled && onDownloadClick != null,
                 downloadStateProvider = downloadStateProvider,
                 downloadProgressProvider = downloadProgressProvider,
@@ -214,14 +270,45 @@ internal fun CurrentChapterRowContent(
                 quiet = true,
             )
         }
-        if (showDivider) {
-            Spacer(
-                Modifier
-                    .padding(start = startPad + if (selectionMode) 24.dp + 10.dp else ChapterDotSlot + 10.dp)
-                    .fillMaxWidth()
-                    .height(TsuzukiTheme.spacing.hairline)
-                    .background(colors.separator),
-            )
-        }
+    }
+}
+
+/** The chapter at the start, and what the narrow row says under it at the end: who, how far, when. */
+@Composable
+private fun WideChapterLine(
+    chapter: NumberedChapter,
+    date: String?,
+    scanlator: String?,
+    read: Boolean,
+    unavailable: Boolean,
+    progress: ChapterRowProgress?,
+    otherGroups: Int,
+    strings: ChapterRowStrings,
+    modifier: Modifier,
+) {
+    val colors = TsuzukiTheme.colors
+    val quiet = if (read) colors.secondary.copy(alpha = ReadChapterInk) else colors.secondary
+    Row(
+        modifier.alpha(if (unavailable) 0.45f else 1f),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        TsuzukiText(
+            numberedTitle(chapter, strings.chapterShortPattern),
+            Modifier.weight(1f),
+            style = TsuzukiTheme.typography.subhead,
+            color = if (read) quiet else colors.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        @Composable
+        fun Fact(text: String, place: Modifier = Modifier) =
+            TsuzukiText(text, place, style = TsuzukiTheme.typography.footnote.copy(textAlign = TextAlign.End), color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val groups = listOfNotNull(scanlator?.takeIf { it.isNotBlank() }, "+$otherGroups".takeIf { otherGroups > 0 }).joinToString(" ")
+        if (groups.isNotEmpty()) Fact(groups, Modifier.widthIn(max = 240.dp))
+        chapter.volume?.let { Fact(it) }
+        (if (unavailable) strings.unavailable else progress?.label)?.let { Fact(it) }
+        // Dates of one length or another end on one line; what stands before them keeps its place too.
+        date?.let { Fact(it, Modifier.widthIn(min = 72.dp)) }
     }
 }

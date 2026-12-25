@@ -6,12 +6,13 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Tsuzuki.App.Navigation;
 using Tsuzuki.Core.Library;
+using Tsuzuki.App.Design;
 
 namespace Tsuzuki.App.Next;
 
 internal static class LibraryActions
 {
-    public static FontFamily Symbols => (FontFamily)Application.Current.Resources["SymbolThemeFontFamily"];
+    public static FontFamily Symbols => (FontFamily)Application.Current.Resources["TzIconFont"];
 
     public static Brush Brush(string key) => (Brush)Application.Current.Resources[key];
 
@@ -24,49 +25,34 @@ internal static class LibraryActions
 
     public static void ShowFlyout(FrameworkElement target, ContextRequestedEventArgs? e, long mangaId, string title, LibraryEntry? entry, FrameworkElement cover)
     {
-        var flyout = new CommandBarFlyout();
-        AppBarButton Command(string glyph, string label, Func<Task> action, bool primary)
+        var flyout = new MenuFlyout();
+        MenuFlyoutItem Command(string glyph, string label, Func<Task> action, bool enabled = true)
         {
-            var button = new AppBarButton { Label = label, Icon = Glyph(glyph) };
-            AutomationProperties.SetName(button, label);
-            if (primary)
-            {
-                ToolTipService.SetToolTip(button, label);
-            }
-            button.Click += (_, _) =>
-            {
-                flyout.Hide();
-                Ui.Enqueue(target.DispatcherQueue, action, "next-library");
-            };
-            return button;
+            var item = new MenuFlyoutItem { Text = label, Icon = Glyph(glyph), IsEnabled = enabled };
+            item.Click += (_, _) => Ui.Enqueue(target.DispatcherQueue, action, "next-library");
+            return item;
         }
         var hasUnread = entry is null || entry.UnreadCount > 0;
-        flyout.PrimaryCommands.Add(Command("\uE768", entry?.LastReadAt > 0 ? "Continue" : "Read", () => MangaActions.ContinueAsync(mangaId, cover), true));
-        flyout.PrimaryCommands.Add(Command("\uE946", "Open details", () => AppNav.OpenDetailsAsync(mangaId, cover), true));
-        var markNext = Command("\uE73E", "Mark one ahead read", () => MangaActions.MarkNextReadAsync(mangaId), true);
-        markNext.IsEnabled = hasUnread;
-        flyout.PrimaryCommands.Add(markNext);
+        flyout.Items.Add(Command(Icons.Play, entry?.LastReadAt > 0 ? "Continue" : "Read", () => MangaActions.ContinueAsync(mangaId, cover)));
+        flyout.Items.Add(Command(Icons.Info, "Open details", () => AppNav.OpenDetailsAsync(mangaId, cover)));
+        flyout.Items.Add(new MenuFlyoutSeparator());
+        flyout.Items.Add(Command(Icons.Check, "Mark next chapter read", () => MangaActions.MarkNextReadAsync(mangaId), hasUnread));
+        flyout.Items.Add(Command(Icons.CheckCheck, "Mark all read", () => MangaActions.MarkAllReadAsync(mangaId), hasUnread));
         if (entry is not null)
         {
-            flyout.SecondaryCommands.Add(Command("\uE8EC", "Set categories…", () => MangaActions.ShowCategoriesAsync(mangaId, target), false));
+            flyout.Items.Add(new MenuFlyoutSeparator());
+            flyout.Items.Add(Command(Icons.Tag, "Set categories…", () => MangaActions.ShowCategoriesAsync(mangaId, target)));
             if (MangaActions.MangaDexUrl(entry.Source, entry.Url) is { } url)
             {
-                flyout.SecondaryCommands.Add(Command("\uE71B", "Copy MangaDex link", () =>
+                flyout.Items.Add(Command(Icons.Link, "Copy MangaDex link", () =>
                 {
                     MangaActions.CopyLink(url);
                     return Task.CompletedTask;
-                }, false));
+                }));
             }
+            flyout.Items.Add(Command(Icons.Trash2, "Remove from library", () => MangaActions.RemoveFromLibraryAsync(mangaId, title)));
         }
-        var markAll = Command("\uE8FB", "Mark all read", () => MangaActions.MarkAllReadAsync(mangaId), false);
-        markAll.IsEnabled = hasUnread;
-        flyout.SecondaryCommands.Add(markAll);
-        if (entry is not null)
-        {
-            flyout.SecondaryCommands.Add(new AppBarSeparator());
-            flyout.SecondaryCommands.Add(Command("\uE74D", "Remove from library", () => MangaActions.RemoveFromLibraryAsync(mangaId, title), false));
-        }
-        var options = new FlyoutShowOptions { ShowMode = FlyoutShowMode.Standard };
+        var options = new FlyoutShowOptions();
         if (e is not null && e.TryGetPosition(target, out var point))
         {
             options.Position = point;

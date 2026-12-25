@@ -5,16 +5,16 @@
   <DataTemplate x:Key="TzTileTemplate">
     <c:MangaTile Data="{Binding}" />
   </DataTemplate>
-  <Style x:Key="TzButtonBase" TargetType="Button">
+  <Style x:Key="TzButtonBase" TargetType="ButtonBase">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Foreground" Value="{ThemeResource TzText}" />
     <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="16,0" />
-    <Setter Property="MinHeight" Value="40" />
-    <Setter Property="CornerRadius" Value="{StaticResource TzPillRadius}" />
+    <Setter Property="Padding" Value="12,0" />
+    <Setter Property="MinHeight" Value="{StaticResource TzSizeControl}" />
+    <Setter Property="CornerRadius" Value="{StaticResource TzControlRadius}" />
     <Setter Property="FontFamily" Value="{StaticResource TzTextFont}" />
-    <Setter Property="FontSize" Value="14" />
+    <Setter Property="FontSize" Value="{StaticResource TzTypeSmall}" />
     <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -22,7 +22,7 @@
     <Setter Property="FocusVisualMargin" Value="-3" />
     <Setter Property="Template">
       <Setter.Value>
-      <ControlTemplate TargetType="Button">
+      <ControlTemplate TargetType="ButtonBase">
         <Grid x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
               BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
           <Grid.BackgroundTransition><BrushTransition Duration="0:0:0.15" /></Grid.BackgroundTransition>
@@ -50,6 +50,27 @@
               <VisualState x:Name="Disabled">
                 <VisualState.Setters><Setter Target="Root.Opacity" Value="0.4" /></VisualState.Setters>
               </VisualState>
+              <VisualState x:Name="Checked">
+                <VisualState.Setters>
+                  <Setter Target="Content.Foreground" Value="{ThemeResource TzAccent}" />
+                </VisualState.Setters>
+              </VisualState>
+              <VisualState x:Name="CheckedPointerOver">
+                <VisualState.Setters>
+                  <Setter Target="Content.Foreground" Value="{ThemeResource TzAccent}" />
+                  <Setter Target="State.Opacity" Value="1" />
+                </VisualState.Setters>
+              </VisualState>
+              <VisualState x:Name="CheckedPressed">
+                <VisualState.Setters>
+                  <Setter Target="Content.Foreground" Value="{ThemeResource TzAccent}" />
+                  <Setter Target="State.Opacity" Value="1" />
+                  <Setter Target="State.Background" Value="{ThemeResource TzStatePressed}" />
+                </VisualState.Setters>
+              </VisualState>
+              <VisualState x:Name="CheckedDisabled">
+                <VisualState.Setters><Setter Target="Root.Opacity" Value="0.4" /></VisualState.Setters>
+              </VisualState>
             </VisualStateGroup>
           </VisualStateManager.VisualStateGroups>
         </Grid>
@@ -57,30 +78,30 @@
       </Setter.Value>
     </Setter>
   </Style>
-  <Style x:Key="TzAccentButton" TargetType="Button" BasedOn="{StaticResource TzButtonBase}">
+  <Style x:Key="TzAccentButton" TargetType="ButtonBase" BasedOn="{StaticResource TzButtonBase}">
     <Setter Property="Background" Value="{ThemeResource TzAccent}" />
     <Setter Property="Foreground" Value="{ThemeResource TzOnAccent}" />
+    <Setter Property="Padding" Value="14,0" />
+    <Setter Property="MinHeight" Value="{StaticResource TzSizeControl}" />
   </Style>
-  <Style x:Key="TzTonalButton" TargetType="Button" BasedOn="{StaticResource TzButtonBase}">
-    <Setter Property="Background" Value="{ThemeResource TzAccentSoft}" />
-    <Setter Property="Foreground" Value="{ThemeResource TzAccent}" />
-  </Style>
-  <Style x:Key="TzSoftButton" TargetType="Button" BasedOn="{StaticResource TzButtonBase}">
-    <Setter Property="Background" Value="{ThemeResource TzCard}" />
-    <Setter Property="BorderBrush" Value="{ThemeResource TzStroke}" />
-    <Setter Property="BorderThickness" Value="1" />
-  </Style>
-  <Style x:Key="TzGhostButton" TargetType="Button" BasedOn="{StaticResource TzButtonBase}">
+  <Style x:Key="TzTonalButton" TargetType="ButtonBase" BasedOn="{StaticResource TzButtonBase}">
+    <Setter Property="Background" Value="{ThemeResource TzTonalFill}" />
+    <Setter Property="Foreground" Value="{ThemeResource TzText}" />
     <Setter Property="Padding" Value="12,0" />
+    <Setter Property="MinHeight" Value="{StaticResource TzSizeControl}" />
   </Style>
-  <Style x:Key="TzIconButton" TargetType="Button" BasedOn="{StaticResource TzButtonBase}">
+  <Style x:Key="TzGhostButton" TargetType="ButtonBase" BasedOn="{StaticResource TzButtonBase}">
+    <Setter Property="Padding" Value="12,0" />
+    <Setter Property="MinHeight" Value="{StaticResource TzSizeControl}" />
+  </Style>
+  <Style x:Key="TzIconButton" TargetType="ButtonBase" BasedOn="{StaticResource TzButtonBase}">
     <Setter Property="Padding" Value="0" />
-    <Setter Property="Width" Value="40" />
-    <Setter Property="Height" Value="40" />
+    <Setter Property="Width" Value="{StaticResource TzSizeControl}" />
+    <Setter Property="Height" Value="{StaticResource TzSizeControl}" />
     <Setter Property="MinHeight" Value="0" />
     <Setter Property="Foreground" Value="{ThemeResource TzTextSecondary}" />
   </Style>
-  <Style x:Key="TzRowButton" TargetType="Button" BasedOn="{StaticResource TzButtonBase}">
+  <Style x:Key="TzRowButton" TargetType="ButtonBase" BasedOn="{StaticResource TzButtonBase}">
     <Setter Property="Padding" Value="0" />
     <Setter Property="MinHeight" Value="0" />
     <Setter Property="FontWeight" Value="Normal" />
@@ -89,14 +110,144 @@
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
     <Setter Property="FocusVisualMargin" Value="0" />
   </Style>
+  <x:Double x:Key="TzReaderSliderTrackHeight">4</x:Double>
+  <x:Double x:Key="TzReaderSliderThumbSize">16</x:Double>
+  <x:Double x:Key="TzReaderSliderThumbRing">18</x:Double>
+  <Style x:Key="TzReaderSlider" TargetType="Slider">
+    <Setter Property="Background" Value="{ThemeResource TzOnImageStroke}" />
+    <Setter Property="Foreground" Value="{ThemeResource TzAccent}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="ManipulationMode" Value="None" />
+    <Setter Property="UseSystemFocusVisuals" Value="True" />
+    <Setter Property="FocusVisualMargin" Value="-7,0,-7,0" />
+    <Setter Property="IsFocusEngagementEnabled" Value="True" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Slider">
+          <Grid Margin="{TemplateBinding Padding}">
+            <Grid.Resources>
+              <Style TargetType="Thumb" x:Key="TzReaderThumbStyle">
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Background" Value="{ThemeResource TzOnImage}" />
+                <Setter Property="Template">
+                  <Setter.Value>
+                    <ControlTemplate TargetType="Thumb">
+                      <Grid x:Name="ThumbRoot" Width="18" Height="18">
+                        <Ellipse x:Name="ThumbDisc" Width="{StaticResource TzReaderSliderThumbSize}" Height="{StaticResource TzReaderSliderThumbSize}" Fill="{ThemeResource TzOnImage}" />
+                        <Ellipse x:Name="ThumbRing" Width="{StaticResource TzReaderSliderThumbRing}" Height="{StaticResource TzReaderSliderThumbRing}" Stroke="{ThemeResource TzOnImageScrim}" StrokeThickness="1" Fill="Transparent" />
+                        <VisualStateManager.VisualStateGroups>
+                          <VisualStateGroup x:Name="CommonStates">
+                            <VisualState x:Name="Normal" />
+                            <VisualState x:Name="PointerOver" />
+                            <VisualState x:Name="Pressed">
+                              <Storyboard>
+                                <DoubleAnimationUsingKeyFrames Storyboard.TargetName="ThumbRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(CompositeTransform.ScaleX)">
+                                  <SplineDoubleKeyFrame KeyTime="{StaticResource ControlFastAnimationDuration}" KeySpline="{StaticResource ControlFastOutSlowInKeySpline}" Value="1.1111" />
+                                </DoubleAnimationUsingKeyFrames>
+                                <DoubleAnimationUsingKeyFrames Storyboard.TargetName="ThumbRoot" Storyboard.TargetProperty="(UIElement.RenderTransform).(CompositeTransform.ScaleY)">
+                                  <SplineDoubleKeyFrame KeyTime="{StaticResource ControlFastAnimationDuration}" KeySpline="{StaticResource ControlFastOutSlowInKeySpline}" Value="1.1111" />
+                                </DoubleAnimationUsingKeyFrames>
+                              </Storyboard>
+                            </VisualState>
+                            <VisualState x:Name="Disabled">
+                              <Storyboard>
+                                <DoubleAnimationUsingKeyFrames Storyboard.TargetName="ThumbRoot" Storyboard.TargetProperty="Opacity">
+                                  <SplineDoubleKeyFrame KeyTime="{StaticResource ControlFastAnimationDuration}" KeySpline="{StaticResource ControlFastOutSlowInKeySpline}" Value="0.4" />
+                                </DoubleAnimationUsingKeyFrames>
+                              </Storyboard>
+                            </VisualState>
+                          </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Grid.RenderTransform>
+                          <CompositeTransform />
+                        </Grid.RenderTransform>
+                      </Grid>
+                    </ControlTemplate>
+                  </Setter.Value>
+                </Setter>
+              </Style>
+            </Grid.Resources>
+            <VisualStateManager.VisualStateGroups>
+              <VisualStateGroup x:Name="CommonStates">
+                <VisualState x:Name="Normal" />
+                <VisualState x:Name="PointerOver" />
+                <VisualState x:Name="Pressed" />
+              </VisualStateGroup>
+              <VisualStateGroup x:Name="FocusEngagementStates">
+                <VisualState x:Name="FocusDisengaged" />
+                <VisualState x:Name="FocusEngagedHorizontal">
+                  <Storyboard>
+                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="FocusBorder" Storyboard.TargetProperty="(Control.IsTemplateFocusTarget)">
+                      <DiscreteObjectKeyFrame KeyTime="0" Value="False" />
+                    </ObjectAnimationUsingKeyFrames>
+                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="HorizontalThumb" Storyboard.TargetProperty="(Control.IsTemplateFocusTarget)">
+                      <DiscreteObjectKeyFrame KeyTime="0" Value="True" />
+                    </ObjectAnimationUsingKeyFrames>
+                  </Storyboard>
+                </VisualState>
+                <VisualState x:Name="FocusEngagedVertical">
+                  <Storyboard>
+                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="FocusBorder" Storyboard.TargetProperty="(Control.IsTemplateFocusTarget)">
+                      <DiscreteObjectKeyFrame KeyTime="0" Value="False" />
+                    </ObjectAnimationUsingKeyFrames>
+                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="VerticalThumb" Storyboard.TargetProperty="(Control.IsTemplateFocusTarget)">
+                      <DiscreteObjectKeyFrame KeyTime="0" Value="True" />
+                    </ObjectAnimationUsingKeyFrames>
+                  </Storyboard>
+                </VisualState>
+              </VisualStateGroup>
+            </VisualStateManager.VisualStateGroups>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <ContentPresenter x:Name="HeaderContentPresenter" Grid.Row="0" Content="{TemplateBinding Header}" ContentTemplate="{TemplateBinding HeaderTemplate}" Visibility="Collapsed" x:DeferLoadStrategy="Lazy" />
+            <Border x:Name="FocusBorder" Grid.Row="1" CornerRadius="{ThemeResource ControlCornerRadius}" Control.IsTemplateFocusTarget="True" />
+            <Grid x:Name="SliderContainer" Grid.Row="1">
+              <Grid x:Name="HorizontalTemplate" MinHeight="32">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="14" />
+                  <RowDefinition Height="Auto" />
+                  <RowDefinition Height="14" />
+                </Grid.RowDefinitions>
+                <Rectangle x:Name="HorizontalTrackRect" Fill="{TemplateBinding Background}" Height="{StaticResource TzReaderSliderTrackHeight}" Grid.Row="1" Grid.ColumnSpan="3" RadiusX="2" RadiusY="2" />
+                <Rectangle x:Name="HorizontalDecreaseRect" Fill="{TemplateBinding Foreground}" Grid.Row="1" RadiusX="2" RadiusY="2" />
+                <Thumb x:Name="HorizontalThumb" Style="{StaticResource TzReaderThumbStyle}" DataContext="{TemplateBinding Value}" Width="20" Height="20" Grid.Row="0" Grid.RowSpan="3" Grid.Column="1" FocusVisualMargin="-14,-6,-14,-6" AutomationProperties.AccessibilityView="Raw" />
+              </Grid>
+              <Grid x:Name="VerticalTemplate" MinWidth="32" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="*" />
+                  <RowDefinition Height="Auto" />
+                  <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="14" />
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="14" />
+                </Grid.ColumnDefinitions>
+                <Rectangle x:Name="VerticalTrackRect" Fill="{TemplateBinding Background}" Width="{StaticResource TzReaderSliderTrackHeight}" Grid.Column="1" Grid.RowSpan="3" RadiusX="2" RadiusY="2" />
+                <Rectangle x:Name="VerticalDecreaseRect" Fill="{TemplateBinding Foreground}" Grid.Column="1" Grid.Row="2" RadiusX="2" RadiusY="2" />
+                <Thumb x:Name="VerticalThumb" Style="{StaticResource TzReaderThumbStyle}" DataContext="{TemplateBinding Value}" Width="20" Height="20" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3" FocusVisualMargin="-6,-14,-6,-14" AutomationProperties.AccessibilityView="Raw" />
+              </Grid>
+            </Grid>
+          </Grid>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
   <Style x:Key="TzChip" TargetType="ToggleButton">
-    <Setter Property="Background" Value="{ThemeResource TzChipBackground}" />
+    <Setter Property="Background" Value="{ThemeResource TzTonalFill}" />
     <Setter Property="Foreground" Value="{ThemeResource TzTextSecondary}" />
-    <Setter Property="BorderBrush" Value="{ThemeResource TzStrokeStrong}" />
-    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
     <Setter Property="Padding" Value="14,0" />
-    <Setter Property="MinHeight" Value="36" />
-    <Setter Property="CornerRadius" Value="16" />
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="CornerRadius" Value="{StaticResource TzPillRadius}" />
     <Setter Property="FontFamily" Value="{StaticResource TzTextFont}" />
     <Setter Property="FontSize" Value="13" />
     <Setter Property="FontWeight" Value="SemiBold" />

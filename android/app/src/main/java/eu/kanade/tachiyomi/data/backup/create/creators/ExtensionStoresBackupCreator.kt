@@ -10,8 +10,15 @@ class ExtensionStoresBackupCreator(
     private val getExtensionStores: GetExtensionStores = Injekt.get(),
 ) {
 
-    suspend operator fun invoke(): List<BackupExtensionStore> {
+    /**
+     * A store that waits for approval is part of a backup: a restored store always waits, so nothing is
+     * trusted by carrying it along. A store without a key is not, because a restore refuses it.
+     *
+     * @param approvedOnly for a sync, which hands on only what the user approved here.
+     */
+    suspend operator fun invoke(approvedOnly: Boolean = false): List<BackupExtensionStore> {
         return getExtensionStores.get()
+            .filter { if (approvedOnly) it.isTrustedForExtensions else it.hasValidSigningKey }
             .map(backupExtensionStoreMapper)
     }
 }

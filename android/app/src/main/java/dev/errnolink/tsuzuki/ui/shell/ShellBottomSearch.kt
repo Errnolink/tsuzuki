@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.errnolink.tsuzuki.designsystem.GlassContext
 import dev.errnolink.tsuzuki.designsystem.GlassMaterial
@@ -47,10 +48,14 @@ import dev.errnolink.tsuzuki.designsystem.MorphingSearchOverlay
 import dev.errnolink.tsuzuki.designsystem.SearchCloseAction
 import dev.errnolink.tsuzuki.designsystem.TopBarSearch
 import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
+import dev.errnolink.tsuzuki.designsystem.TsuzukiSpacing
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.designsystem.X
 import dev.errnolink.tsuzuki.designsystem.pressScale
 import dev.errnolink.tsuzuki.designsystem.searchCloseAction
+import dev.errnolink.tsuzuki.designsystem.searchGround
+import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.i18n.stringResource
 
 /* Voice Memos bottom search (design 2B; round 12 extends it to bottom-hosted pushed pages such
    as Global search): on the tab roots the tab bar's trailing search circle grows into a
@@ -61,18 +66,18 @@ import dev.errnolink.tsuzuki.designsystem.searchCloseAction
 
 /** Shared chrome metrics for the shell's bottom bar row and the bottom search dock. */
 internal object ShellBottomBarChrome {
-    val HorizontalPadding = 16.dp
-    val VerticalPadding = 8.dp
+    val HorizontalPadding: Dp get() = TsuzukiSpacing.gutter
+    val VerticalPadding: Dp get() = TsuzukiTabBarClearance.OuterVerticalPadding
     val MaxWidth = 540.dp
 
     /** The row height: the floating tab bar's height, so the dock row and the bar line up. */
-    val RowHeight = TsuzukiTabBarClearance.BarHeight
+    val RowHeight: Dp get() = TsuzukiTabBarClearance.BarHeight
 
     /** The field capsule, the × circle and the search circle share the bar's height (no third height). */
-    val CircleSize = RowHeight
+    val CircleSize: Dp get() = RowHeight
 
     /** Height the dock row adds above the navigation bar (row + its vertical padding). */
-    val Clearance = RowHeight + VerticalPadding * 2
+    val Clearance: Dp get() = RowHeight + VerticalPadding * 2
 }
 
 /**
@@ -82,6 +87,9 @@ internal object ShellBottomBarChrome {
  */
 internal fun searchCloseCircleAppear(progress: Float, opening: Boolean): Float =
     dev.errnolink.tsuzuki.designsystem.searchContentAlpha(progress, opening)
+
+internal fun searchCloseLabelIsClear(hasQuery: Boolean): Boolean =
+    searchCloseAction(hasQuery) == SearchCloseAction.Clear
 
 internal fun searchCloseCircleScale(progress: Float, opening: Boolean): Float =
     0.6f + 0.4f * searchCloseCircleAppear(progress, opening)
@@ -119,6 +127,8 @@ internal fun ShellBottomSearchDock(
 ) {
     val declaration = frontKey?.let { ShellTopControls.declarations[it] }
     val search = declaration?.search
+    // With the bar at the top the field belongs in the header.
+    if (rememberNavigationPlace() != NavigationPlace.Bottom) return
     // 3B + round 12: tab roots and bottom-hosted pushed pages; other pushed pages keep the
     // magnifier up top.
     if (search == null || moving || !searchHostsAtBottom(search.bottomHosted, isTabRoot)) return
@@ -130,7 +140,7 @@ internal fun ShellBottomSearchDock(
     var rowRect by remember { mutableStateOf(Rect.Zero) }
     val rowHeightPx = with(density) { ShellBottomBarChrome.RowHeight.toPx() }
     val circlePx = with(density) { ShellBottomBarChrome.CircleSize.toPx() }
-    val gapPx = with(density) { ShellBottomBarChrome.VerticalPadding.toPx() }
+    val gapPx = with(density) { TsuzukiSpacing.small.toPx() }
     // WP6.3: composition gates on a threshold, not the raw flight read — the close circle stays
     // composed through the flight without recomposing the dock every frame.
     val circleVisible by remember(search) { derivedStateOf { search.state.flightProgress > 0.001f } }
@@ -139,7 +149,7 @@ internal fun ShellBottomSearchDock(
         Box(
             Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth()
+                .clearOfSides()
                 .windowInsetsPadding(
                     WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom),
                 )
@@ -195,16 +205,16 @@ internal fun ShellBottomSearchDock(
 
 /** Voice Memos' close: a separate glass × circle beside the field — clears with text, closes when empty. */
 @Composable
-private fun SearchCloseCircle(
+internal fun SearchCloseCircle(
     search: TopBarSearch,
     glass: GlassContext?,
     progress: () -> Float,
     opening: () -> Boolean,
+    modifier: Modifier = Modifier.size(ShellBottomBarChrome.CircleSize),
 ) {
     val interaction = remember { MutableInteractionSource() }
     Box(
-        Modifier
-            .size(ShellBottomBarChrome.CircleSize)
+        modifier
             .graphicsLayer {
                 val p = progress()
                 alpha = searchCloseCircleAppear(p, opening())
@@ -219,6 +229,16 @@ private fun SearchCloseCircle(
             material = GlassMaterial.Thick,
             modifier = Modifier.matchParentSize(),
         ) {
+            // The whole circle fades and grows with the flight already.
+            Box(Modifier.matchParentSize().searchGround(CircleShape) { 1f })
+            val closeAction = searchCloseAction(search.query.isNotEmpty())
+            val actionLabel = stringResource(
+                if (closeAction == SearchCloseAction.Clear) {
+                    MR.strings.tsuzuki_clear_search
+                } else {
+                    MR.strings.tsuzuki_close_search
+                },
+            )
             Box(
                 Modifier
                     .fillMaxSize()
@@ -227,14 +247,14 @@ private fun SearchCloseCircle(
                         interactionSource = interaction,
                         indication = null,
                         role = Role.Button,
-                        onClickLabel = "Close search",
+                        onClickLabel = actionLabel,
                     ) {
-                        when (searchCloseAction(search.query.isNotEmpty())) {
+                        when (closeAction) {
                             SearchCloseAction.Clear -> search.onQueryChange("")
                             SearchCloseAction.Close -> ShellTopControls.closeSearch(search)
                         }
                     }
-                    .semantics { contentDescription = "Close search" },
+                    .semantics { contentDescription = actionLabel },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(TsuzukiIcons.X, null, Modifier.size(20.dp), tint = TsuzukiTheme.colors.text)

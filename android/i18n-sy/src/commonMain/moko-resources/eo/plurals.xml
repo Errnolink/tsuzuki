@@ -24,17 +24,9 @@
         <item quantity="one">antaŭ %1$d sekundo</item>
         <item quantity="other">antaŭ %1$d sekundoj</item>
     </plurals>
-    <plurals name="row_count">
-        <item quantity="one">%d vico</item>
-        <item quantity="other">%d vicoj</item>
-    </plurals>
     <plurals name="humanize_day">
         <item quantity="one">antaŭ %1$d tago</item>
         <item quantity="other">antaŭ %1$d tagoj</item>
-    </plurals>
-    <plurals name="browse_language_and_pages">
-        <item quantity="one">%2$s %1$d paĝo</item>
-        <item quantity="other">%2$s %1$d paĝoj</item>
     </plurals>
     <plurals name="num_pages">
         <item quantity="one">%1$d paĝo</item>

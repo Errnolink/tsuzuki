@@ -92,6 +92,16 @@ class AutoTrackBindProgressTest {
         assertTrue(tracker.updateCalls.isEmpty())
     }
 
+    @Test
+    fun `half chapters do not lower the remote chapter count`() = runTest {
+        val tracker = RecordingTracker()
+        val read = listOf(9.0, 10.0, 10.5).map { chapter(it, read = true) }
+        addTracks(read).bind(tracker, track(lastChapterRead = 10.2), 1L)
+        assertTrue(tracker.remoteChapterUpdates.isEmpty())
+        addTracks(read).bind(tracker, track(lastChapterRead = 10.0), 1L)
+        assertEquals(listOf(10), tracker.remoteChapterUpdates)
+    }
+
     private class RecordingTracker : Tracker {
         val remoteChapterUpdates = mutableListOf<Int>()
         val updateCalls = mutableListOf<Double>()

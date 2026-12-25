@@ -1,5 +1,7 @@
 package eu.kanade.domain.chapter.interactor
 
+import dev.errnolink.tsuzuki.data.merge.use.asOriginManga
+import dev.errnolink.tsuzuki.mangadex.TakenDownChapters
 import eu.kanade.domain.chapter.model.copyFromSChapter
 import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.domain.manga.interactor.GetExcludedScanlators
@@ -11,7 +13,10 @@ import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.online.HttpSource
 import exh.md.handlers.StatusHandler
-
+import exh.source.isEhBasedManga
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import tachiyomi.data.DatabaseHandler
 import tachiyomi.data.chapter.ChapterSanitizer
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.interactor.ShouldUpdateDbChapter
@@ -23,6 +28,9 @@ import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.chapter.service.ChapterRecognition
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.model.MergeOrigin
+import tachiyomi.domain.manga.model.isOriginRemoved
+import tachiyomi.domain.manga.repository.MergeOriginRepository
 import tachiyomi.source.local.isLocal
 import java.lang.Long.max
 import java.time.ZonedDateTime
@@ -39,6 +47,9 @@ class SyncChaptersWithSource(
     private val getExcludedScanlators: GetExcludedScanlators,
     private val libraryPreferences: LibraryPreferences,
     private val mangaDexStatus: StatusHandler,
+    private val handler: DatabaseHandler,
+    private val mergeOriginRepository: MergeOriginRepository? = null,
+    private val takenDownChapters: TakenDownChapters = TakenDownChapters(),
 ) {
 
     /**
@@ -76,7 +87,7 @@ class SyncChaptersWithSource(
 
         val newChapters = mutableListOf<Chapter>()
         val updatedChapters = mutableListOf<Chapter>()
-        val removedChapters = dbChapters.filterNot { dbChapter ->
+        val missingChapters = dbChapters.filterNot { dbChapter ->
             dev.errnolink.tsuzuki.mangadex.backup.NekoBackupMapper.UNRESOLVED_SOURCE in dbChapter.memo ||
                 sourceChapters.any { sourceChapter -> dbChapter.url == sourceChapter.url }
         }
@@ -107,7 +118,21 @@ class SyncChaptersWithSource(
             },
         )
 
-        for (chapter in preparedSourceChapters) {
+        // What the reader has read stays when the source takes it down, in its place among the others.
+        val knownUrls = dbChapters.mapTo(hashSetOf()) { it.url }
+        val keptChapters = takenDownChapters.keep(
+            missing = missingChapters,
+            arriving = preparedSourceChapters.filterNot { it.url in knownUrls },
+            source = source,
+        )
+        val keptIds = keptChapters.mapTo(hashSetOf()) { it.id }
+        val removedChapters = missingChapters.filterNot { it.id in keptIds }
+        val (placedChapters, sourceChaptersInOrder) = TakenDownChapters.place(keptChapters, preparedSourceChapters)
+            .partition { it.id in keptIds }
+        val dbChaptersById = missingChapters.associateBy { it.id }
+        placedChapters.filterTo(updatedChapters) { it != dbChaptersById[it.id] }
+
+        for (chapter in sourceChaptersInOrder) {
             val dbChapter = dbChapters.find { it.url == chapter.url }
 
             if (dbChapter == null) {
@@ -168,11 +193,39 @@ class SyncChaptersWithSource(
 
         val changedOrDuplicateReadUrls = mutableSetOf<String>()
 
+        // [dbChapters] may be old by now: a sync runs beside the update, and the reader turns pages. What is written
+        // goes by the chapters as they are inside this transaction, or it would undo a reading place that has just come.
+        val updatedToAdd = handler.await(inTransaction = true) {
+            writeChapters(manga, newChapters, removedChapters, updatedChapters, changedOrDuplicateReadUrls, nowMillis)
+        }
+        updateManga.awaitUpdateFetchIntervalAndLastUpdate(manga, now, fetchWindow)
+        mangaDexStatus.pull(manga)
+
+        val excludedScanlators = getExcludedScanlators.awaitFilteredCombinations(manga.id)
+
+        return updatedToAdd.filterNot { it.url in changedOrDuplicateReadUrls || it.scanlator in excludedScanlators }
+    }
+
+    /** Returns the chapters that were added. [changedOrDuplicateReadUrls] receives those of them that are no news. */
+    private suspend fun writeChapters(
+        manga: Manga,
+        new: List<Chapter>,
+        removed: List<Chapter>,
+        updatedChapters: List<Chapter>,
+        changedOrDuplicateReadUrls: MutableSet<String>,
+        nowMillis: Long,
+    ): List<Chapter> {
+        val current = getChaptersByMangaId.await(manga.id)
+        val currentUrls = current.mapTo(hashSetOf()) { it.url }
+        val newChapters = new.filterNot { it.url in currentUrls }
+        val removedIds = removed.mapTo(hashSetOf()) { it.id }
+        val removedChapters = current.filter { it.id in removedIds }
+
         val deletedChapterNumbers = TreeSet<Double>()
         val deletedReadChapterNumbers = TreeSet<Double>()
         val deletedBookmarkedChapterNumbers = TreeSet<Double>()
 
-        val readChapterNumbers = dbChapters
+        val readChapterNumbers = current
             .asSequence()
             .filter { it.read && it.isRecognizedNumber }
             .map { it.chapterNumber }
@@ -218,6 +271,23 @@ class SyncChaptersWithSource(
             chapter
         }
 
+        // --> EXH (carry over reading progress)
+        if (manga.isEhBasedManga()) {
+            val hasNewChapters = updatedToAdd.any { it.url !in changedOrDuplicateReadUrls }
+            if (hasNewChapters) {
+                val max = current.maxOfOrNull { it.lastPageRead }
+                if (max != null && max > 0) {
+                    updatedToAdd = updatedToAdd.map {
+                        if (it.url !in changedOrDuplicateReadUrls) {
+                            it.copy(lastPageRead = max)
+                        } else {
+                            it
+                        }
+                    }
+                }
+            }
+        }
+        // <-- EXH
 
         if (removedChapters.isNotEmpty()) {
             val toDeleteIds = removedChapters.map { it.id }
@@ -229,14 +299,251 @@ class SyncChaptersWithSource(
         }
 
         if (updatedChapters.isNotEmpty()) {
-            val chapterUpdates = updatedChapters.map { it.toChapterUpdate() }
+            // A source knows nothing about reading, so nothing about it is written.
+            val chapterUpdates = updatedChapters.map {
+                it.toChapterUpdate().copy(read = null, bookmark = null, lastPageRead = null, version = null)
+            }
             updateChapter.awaitAll(chapterUpdates)
         }
-        updateManga.awaitUpdateFetchIntervalAndLastUpdate(manga, now, fetchWindow)
-        mangaDexStatus.pull(manga)
+        return updatedToAdd
+    }
 
-        val excludedScanlators = getExcludedScanlators.awaitFilteredCombinations(manga.id)
+    /**
+     * Synchronizes chapters for a single [origin] of a converted merged title [owner].
+     * Never touches chapters of other origins or parent recovery rows.
+     * Chapters with reading progress, bookmarks, or history that disappear from [source] are parked
+     * (preserving their row id and history FK) so when they return they keep read mark, place,
+     * bookmark, and history intact.
+     */
+    suspend fun awaitOrigin(
+        rawSourceChapters: List<SChapter>,
+        owner: Manga,
+        origin: MergeOrigin,
+        source: Source,
+    ): List<Chapter> {
+        val originRepo = requireNotNull(mergeOriginRepository) { "MergeOriginRepository is required for origin sync" }
+        if (rawSourceChapters.isEmpty() && !source.isLocal()) {
+            throw NoChaptersException()
+        }
 
-        return updatedToAdd.filterNot { it.url in changedOrDuplicateReadUrls || it.scanlator in excludedScanlators }
+        val originManga = origin.asOriginManga(owner)
+        val nowMillis = ZonedDateTime.now().toInstant().toEpochMilli()
+
+        val sourceChapters = rawSourceChapters
+            .distinctBy { it.url }
+            .mapIndexed { i, sChapter ->
+                Chapter.create()
+                    .copyFromSChapter(sChapter)
+                    .copy(name = with(ChapterSanitizer) { sChapter.name.sanitize(originManga.title) })
+                    .copy(mangaId = owner.id, originId = origin.id, sourceOrder = i.toLong())
+            }
+
+        val dbChapters = originRepo.getChaptersByOriginId(owner.id, origin.id)
+
+        val newChapters = mutableListOf<Chapter>()
+        val updatedChapters = mutableListOf<Chapter>()
+        val missingFromSource = dbChapters.filterNot { dbChapter ->
+            dbChapter.isOriginRemoved ||
+                dev.errnolink.tsuzuki.mangadex.backup.NekoBackupMapper.UNRESOLVED_SOURCE in dbChapter.memo ||
+                sourceChapters.any { sourceChapter -> dbChapter.url == sourceChapter.url }
+        }
+
+        var maxSeenUploadDate = 0L
+
+        val preparedSourceChapters = dev.errnolink.tsuzuki.domain.VolumeAwareChapterRecognition.resolveWithNeighbours(
+            sourceChapters.map { sourceChapter ->
+                var chapter = sourceChapter
+                if (source is HttpSource) {
+                    val sChapter = chapter.toSChapter()
+                    @Suppress("DEPRECATION")
+                    source.prepareNewChapter(sChapter, originManga.toSManga())
+                    chapter = chapter.copyFromSChapter(sChapter)
+                }
+                val chapterNumber = ChapterRecognition.parseChapterNumber(
+                    originManga.title,
+                    chapter.name,
+                    chapter.chapterNumber,
+                )
+                chapter.copy(chapterNumber = chapterNumber)
+            },
+        )
+
+        for (chapter in preparedSourceChapters) {
+            val dbChapter = dbChapters.find { it.url == chapter.url }
+            if (dbChapter == null) {
+                val toAdd = if (chapter.dateUpload == 0L) {
+                    val altDateUpload = if (maxSeenUploadDate == 0L) nowMillis else maxSeenUploadDate
+                    chapter.copy(dateUpload = altDateUpload)
+                } else {
+                    maxSeenUploadDate = max(maxSeenUploadDate, chapter.dateUpload)
+                    chapter
+                }
+                newChapters.add(toAdd)
+            } else {
+                val wasRemoved = dbChapter.isOriginRemoved
+                val needsUpdate = wasRemoved || shouldUpdateDbChapter.await(dbChapter, chapter)
+                if (needsUpdate) {
+                    val shouldRenameChapter = !wasRemoved &&
+                        downloadProvider.isChapterDirNameChanged(dbChapter, chapter) &&
+                        downloadManager.isChapterDownloaded(
+                            dbChapter.name,
+                            dbChapter.scanlator,
+                            dbChapter.url,
+                            originManga.ogTitle,
+                            originManga.source,
+                            sourceDirName = origin.sourceDir,
+                            mangaDirName = origin.titleDir,
+                        )
+                    if (shouldRenameChapter) {
+                        downloadManager.renameChapter(source, originManga, dbChapter, chapter, origin.sourceDir, origin.titleDir)
+                    }
+                    val restoredMemo = if (wasRemoved) {
+                        JsonObject((chapter.memo + (dbChapter.memo - MergeOrigin.REMOVED_MEMO_KEY)))
+                    } else {
+                        chapter.memo
+                    }
+                    var toChange = dbChapter.copy(
+                        name = chapter.name,
+                        chapterNumber = chapter.chapterNumber,
+                        scanlator = chapter.scanlator,
+                        sourceOrder = chapter.sourceOrder,
+                        memo = restoredMemo,
+                    )
+                    if (chapter.dateUpload != 0L) {
+                        toChange = toChange.copy(dateUpload = chapter.dateUpload)
+                    }
+                    updatedChapters.add(toChange)
+                }
+            }
+        }
+
+        if (newChapters.isEmpty() && missingFromSource.isEmpty() && updatedChapters.isEmpty()) {
+            originRepo.updateOriginLastFetch(origin.id, nowMillis)
+            return emptyList()
+        }
+
+        val changedOrDuplicateReadUrls = mutableSetOf<String>()
+        val added = handler.await(inTransaction = true) {
+            writeOriginChapters(
+                originRepo = originRepo,
+                owner = owner,
+                origin = origin,
+                new = newChapters,
+                missingFromSource = missingFromSource,
+                updatedChapters = updatedChapters,
+                changedOrDuplicateReadUrls = changedOrDuplicateReadUrls,
+                nowMillis = nowMillis,
+            )
+        }
+        originRepo.updateOriginLastFetch(origin.id, nowMillis)
+        val excludedScanlators = getExcludedScanlators.awaitFilteredCombinations(owner.id)
+        return added.filterNot { it.url in changedOrDuplicateReadUrls || it.scanlator in excludedScanlators }
+    }
+
+    private suspend fun writeOriginChapters(
+        originRepo: MergeOriginRepository,
+        owner: Manga,
+        origin: MergeOrigin,
+        new: List<Chapter>,
+        missingFromSource: List<Chapter>,
+        updatedChapters: List<Chapter>,
+        changedOrDuplicateReadUrls: MutableSet<String>,
+        nowMillis: Long,
+    ): List<Chapter> {
+        val current = originRepo.getChaptersByOriginId(owner.id, origin.id)
+        val currentUrls = current.mapTo(hashSetOf()) { it.url }
+        val newChapters = new.filterNot { it.url in currentUrls }
+        val missingIds = missingFromSource.mapTo(hashSetOf()) { it.id }
+        val currentMissing = current.filter { it.id in missingIds }
+
+        val historyIds = originRepo.getChapterIdsWithHistory(currentMissing.map { it.id })
+        val (toPark, toDelete) = currentMissing.partition { ch ->
+            ch.read || ch.bookmark || ch.lastPageRead > 0L || ch.id in historyIds
+        }
+
+        // Chapters replaced by a different URL in the same refresh carry over read, bookmark, place & history.
+        val missingByNumber = currentMissing
+            .filter { it.isRecognizedNumber }
+            .groupBy { it.chapterNumber }
+
+        val readChapterNumbers = originRepo.getChaptersByConvertedMangaId(owner.id)
+            .asSequence()
+            .filter { it.read && it.isRecognizedNumber }
+            .map { it.chapterNumber }
+            .toSet()
+
+        val markDuplicateAsRead = libraryPreferences.markDuplicateReadChapterAsRead().get()
+            .contains(LibraryPreferences.MARK_DUPLICATE_CHAPTER_READ_NEW)
+
+        var itemCount = newChapters.size
+        val historyCopies = mutableListOf<Pair<Long, String>>()
+        var toAdd = newChapters.map { toAddItem ->
+            var chapter = toAddItem.copy(dateFetch = nowMillis + itemCount--, originId = origin.id)
+
+            if (chapter.chapterNumber in readChapterNumbers && markDuplicateAsRead) {
+                changedOrDuplicateReadUrls.add(chapter.url)
+                chapter = chapter.copy(read = true)
+            }
+
+            val replaced = if (chapter.isRecognizedNumber) missingByNumber[chapter.chapterNumber] else null
+            if (!replaced.isNullOrEmpty()) {
+                val read = replaced.any { it.read }
+                val bookmark = replaced.any { it.bookmark }
+                val lastPage = replaced.maxOf { it.lastPageRead }
+                val latestFetch = replaced.maxOf { it.dateFetch }
+                chapter = chapter.copy(
+                    read = chapter.read || read,
+                    bookmark = chapter.bookmark || bookmark,
+                    lastPageRead = max(chapter.lastPageRead, lastPage),
+                    dateFetch = latestFetch,
+                )
+                replaced.filter { it.id in historyIds }.forEach { old ->
+                    historyCopies += old.id to chapter.url
+                }
+                changedOrDuplicateReadUrls.add(chapter.url)
+            }
+
+            chapter
+        }
+
+        if (toDelete.isNotEmpty()) {
+            chapterRepository.removeChaptersWithIds(toDelete.map { it.id })
+        }
+
+        if (toAdd.isNotEmpty()) {
+            toAdd = chapterRepository.addAll(toAdd)
+            if (historyCopies.isNotEmpty()) {
+                val addedByUrl = toAdd.associateBy { it.url }
+                historyCopies.forEach { (oldId, url) ->
+                    addedByUrl[url]?.let { inserted ->
+                        originRepo.moveHistoryToChapter(oldId, inserted.id)
+                    }
+                }
+            }
+        }
+
+        val parkUpdates = toPark.map { ch ->
+            val parkedMemo = JsonObject(ch.memo + (MergeOrigin.REMOVED_MEMO_KEY to JsonPrimitive(true)))
+            ch.toChapterUpdate().copy(
+                read = null,
+                bookmark = null,
+                lastPageRead = null,
+                version = null,
+                memo = parkedMemo,
+            )
+        }
+        val metadataUpdates = updatedChapters.map { ch ->
+            ch.toChapterUpdate().copy(
+                read = null,
+                bookmark = null,
+                lastPageRead = null,
+                version = null,
+            )
+        }
+        val allUpdates = metadataUpdates + parkUpdates
+        if (allUpdates.isNotEmpty()) {
+            updateChapter.awaitAll(allUpdates)
+        }
+        return toAdd
     }
 }

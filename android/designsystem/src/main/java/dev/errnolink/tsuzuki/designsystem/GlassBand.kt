@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.takeOrElse
 import dev.chrisbanes.haze.HazeInputScale
 import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeStyle
@@ -63,7 +64,11 @@ fun GlassBand(
     motionFraction: (() -> Float)? = null,
     hairline: Boolean = false,
     blurStyle: TopBarBlurStyle = TopBarBlurStyle.SoftFade,
+    /** The strongest blur of the band; unspecified keeps the material's own. */
+    blurRadius: Dp = Dp.Unspecified,
     active: Boolean = true,
+    /** Lets the sharp page show through over the whole fade. Without it the blur itself gets weaker first. */
+    showsPageThrough: Boolean = true,
 ) {
     val colors = TsuzukiTheme.colors
     val nested = LocalInsideGlass.current
@@ -74,7 +79,7 @@ fun GlassBand(
     val tint = colors.glassTint.copy(
         alpha = GlassMaterial.Thick.tintAlpha(colors.isDark, LocalGlassTintStrength.current) * tintScale,
     )
-    val styleBlurRadius = GlassMaterial.Regular.blurRadius
+    val styleBlurRadius = blurRadius.takeOrElse { GlassMaterial.Regular.blurRadius }
     val style = remember(colors, tint, styleBlurRadius) {
         HazeStyle(
             backgroundColor = colors.background,
@@ -150,7 +155,8 @@ fun GlassBand(
                             val from = fadeFromPxProvider?.invoke() ?: fadeFromPx
                             val to = (fadeToPxProvider?.invoke() ?: fadeToPx).let { if (it.isFinite()) it else 1e6f }
                             when (blurStyle) {
-                                TopBarBlurStyle.Progressive -> progressiveBand(from, to, kasaneTint, colors.background)
+                                TopBarBlurStyle.Progressive ->
+                                    progressiveBand(from, to, kasaneTint, colors.background, blurRadius.takeOrElse { ProgressiveBandBlur })
                                 TopBarBlurStyle.SoftFade -> kasaneBand(from, to, kasaneTint, colors.background)
                             }
                         }
@@ -187,7 +193,7 @@ fun GlassBand(
                 // vertical window, so the band ends in a soft edge instead of a hard tint line.
                 mask = Brush.verticalGradient(
                     listOf(Color.Black, Color.Transparent),
-                    startY = from,
+                    startY = if (showsPageThrough) from else from + (to - from) * 0.6f,
                     endY = to,
                 )
             }

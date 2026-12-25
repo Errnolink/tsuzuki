@@ -1,8 +1,17 @@
 package dev.errnolink.tsuzuki.ui.browse
 
+import dev.errnolink.tsuzuki.designsystem.TsuzukiLayout
+import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.i18n.stringResource
+import dev.errnolink.tsuzuki.designsystem.MaterialSymbols
+import dev.errnolink.tsuzuki.ui.shell.restsWhile
+import dev.errnolink.tsuzuki.ui.shell.librarySelection
+import dev.errnolink.tsuzuki.ui.shell.SelectionAction
+import dev.errnolink.tsuzuki.ui.shell.CoverChoice
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,7 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -30,21 +38,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.errnolink.tsuzuki.designsystem.ArrowLeftRight
 import dev.errnolink.tsuzuki.designsystem.Chip
 import dev.errnolink.tsuzuki.designsystem.CircleCheck
-import dev.errnolink.tsuzuki.designsystem.ListChecks
 import dev.errnolink.tsuzuki.designsystem.PillButton
+import dev.errnolink.tsuzuki.designsystem.Play
 import dev.errnolink.tsuzuki.designsystem.Search
-import dev.errnolink.tsuzuki.designsystem.SelectionMark
 import dev.errnolink.tsuzuki.designsystem.ToastHostState
+import dev.errnolink.tsuzuki.designsystem.TsuzukiIcon
 import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
+import dev.errnolink.tsuzuki.designsystem.TsuzukiSpacing
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
-import dev.errnolink.tsuzuki.designsystem.X
+import dev.errnolink.tsuzuki.designsystem.coverShape
 import dev.errnolink.tsuzuki.designsystem.rememberTopBarSearch
 import dev.errnolink.tsuzuki.designsystem.tsuzukiFlingBehavior
 import dev.errnolink.tsuzuki.ui.shell.CoverRowSkeleton
@@ -172,176 +181,126 @@ fun GlobalSearchScreen(
     var markingRead by remember { mutableStateOf(false) }
     var libraryFilter by remember { mutableStateOf(GlobalLibraryFilter.ALL) }
 
-    val search = if (bulkFavoriteState.selectionMode) {
-        null
-    } else {
-        rememberTopBarSearch(
+    val search = rememberTopBarSearch(
             query = state.searchQuery.orEmpty(),
             onQueryChange = onChangeSearchQuery,
             placeholder = "Title or MangaDex link",
             onSearch = { onSearch(state.searchQuery.orEmpty()) },
             bottomHosted = true,
         )
-    }
     LaunchedEffect(bulkFavoriteState.selectionMode) {
         if (bulkFavoriteState.selectionMode) {
-            search?.state?.collapse()
+            search.state.collapse()
         } else {
-            search?.state?.expand()
+            search.state.expand()
         }
     }
 
     ShellContentScaffold(
-        title = if (bulkFavoriteState.selectionMode) "${bulkFavoriteState.selection.size} selected" else title,
-        navigateUp = {
-            if (bulkFavoriteState.selectionMode) {
-                bulkFavoriteScreenModel.toggleSelectionMode(false)
-            } else {
-                navigateUp()
-            }
-        },
+        title = title,
+        navigateUp = navigateUp,
         toasts = toasts,
         capContent = false,
-        actions = if (bulkFavoriteState.selectionMode) {
-            listOf(
-                ShellTopAction(
-                    "Select all",
-                    TsuzukiIcons.ListChecks,
-                    {
-                        visibleGlobalSearchMangas(state.filteredItems, libraryFilter)
-                            .forEach(bulkFavoriteScreenModel::select)
-                    },
-                ),
-                ShellTopAction(
-                    "Invert selection",
-                    TsuzukiIcons.ArrowLeftRight,
-                    {
-                        bulkFavoriteScreenModel.reverseSelection(
-                            visibleGlobalSearchMangas(state.filteredItems, libraryFilter),
-                        )
-                    },
-                ),
-                ShellTopAction("Done", TsuzukiIcons.X, bulkFavoriteScreenModel::toggleSelectionMode),
-            )
-        } else {
-            listOf(ShellTopAction("Select results", TsuzukiIcons.CircleCheck, bulkFavoriteScreenModel::toggleSelectionMode))
-        },
+        actions = listOf(ShellTopAction("Select results", TsuzukiIcons.CircleCheck, bulkFavoriteScreenModel::toggleSelectionMode)),
+        selection = if (!bulkFavoriteState.selectionMode) null else librarySelection(
+            count = bulkFavoriteState.selection.size,
+            running = bulkFavoriteState.isRunning || markingRead,
+            onAdd = bulkFavoriteScreenModel::addFavorite,
+            onSelectAll = { visibleGlobalSearchMangas(state.filteredItems, libraryFilter).forEach(bulkFavoriteScreenModel::select) },
+            onInvert = { bulkFavoriteScreenModel.reverseSelection(visibleGlobalSearchMangas(state.filteredItems, libraryFilter)) },
+            onEnd = { bulkFavoriteScreenModel.toggleSelectionMode(false) },
+            beside = listOf(
+                SelectionAction(
+                    stringResource(MR.strings.action_mark_as_read),
+                    MaterialSymbols.MenuBook,
+                    enabled = bulkFavoriteState.selection.isNotEmpty() && !bulkFavoriteState.isRunning && !markingRead,
+                ) {
+                    val targets = bulkFavoriteState.selection.toList()
+                    markingRead = true
+                    scope.launch {
+                        try {
+                            val updated = withContext(Dispatchers.IO) {
+                                markSelectedMangasRead(targets) { manga -> setReadStatus.await(manga = manga, read = true) }
+                            }
+                            bulkFavoriteScreenModel.toggleSelectionMode(false)
+                            toasts.show(if (updated > 0) "Marked $updated as read" else "No unread chapters to mark read")
+                        } finally {
+                            markingRead = false
+                        }
+                    }
+                },
+            ),
+        ),
         search = search,
         header = {
-            if (bulkFavoriteState.selectionMode) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val actionEnabled = bulkFavoriteState.selection.isNotEmpty() && !bulkFavoriteState.isRunning && !markingRead
-                    PillButton(
-                        label = "Add to library",
-                        onClick = bulkFavoriteScreenModel::addFavorite,
-                        enabled = actionEnabled,
-                    )
-                    PillButton(
-                        label = "Mark as read",
-                        onClick = {
-                            val targets = bulkFavoriteState.selection.toList()
-                            markingRead = true
-                            scope.launch {
-                                try {
-                                    val updated = withContext(Dispatchers.IO) {
-                                        markSelectedMangasRead(targets) { manga ->
-                                            setReadStatus.await(manga = manga, read = true)
-                                        }
-                                    }
-                                    bulkFavoriteScreenModel.toggleSelectionMode(false)
-                                    toasts.show(
-                                        if (updated > 0) "Marked $updated as read" else "No unread chapters to mark read",
-                                    )
-                                } finally {
-                                    markingRead = false
-                                }
-                            }
-                        },
-                        prominent = false,
-                        enabled = actionEnabled,
+            LazyRow(
+                flingBehavior = tsuzukiFlingBehavior(),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).restsWhile(bulkFavoriteState.selectionMode),
+                contentPadding = PaddingValues(horizontal = TsuzukiSpacing.gutter),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (hasPinnedSources) {
+                    item(key = "filter-pinned") {
+                        Chip(
+                            label = "Pinned",
+                            selected = state.sourceFilter == SourceFilter.PinnedOnly,
+                            onClick = { onChangeSearchFilter(SourceFilter.PinnedOnly) },
+                            horizontalPadding = 12.dp,
+                        )
+                    }
+                    item(key = "filter-all-sources") {
+                        Chip(
+                            label = "All sources",
+                            selected = state.sourceFilter == SourceFilter.All,
+                            onClick = { onChangeSearchFilter(SourceFilter.All) },
+                            horizontalPadding = 12.dp,
+                        )
+                    }
+                } else {
+                    item(key = "filter-all-sources") {
+                        Chip(
+                            label = "All sources",
+                            selected = true,
+                            onClick = { onChangeSearchFilter(SourceFilter.All) },
+                            horizontalPadding = 12.dp,
+                        )
+                    }
+                }
+                item(key = "filter-has-results") {
+                    Chip(
+                        label = "Has results",
+                        selected = state.onlyShowHasResults,
+                        onClick = onToggleResults,
+                        horizontalPadding = 12.dp,
                     )
                 }
-            } else {
-                LazyRow(
-                    flingBehavior = tsuzukiFlingBehavior(),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (hasPinnedSources) {
-                        item(key = "filter-pinned") {
-                            Chip(
-                                label = "Pinned",
-                                selected = state.sourceFilter == SourceFilter.PinnedOnly,
-                                onClick = { onChangeSearchFilter(SourceFilter.PinnedOnly) },
-                                minHeight = 36.dp,
-                                horizontalPadding = 14.dp,
-                            )
-                        }
-                        item(key = "filter-all-sources") {
-                            Chip(
-                                label = "All sources",
-                                selected = state.sourceFilter == SourceFilter.All,
-                                onClick = { onChangeSearchFilter(SourceFilter.All) },
-                                minHeight = 36.dp,
-                                horizontalPadding = 14.dp,
-                            )
-                        }
-                    } else {
-                        item(key = "filter-all-sources") {
-                            Chip(
-                                label = "All sources",
-                                selected = true,
-                                onClick = { onChangeSearchFilter(SourceFilter.All) },
-                                minHeight = 36.dp,
-                                horizontalPadding = 14.dp,
-                            )
-                        }
-                    }
-                    item(key = "filter-has-results") {
-                        Chip(
-                            label = "Has results",
-                            selected = state.onlyShowHasResults,
-                            onClick = onToggleResults,
-                            minHeight = 36.dp,
-                            horizontalPadding = 14.dp,
-                        )
-                    }
-                    item(key = "filter-in-library") {
-                        Chip(
-                            label = "In library",
-                            selected = libraryFilter == GlobalLibraryFilter.IN_LIBRARY,
-                            onClick = {
-                                libraryFilter = if (libraryFilter == GlobalLibraryFilter.IN_LIBRARY) {
-                                    GlobalLibraryFilter.ALL
-                                } else {
-                                    GlobalLibraryFilter.IN_LIBRARY
-                                }
-                            },
-                            minHeight = 36.dp,
-                            horizontalPadding = 14.dp,
-                        )
-                    }
-                    item(key = "filter-not-in-library") {
-                        Chip(
-                            label = "Not in library",
-                            selected = libraryFilter == GlobalLibraryFilter.NOT_IN_LIBRARY,
-                            onClick = {
-                                libraryFilter = if (libraryFilter == GlobalLibraryFilter.NOT_IN_LIBRARY) {
-                                    GlobalLibraryFilter.ALL
-                                } else {
-                                    GlobalLibraryFilter.NOT_IN_LIBRARY
-                                }
-                            },
-                            minHeight = 36.dp,
-                            horizontalPadding = 14.dp,
-                        )
-                    }
+                item(key = "filter-in-library") {
+                    Chip(
+                        label = "In library",
+                        selected = libraryFilter == GlobalLibraryFilter.IN_LIBRARY,
+                        onClick = {
+                            libraryFilter = if (libraryFilter == GlobalLibraryFilter.IN_LIBRARY) {
+                                GlobalLibraryFilter.ALL
+                            } else {
+                                GlobalLibraryFilter.IN_LIBRARY
+                            }
+                        },
+                        horizontalPadding = 12.dp,
+                    )
+                }
+                item(key = "filter-not-in-library") {
+                    Chip(
+                        label = "Not in library",
+                        selected = libraryFilter == GlobalLibraryFilter.NOT_IN_LIBRARY,
+                        onClick = {
+                            libraryFilter = if (libraryFilter == GlobalLibraryFilter.NOT_IN_LIBRARY) {
+                                GlobalLibraryFilter.ALL
+                            } else {
+                                GlobalLibraryFilter.NOT_IN_LIBRARY
+                            }
+                        },
+                        horizontalPadding = 12.dp,
+                    )
                 }
             }
         },
@@ -475,26 +434,35 @@ internal fun GlobalSearchContent(
             }
             GlobalSearchEmptyKind.NONE -> {
                 items.forEach { (source, result) ->
-                    val sourceName = if (source.id == fromSourceId) "▶ ${source.name}" else source.name
+                    val isOriginSource = source.id == fromSourceId
+                    val sourceName = source.name
                     item(key = "global-search-${source.id}") {
+                        val domainSource = remember(source.id, source.lang, source.name) {
+                            tachiyomi.domain.source.model.Source(source.id, source.lang, source.name, supportsLatest = false, isStub = false)
+                        }
                         when (result) {
                             SearchItemResult.Loading -> {
-                                Column(Modifier.padding(vertical = 8.dp)) {
+                                Column(Modifier.padding(vertical = 3.dp)) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = TsuzukiSpacing.gutter, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         SourceIcon(
-                                            source = tachiyomi.domain.source.model.Source(source.id, source.lang, source.name, supportsLatest = false, isStub = false),
+                                            source = domainSource,
                                             modifier = Modifier.size(20.dp),
                                         )
+                                        if (isOriginSource) {
+                                            TsuzukiIcon(TsuzukiIcons.Play, null, Modifier.size(12.dp), tint = colors.accent)
+                                        }
                                         TsuzukiText(
                                             sourceName,
+                                            modifier = Modifier.weight(1f, fill = false),
                                             style = TsuzukiTheme.typography.callout.copy(fontWeight = FontWeight.Bold),
                                         )
                                         TsuzukiText(
                                             "searching…",
+                                            maxLines = 1,
                                             style = TsuzukiTheme.typography.footnote,
                                             color = colors.secondary,
                                         )
@@ -515,30 +483,35 @@ internal fun GlobalSearchContent(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clickable { onClickSource(source) }
-                                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                                            .padding(horizontal = TsuzukiSpacing.gutter, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         SourceIcon(
-                                            source = tachiyomi.domain.source.model.Source(source.id, source.lang, source.name, supportsLatest = false, isStub = false),
+                                            source = domainSource,
                                             modifier = Modifier.size(18.dp),
                                         )
+                                        if (isOriginSource) {
+                                            TsuzukiIcon(TsuzukiIcons.Play, null, Modifier.size(11.dp), tint = colors.accent)
+                                        }
                                         TsuzukiText(
                                             sourceName,
+                                            modifier = Modifier.weight(1f, fill = false),
                                             style = TsuzukiTheme.typography.subhead.copy(fontWeight = FontWeight.SemiBold),
                                         )
                                         TsuzukiText(
                                             "no results",
+                                            maxLines = 1,
                                             style = TsuzukiTheme.typography.footnote,
                                             color = colors.secondary,
                                         )
                                     }
                                 } else {
-                                    Column(Modifier.padding(vertical = 8.dp)) {
+                                    Column(Modifier.padding(vertical = 3.dp)) {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 20.dp, vertical = 6.dp),
+                                                .padding(horizontal = TsuzukiSpacing.gutter, vertical = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                         ) {
@@ -548,32 +521,45 @@ internal fun GlobalSearchContent(
                                                 modifier = Modifier.weight(1f),
                                             ) {
                                                 SourceIcon(
-                                                    source = tachiyomi.domain.source.model.Source(source.id, source.lang, source.name, supportsLatest = false, isStub = false),
+                                                    source = domainSource,
                                                     modifier = Modifier.size(20.dp),
                                                 )
+                                                if (isOriginSource) {
+                                                    TsuzukiIcon(TsuzukiIcons.Play, null, Modifier.size(12.dp), tint = colors.accent)
+                                                }
                                                 TsuzukiText(
                                                     sourceName,
+                                                    // A long name wraps; the count beside it stays whole.
+                                                    modifier = Modifier.weight(1f, fill = false),
                                                     style = TsuzukiTheme.typography.callout.copy(fontWeight = FontWeight.Bold),
                                                 )
                                                 TsuzukiText(
                                                     "${filteredResults.size} results",
+                                                    maxLines = 1,
                                                     style = TsuzukiTheme.typography.footnote,
                                                     color = colors.secondary,
                                                 )
                                             }
-                                            TsuzukiText(
-                                                "See all",
-                                                style = TsuzukiTheme.typography.subhead.copy(fontWeight = FontWeight.SemiBold),
-                                                color = colors.accent,
-                                                modifier = Modifier.clickable { onClickSource(source) },
-                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .heightIn(min = 34.dp)
+                                                    .clickable(role = Role.Button) { onClickSource(source) }
+                                                    .padding(horizontal = 4.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                TsuzukiText(
+                                                    "See all",
+                                                    style = TsuzukiTheme.typography.subhead.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = colors.accent,
+                                                )
+                                            }
                                         }
 
                                         LazyRow(
                                             flingBehavior = tsuzukiFlingBehavior(),
                                             modifier = Modifier.fillMaxWidth(),
-                                            contentPadding = PaddingValues(horizontal = 20.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            contentPadding = PaddingValues(horizontal = TsuzukiLayout.gridEdge),
+                                            horizontalArrangement = Arrangement.spacedBy(TsuzukiLayout.gridColumnGap),
                                         ) {
                                             items(filteredResults, key = { it.id }) { manga ->
                                                 val liveManga by getManga(manga)
@@ -593,21 +579,29 @@ internal fun GlobalSearchContent(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                                        .padding(horizontal = TsuzukiSpacing.gutter, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     SourceIcon(
-                                        source = tachiyomi.domain.source.model.Source(source.id, source.lang, source.name, supportsLatest = false, isStub = false),
+                                        source = domainSource,
                                         modifier = Modifier.size(18.dp),
                                     )
                                     Column(Modifier.weight(1f).clickable { onClickSource(source) }) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            if (isOriginSource) {
+                                                TsuzukiIcon(TsuzukiIcons.Play, null, Modifier.size(11.dp), tint = colors.accent)
+                                            }
+                                            TsuzukiText(
+                                                sourceName,
+                                                style = TsuzukiTheme.typography.subhead.copy(fontWeight = FontWeight.SemiBold),
+                                            )
+                                        }
                                         TsuzukiText(
-                                            sourceName,
-                                            style = TsuzukiTheme.typography.subhead.copy(fontWeight = FontWeight.SemiBold),
-                                        )
-                                        TsuzukiText(
-                                            result.throwable.message?.takeIf { it.isNotBlank() } ?: "Search failed",
+                                            "Could not search ${source.name}",
                                             style = TsuzukiTheme.typography.footnote,
                                             color = colors.secondary,
                                             maxLines = 1,
@@ -635,34 +629,24 @@ private fun B4MangaCoverCard(
 ) {
     Column(
         modifier = Modifier
-            .width(104.dp)
+            .width(TsuzukiLayout.searchCover)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         CoverTile(
             cover = manga.asMangaCover(),
             title = manga.title,
-            modifier = Modifier.width(104.dp).height(148.dp),
-            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.width(TsuzukiLayout.searchCover).height(TsuzukiLayout.searchCover * 1.5f),
+            shape = coverShape(),
             fixedRatio = null,
             inLibraryCheck = manga.favorite,
-            overlay = if (selectionMode) {
-                {
-                    SelectionMark(
-                        selected = selected,
-                        modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
-                    )
-                }
-            } else {
-                null
-            },
+            overlay = { CoverChoice(selectionMode, selected) },
         )
         TsuzukiText(
             manga.title,
             style = TsuzukiTheme.typography.caption1.copy(fontWeight = FontWeight.SemiBold),
-            maxLines = 2,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.heightIn(min = 32.dp),
         )
     }
 }

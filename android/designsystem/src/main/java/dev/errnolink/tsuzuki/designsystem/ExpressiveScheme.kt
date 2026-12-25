@@ -3,6 +3,7 @@ package dev.errnolink.tsuzuki.designsystem
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.luminance
 import kotlin.math.abs
@@ -77,7 +78,7 @@ fun expressiveColors(base: TsuzukiColors, scheme: ExpressiveScheme): TsuzukiColo
     accent = scheme.primary,
     onAccent = scheme.onPrimary,
     selectedFill = scheme.primaryContainer,
-    glassTint = scheme.container,
+    glassTint = lerp(base.glassTint, scheme.container, 0.25f),
 )
 
 fun contrastRatio(a: Color, b: Color): Float {

@@ -12,12 +12,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import dev.errnolink.tsuzuki.designsystem.DetentSheet
 import dev.errnolink.tsuzuki.designsystem.SheetKind
-import dev.errnolink.tsuzuki.designsystem.PillButton
+import dev.errnolink.tsuzuki.designsystem.ConfirmButtons
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
+import dev.errnolink.tsuzuki.designsystem.LocalWindowWidthClass
+import dev.errnolink.tsuzuki.designsystem.WindowWidthClass
 import dev.errnolink.tsuzuki.ui.browse.ExtensionScreen
 import eu.kanade.presentation.components.AppBar
 import dev.errnolink.tsuzuki.ui.shell.TabContent
@@ -40,6 +43,9 @@ fun extensionsTab(
 
     val state by extensionsScreenModel.state.collectAsState()
     var privateExtensionToUninstall by remember { mutableStateOf<Extension?>(null) }
+    // With large text on a phone the page's name has no room beside three buttons ("Extensi…"): the 18+ toggle stands in the menu.
+    val toggle18Plus = stringResource(KMR.strings.action_toggle_nsfw_only)
+    val inMenu = LocalDensity.current.fontScale > 1.2f && LocalWindowWidthClass.current == WindowWidthClass.Compact
 
     return TabContent(
         titleRes = MR.strings.label_extensions,
@@ -47,8 +53,9 @@ fun extensionsTab(
         searchEnabled = true,
         actions = persistentListOf(
             // KMK -->
-            AppBar.Action(
-                title = stringResource(KMR.strings.action_toggle_nsfw_only),
+            if (inMenu) AppBar.OverflowAction(title = toggle18Plus, onClick = { extensionsScreenModel.toggleNsfwOnly() })
+            else AppBar.Action(
+                title = toggle18Plus,
                 icon = Icons.Outlined._18UpRating,
                 iconTint = if (state.nsfwOnly) MaterialTheme.colorScheme.error else LocalContentColor.current,
                 onClick = { extensionsScreenModel.toggleNsfwOnly() },
@@ -106,6 +113,7 @@ fun extensionsTab(
                 onUninstallExtension = { extensionsScreenModel.uninstallExtension(it) },
                 onUpdateExtension = extensionsScreenModel::updateExtension,
                 onRefresh = extensionsScreenModel::findAvailableExtensions,
+                onCancelRefresh = extensionsScreenModel::cancelRefresh,
             )
 
             privateExtensionToUninstall?.let { extension ->
@@ -131,14 +139,14 @@ private fun ExtensionUninstallConfirmation(
 ) {
     DetentSheet(true, stringResource(MR.strings.ext_confirm_remove), onDismissRequest, kind = SheetKind.Confirm) {
         TsuzukiText(stringResource(MR.strings.remove_private_extension_message, extensionName))
-        PillButton(
-            label = stringResource(MR.strings.ext_remove),
-            onClick = {
+        ConfirmButtons(
+            confirmLabel = stringResource(MR.strings.ext_remove),
+            onConfirm = {
                 onClickConfirm()
                 onDismissRequest()
             },
+            onCancel = onDismissRequest,
             destructive = true,
         )
-        PillButton(stringResource(MR.strings.action_cancel), onDismissRequest, prominent = false)
     }
 }

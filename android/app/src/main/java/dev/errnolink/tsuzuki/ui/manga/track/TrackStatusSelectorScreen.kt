@@ -25,7 +25,6 @@ import dev.errnolink.tsuzuki.designsystem.SheetKind
 import dev.errnolink.tsuzuki.designsystem.InsetGroupedList
 import dev.errnolink.tsuzuki.designsystem.PillButton
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
-import dev.errnolink.tsuzuki.ui.settings.GroupDivider
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.presentation.util.Screen
@@ -57,8 +56,7 @@ data class TrackStatusSelectorScreen(
         val selections = remember { screenModel.getSelections() }
         DetentSheet(true, stringResource(MR.strings.status), navigator::pop, kind = SheetKind.Picker) {
             InsetGroupedList {
-                selections.entries.forEachIndexed { index, (key, value) ->
-                    if (index > 0) GroupDivider()
+                selections.entries.forEach { (key, value) ->
                     Row(
                         Modifier.fillMaxWidth()
                             .heightIn(min = 44.dp)

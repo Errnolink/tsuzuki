@@ -1,6 +1,9 @@
 package eu.kanade.tachiyomi.data.track.bangumi
 
-import eu.kanade.tachiyomi.BuildConfig
+import dev.errnolink.tsuzuki.data.track.TrackerApps
+import dev.errnolink.tsuzuki.data.track.TrackerOwner
+import dev.errnolink.tsuzuki.data.track.TrackerPerson
+import dev.errnolink.tsuzuki.data.track.TrackerTokens
 import eu.kanade.tachiyomi.data.track.bangumi.dto.BGMOAuth
 import eu.kanade.tachiyomi.data.track.bangumi.dto.isExpired
 import kotlinx.serialization.json.Json
@@ -8,56 +11,37 @@ import okhttp3.Interceptor
 import okhttp3.Response
 import uy.kohesive.injekt.injectLazy
 
-class BangumiInterceptor(private val bangumi: Bangumi) : Interceptor {
+class BangumiInterceptor(bangumi: Bangumi) : Interceptor {
 
     private val json: Json by injectLazy()
 
-    /**
-     * OAuth object used for authenticated requests.
-     */
-    private var oauth: BGMOAuth? = bangumi.restoreToken()
+    private val tokens = TrackerTokens(
+        tracker = bangumi,
+        // A reader without a name of their own has their number as the name
+        owner = TrackerOwner(bangumi) { setOf(TrackerPerson.id(it), TrackerPerson.name(it)) },
+        app = { TrackerApps.current.bangumi },
+        load = bangumi::restoreToken,
+        save = bangumi::saveToken,
+        isExpired = BGMOAuth::isExpired,
+        refresh = { app, oauth -> BangumiApi.refreshTokenRequest(app, oauth.refreshToken!!) },
+        parse = { body, old ->
+            json.decodeFromString<BGMOAuth>(body).let { it.copy(refreshToken = it.refreshToken ?: old.refreshToken, userId = it.userId ?: old.userId, clientId = old.clientId) }
+        },
+    )
 
-    override fun intercept(chain: Interceptor.Chain): Response {
-        val originalRequest = chain.request()
-
-        var currAuth: BGMOAuth = oauth ?: throw Exception("Not authenticated with Bangumi")
-
-        if (currAuth.isExpired()) {
-            val response = chain.proceed(BangumiApi.refreshTokenRequest(currAuth.refreshToken!!))
-            if (response.isSuccessful) {
-                currAuth = json.decodeFromString<BGMOAuth>(response.body.string())
-                newAuth(currAuth)
-            } else {
-                response.close()
-            }
-        }
-
-        return originalRequest.newBuilder()
-            .header(
-                "User-Agent",
-                "Komikku v${BuildConfig.VERSION_NAME} (${BuildConfig.APPLICATION_ID})",
-            )
-            .apply {
-                addHeader("Authorization", "Bearer ${currAuth.accessToken}")
-            }
+    override fun intercept(chain: Interceptor.Chain): Response = tokens.proceed(chain) { request, oauth ->
+        request.newBuilder()
+            .addHeader("Authorization", "Bearer ${oauth.accessToken}")
+            .header("User-Agent", tokens.userAgent(oauth))
             .build()
-            .let(chain::proceed)
     }
 
-    fun newAuth(oauth: BGMOAuth?) {
-        this.oauth = if (oauth == null) {
-            null
-        } else {
-            BGMOAuth(
-                oauth.accessToken,
-                oauth.tokenType,
-                System.currentTimeMillis() / 1000,
-                oauth.expiresIn,
-                oauth.refreshToken,
-                this.oauth?.userId,
-            )
-        }
+    suspend fun <P> signIn(
+        token: suspend () -> BGMOAuth,
+        profile: suspend (BGMOAuth) -> P,
+        person: (P) -> TrackerPerson,
+        keep: (BGMOAuth, P) -> Unit,
+    ) = tokens.signIn(token, profile, person, keep)
 
-        bangumi.saveToken(oauth)
-    }
+    fun signOut(clear: () -> Unit) = tokens.signOut(clear)
 }

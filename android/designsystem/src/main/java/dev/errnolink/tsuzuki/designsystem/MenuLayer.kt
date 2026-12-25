@@ -63,6 +63,10 @@ internal class MenuLayerEntry(
     var content by mutableStateOf(content)
 }
 
+/** True while any in-window [MenuLayerOverlay] or [MenuLayerPopup] is open on the current window. */
+@Composable
+fun isMenuLayerOpen(): Boolean = LocalMenuLayer.current?.entries?.isNotEmpty() == true
+
 /** Hosts the in-window menus. Installed once by the outermost [TsuzukiTheme]; nested themes reuse it. */
 @Composable
 internal fun MenuLayerHost(content: @Composable () -> Unit) {
@@ -70,6 +74,12 @@ internal fun MenuLayerHost(content: @Composable () -> Unit) {
         content()
         return
     }
+    WindowMenuLayer(content)
+}
+
+/** The menu layer of a window of its own, such as a dialog that fills the screen, whose menus would else be popups. */
+@Composable
+fun WindowMenuLayer(content: @Composable () -> Unit) {
     val view = LocalView.current
     val state = remember(view) { MenuLayerState(view) }
     Box(Modifier.onGloballyPositioned { state.hostCoordinates = it }, propagateMinConstraints = true) {

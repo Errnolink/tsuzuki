@@ -64,13 +64,11 @@ class TsuzukiAppLanguageScreen : Screen() {
         ) {
             item(key = "app-language-list") {
                 InsetGroupedList {
-                    langs.forEachIndexed { index, language ->
+                    langs.forEach { language ->
                         val selected = currentLanguage == language.langTag
-                        if (index > 0) GroupDivider(LanguageFlagWidth)
                         GroupedRow(
                             title = language.displayName,
                             subtitle = language.localizedDisplayName,
-                            divider = false,
                             onClick = { currentLanguage = language.langTag },
                             leading = {
                                 val icon = getLanguageIconID(language.langTag) ?: R.drawable.globe

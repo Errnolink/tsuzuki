@@ -11,20 +11,23 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 
+import exh.source.isEhBasedSource
 import exh.util.DataSaver
 import exh.util.DataSaver.Companion.getImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.withIOContext
 import uy.kohesive.injekt.Injekt
@@ -48,12 +51,38 @@ internal class HttpPageLoader(
     // SY <--
 ) : PageLoader() {
 
+    companion object {
+        const val PRIORITY_LOOKAHEAD = 0
+        const val PRIORITY_NEAR = 1
+        const val PRIORITY_RETRY = 2
+        const val PRIORITY_CURRENT = 3
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
-     * A queue used to manage requests one by one while allowing priorities.
+     * Pages waiting for a worker, best first. [queued], [running] and [holds] belong together and
+     * are only touched under [lock]: a page is queued or running only while something holds it,
+     * except for a lookahead page that was already being fetched when its holder went away.
      */
     private val queue = PriorityBlockingQueue<PriorityPage>()
+    private val lock = Any()
+    private val taking = Mutex()
+    private val queued = HashMap<ReaderPage, PriorityPage>()
+    private val running = HashMap<ReaderPage, Job>()
+
+    /** Who wants a page and how badly. The keys of the inner map are a [loadPage] call or a [Hold]. */
+    private val holds = HashMap<ReaderPage, HashMap<Any, Int>>()
+
+    /** The page on screen: the last one asked for with [PRIORITY_CURRENT]. */
+    internal var shown: ReaderPage? = null
+        private set
+
+    /**
+     * The page on screen from when a worker has it until its download starts. [HostGate] lets one page start at a time,
+     * so a page ahead that got there first would hold it up.
+     */
+    private val aboutToStart = MutableStateFlow<ReaderPage?>(null)
 
     private val preloadSize = /* SY --> */ readerPreferences.preloadSize().get() // SY <--
 
@@ -68,13 +97,15 @@ internal class HttpPageLoader(
         repeat(readerPreferences.readerThreads().get()) {
             // EXH <--
             scope.launchIO {
-                flow {
-                    while (true) {
-                        emit(runInterruptible { queue.take() }.page)
+                while (true) {
+                    // One worker at a time, or a second one could begin the next page before this one has begun its own.
+                    val (page, job) = taking.withLock { claim(runInterruptible { queue.take() }) } ?: continue
+                    try {
+                        job.join()
+                    } finally {
+                        finished(page, job)
                     }
                 }
-                    .filter { it.status == Page.State.Queue }
-                    .collect(::internalLoadPage)
             }
             // EXH -->
         }
@@ -82,6 +113,109 @@ internal class HttpPageLoader(
     }
 
     override var isLocal: Boolean = false
+
+    /** Takes [entry] from the queue to a worker, or null when it was dropped or replaced meanwhile. */
+    private fun claim(entry: PriorityPage): Pair<ReaderPage, Job>? = synchronized(lock) {
+        val page = entry.page
+        if (queued[page] !== entry) return null
+        queued.remove(page)
+        if (page.status != Page.State.Queue) return null
+        if (page === shown) aboutToStart.value = page
+        val job = scope.launch { internalLoadPage(page) }
+        running[page] = job
+        page to job
+    }
+
+    private fun finished(page: ReaderPage, job: Job) = synchronized(lock) {
+        running.remove(page, job)
+        aboutToStart.compareAndSet(page, null)
+        if (page.status == Page.State.Queue) {
+            // Cancelled when nobody wanted it, but wanted again before the download had stopped.
+            schedule(page)
+        } else {
+            holds[page]?.let { held ->
+                Hold.entries.forEach(held::remove)
+                if (held.isEmpty()) holds.remove(page)
+            }
+        }
+    }
+
+    /** Puts [page] in the queue with the highest priority anyone holds it with, or takes it out. */
+    private fun schedule(page: ReaderPage) = synchronized(lock) {
+        val priority = holds[page]?.values?.maxOrNull()
+        val entry = queued[page]
+        if (priority != null && entry?.priority == priority) return@synchronized
+        if (entry != null) {
+            queued.remove(page)
+            queue.remove(entry)
+        }
+        if (priority == null || isRecycled || page in running || page.status != Page.State.Queue) return@synchronized
+        PriorityPage(page, priority).let {
+            queued[page] = it
+            queue.offer(it)
+        }
+    }
+
+    private fun hold(page: ReaderPage, holder: Any, priority: Int) = synchronized(lock) {
+        if (isRecycled) return@synchronized
+        val held = holds.getOrPut(page) { HashMap() }
+        held[holder] = maxOf(priority, held[holder] ?: priority)
+        schedule(page)
+    }
+
+    /**
+     * Ends the hold of [holder] on [page]. A page nobody else holds leaves the queue. If it is
+     * already being fetched, it is stopped only with [stopRunning].
+     */
+    private fun release(page: ReaderPage, holder: Any, stopRunning: Boolean) = synchronized(lock) {
+        val held = holds[page] ?: return@synchronized
+        if (held.remove(holder) == null) return@synchronized
+        if (held.isEmpty()) {
+            holds.remove(page)
+            if (stopRunning) running[page]?.cancel()
+        }
+        schedule(page)
+    }
+
+    /** Fetches that lost their holder and are not near the page on screen would only take its place in line. */
+    private fun stopScrolledPast() = synchronized(lock) {
+        val page = shown ?: return@synchronized
+        val near = (page.index - 1)..(page.index + maxOf(1, preloadSize))
+        running.forEach { (other, job) ->
+            if (other !in holds && other.index !in near) job.cancel()
+        }
+    }
+
+    internal fun queuedCount(): Int = synchronized(lock) { queued.size }
+
+    override fun prefetchInitialPage(page: ReaderPage) {
+        if (isRecycled || !PagePreloadPolicy.mayLoad(page.index, previewPages.value)) return
+        if (page.status == Page.State.Queue) hold(page, Hold.INITIAL, PRIORITY_CURRENT)
+        lookahead(page).forEach { hold(it, Hold.INITIAL, PRIORITY_LOOKAHEAD) }
+    }
+
+    override fun resumePrefetch() {
+        chapter.pages?.let(::holdAggressively)
+    }
+
+    override fun cancelPrefetch() = synchronized(lock) {
+        holds.keys.toList().forEach { page ->
+            release(page, Hold.INITIAL, stopRunning = true)
+            release(page, Hold.AGGRESSIVE, stopRunning = true)
+        }
+        // Lookahead pages still being fetched after the page before them was done.
+        running.forEach { (page, job) -> if (page !in holds) job.cancel() }
+    }
+
+    private fun holdAggressively(pages: List<ReaderPage>) {
+        if (!readerPreferences.aggressivePageLoading().get()) return
+        synchronized(lock) {
+            pages.forEach {
+                // A page whose cancelled download is still stopping goes back to the queue once it has.
+                if (it.status == Page.State.Queue || it in running) hold(it, Hold.AGGRESSIVE, PRIORITY_LOOKAHEAD)
+            }
+        }
+    }
 
     /**
      * Returns the page list for a chapter. It tries to return the page list from the local cache,
@@ -101,13 +235,7 @@ internal class HttpPageLoader(
             // Don't trust sources and use our own indexing
             ReaderPage(index, page.url, page.imageUrl)
         }
-        if (readerPreferences.aggressivePageLoading().get()) {
-            rp.forEach {
-                if (it.status == Page.State.Queue) {
-                    queue.offer(PriorityPage(it, 0))
-                }
-            }
-        }
+        holdAggressively(rp)
         return rp
         // SY <--
     }
@@ -115,7 +243,9 @@ internal class HttpPageLoader(
     /**
      * Loads a page through the queue. Handles re-enqueueing pages if they were evicted from the cache.
      */
-    override suspend fun loadPage(page: ReaderPage) = withIOContext {
+    override suspend fun loadPage(page: ReaderPage) = loadPage(page, PRIORITY_NEAR)
+
+    override suspend fun loadPage(page: ReaderPage, priority: Int) = withIOContext {
         previewPages.first { PagePreloadPolicy.mayLoad(page.index, it) }
         val imageUrl = page.imageUrl
 
@@ -129,21 +259,31 @@ internal class HttpPageLoader(
             page.status = Page.State.Queue
         }
 
-        val queuedPages = mutableListOf<PriorityPage>()
-        if (page.status == Page.State.Queue) {
-            queuedPages += PriorityPage(page, 1).also { queue.offer(it) }
-        }
-        queuedPages += preloadNextPages(page, preloadSize)
-
-        suspendCancellableCoroutine<Nothing> { continuation ->
-            continuation.invokeOnCancellation {
-                queuedPages.forEach {
-                    if (it.page.status == Page.State.Queue) {
-                        queue.remove(it)
-                    }
-                }
+        val holder = Any()
+        val ahead = if (priority >= PRIORITY_CURRENT) lookahead(page) else emptyList()
+        if (priority >= PRIORITY_CURRENT) synchronized(lock) { shown = page }
+        try {
+            hold(page, holder, priority)
+            ahead.forEach { hold(it, holder, PRIORITY_LOOKAHEAD) }
+            if (priority >= PRIORITY_CURRENT) {
+                // After the holds above, so nothing this call needs is dropped with it.
+                dropInitialPrefetch()
+                stopScrolledPast()
             }
+            awaitCancellation()
+        } finally {
+            // A page that was scrolled past stops here, so its worker and HostGate permit are free
+            // for the page now on screen. Lookahead pages that already started may finish.
+            release(page, holder, stopRunning = true)
+            ahead.forEach { release(it, holder, stopRunning = false) }
+            // After a jump the new page often asks before this call has ended, while these were still held.
+            stopScrolledPast()
         }
+    }
+
+    /** The reader has asked for a page itself, so the guess made while it opened is not needed. */
+    private fun dropInitialPrefetch() = synchronized(lock) {
+        holds.keys.toList().forEach { release(it, Hold.INITIAL, stopRunning = false) }
     }
 
     /**
@@ -154,17 +294,28 @@ internal class HttpPageLoader(
             page.status = Page.State.Queue
         }
 
+        // EXH -->
+        // Grab a new image URL on EXH sources
+        if (source.isEhBasedSource()) {
+            page.imageUrl = null
+        }
+        // EXH <--
         if (readerPreferences.readerInstantRetry().get()) {
             boostPage(page)
         } else {
-            queue.offer(PriorityPage(page, 2))
+            hold(page, Hold.MANUAL, PRIORITY_RETRY)
         }
     }
 
     override fun recycle() {
         super.recycle()
         scope.cancel()
-        queue.clear()
+        synchronized(lock) {
+            queued.clear()
+            queue.clear()
+            running.clear()
+            holds.clear()
+        }
 
         // Cache current page list progress for online chapters to allow a faster reopen
         chapter.pages?.let { pages ->
@@ -182,25 +333,13 @@ internal class HttpPageLoader(
         }
     }
 
-    /**
-     * Preloads the given [amount] of pages after the [currentPage] with a lower priority.
-     *
-     * @return a list of [PriorityPage] that were added to the [queue]
-     */
-    private fun preloadNextPages(currentPage: ReaderPage, amount: Int): List<PriorityPage> {
-        val pageIndex = currentPage.index
+    /** The pages after [currentPage] that are to be fetched ahead and still have to be. */
+    private fun lookahead(currentPage: ReaderPage): List<ReaderPage> {
         val pages = currentPage.chapter.pages ?: return emptyList()
-        if (pageIndex == pages.lastIndex) return emptyList()
-
-        return PagePreloadPolicy.lookahead(pageIndex, amount, pages.size, previewPages.value)
+        if (currentPage.index == pages.lastIndex) return emptyList()
+        return PagePreloadPolicy.lookahead(currentPage.index, preloadSize, pages.size, previewPages.value)
             .map { pages[it] }
-            .mapNotNull {
-                if (it.status == Page.State.Queue) {
-                    PriorityPage(it, 0).apply { queue.offer(this) }
-                } else {
-                    null
-                }
-            }
+            .filter { it.status == Page.State.Queue }
     }
 
     /**
@@ -219,30 +358,37 @@ internal class HttpPageLoader(
 
             if (!chapterCache.isImageInCache(imageUrl)) {
                 page.status = Page.State.DownloadImage
-                val imageResponse = HostGate.pages.pass(imageUrl) { source.getImage(page, dataSaver) }
+                aboutToStart.first { it == null || it === page }
+                val imageResponse = HostGate.pages.pass(imageUrl) {
+                    aboutToStart.compareAndSet(page, null)
+                    source.getImage(page, dataSaver)
+                }
                 chapterCache.putImageToCache(imageUrl, imageResponse)
             }
 
             page.stream = { chapterCache.getImageFile(imageUrl).inputStream() }
             page.status = Page.State.Ready
+        } catch (e: CancellationException) {
+            if (page.status != Page.State.Ready) {
+                page.status = Page.State.Queue
+            }
+            throw e
         } catch (e: Throwable) {
             page.status = Page.State.Error(e)
-            if (e is CancellationException) {
-                throw e
-            }
         }
     }
 
     // EXH -->
     fun boostPage(page: ReaderPage) {
         if (page.status == Page.State.Queue) {
-            scope.launchIO {
-                loadPage(page)
-            }
+            hold(page, Hold.MANUAL, PRIORITY_CURRENT)
         }
     }
     // EXH <--
 }
+
+/** Reasons to fetch a page that no [HttpPageLoader.loadPage] call is waiting for. */
+private enum class Hold { INITIAL, AGGRESSIVE, MANUAL }
 
 /**
  * Data class used to keep ordering of pages in order to maintain priority.
@@ -260,6 +406,12 @@ private class PriorityPage(
 
     override fun compareTo(other: PriorityPage): Int {
         val p = other.priority.compareTo(priority)
-        return if (p != 0) p else identifier.compareTo(other.identifier)
+        if (p != 0) return p
+        // The last page to become current is the one on screen; all others go in reading order.
+        return if (priority == HttpPageLoader.PRIORITY_CURRENT) {
+            other.identifier.compareTo(identifier)
+        } else {
+            identifier.compareTo(other.identifier)
+        }
     }
 }

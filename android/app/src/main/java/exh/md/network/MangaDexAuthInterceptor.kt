@@ -8,6 +8,7 @@ import eu.kanade.tachiyomi.data.track.myanimelist.dto.MALOAuth
 import eu.kanade.tachiyomi.network.parseAs
 import exh.md.utils.MdUtil
 import exh.util.nullIfBlank
+import kotlinx.serialization.SerializationException
 import okhttp3.Interceptor
 import okhttp3.Response
 import java.io.IOException
@@ -105,6 +106,10 @@ class MangaDexAuthInterceptor(
                     }
                 }
             } catch (_: IOException) {
+            } catch (_: SerializationException) {
+                // Tsuzuki: its text quotes the answer, tokens included. The refresh token may be used up, so it is not sent again
+                lastRefreshAt = System.currentTimeMillis()
+                throw IOException("MangaDex sent a token answer the app cannot read; sign-in has been preserved")
             }
             if (attempt < MAX_REFRESH_ATTEMPTS - 1) {
                 try {

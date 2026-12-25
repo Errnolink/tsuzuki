@@ -20,6 +20,7 @@ import eu.kanade.tachiyomi.data.download.Downloader
 import eu.kanade.tachiyomi.data.notification.NotificationHandler
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
+import dev.errnolink.tsuzuki.data.library.UpdatedChapterTargets
 import eu.kanade.tachiyomi.source.UnmeteredSource
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.util.lang.chop
@@ -52,6 +53,8 @@ class LibraryUpdateNotifier(
     // KMK -->
     private val libraryUpdateStatus: LibraryUpdateStatus = Injekt.get()
     // KMK <--
+
+    private val progressNoticeLimiter = ProgressNoticeLimiter()
 
     private val percentFormatter = NumberFormat.getPercentInstance().apply {
         roundingMode = RoundingMode.DOWN
@@ -95,27 +98,35 @@ class LibraryUpdateNotifier(
      * @param total the total progress.
      */
     suspend fun showProgressNotification(manga: List<Manga>, current: Int, total: Int) {
+        // Keep the banner's state current for every title, but do not ask Android to rebuild
+        // the same progress notification more than once a second. The limiter keeps the
+        // newest pending title so the next notice never reports stale progress.
+        libraryUpdateStatus.updateProgress(current.toFloat() / total)
+        libraryUpdateStatus.count(current, total)
+        val notice = progressNoticeLimiter.offer(
+            manga = manga,
+            current = current,
+            total = total,
+            now = android.os.SystemClock.elapsedRealtime(),
+        ) ?: return
+
         progressNotificationBuilder
             .setContentTitle(
                 context.stringResource(
                     MR.strings.notification_updating_progress,
-                    percentFormatter.format(current.toFloat() / total),
+                    percentFormatter.format(notice.current.toFloat() / notice.total),
                 ),
             )
 
-        // KMK -->
-        libraryUpdateStatus.updateProgress(current.toFloat() / total)
-        // KMK <--
-
         if (!securityPreferences.hideNotificationContent().get()) {
-            val updatingText = manga.joinToString("\n") { it.title.chop(40) }
+            val updatingText = notice.manga.joinToString("\n") { it.title.chop(40) }
             progressNotificationBuilder.setStyle(NotificationCompat.BigTextStyle().bigText(updatingText))
         }
 
         context.notify(
             Notifications.ID_LIBRARY_PROGRESS,
             progressNotificationBuilder
-                .setProgress(total, current, false)
+                .setProgress(notice.total, notice.current, false)
                 .build(),
         )
     }
@@ -267,6 +278,7 @@ class LibraryUpdateNotifier(
             setContentIntent(NotificationReceiver.openChapterPendingActivity(context, manga, chapters.first()))
             setAutoCancel(true)
 
+            val targets = UpdatedChapterTargets(chapters)
             // Mark chapters as read action
             addAction(
                 R.drawable.ic_done_24dp,
@@ -274,7 +286,7 @@ class LibraryUpdateNotifier(
                 NotificationReceiver.markAsReadPendingBroadcast(
                     context,
                     manga,
-                    chapters,
+                    targets,
                     Notifications.ID_NEW_CHAPTERS,
                 ),
             )
@@ -297,7 +309,7 @@ class LibraryUpdateNotifier(
                     NotificationReceiver.downloadChaptersPendingBroadcast(
                         context,
                         manga,
-                        chapters,
+                        targets,
                         Notifications.ID_NEW_CHAPTERS,
                     ),
                 )
@@ -309,6 +321,7 @@ class LibraryUpdateNotifier(
      * Cancels the progress notification.
      */
     fun cancelProgressNotification() {
+        progressNoticeLimiter.clear()
         context.cancelNotification(Notifications.ID_LIBRARY_PROGRESS)
     }
 

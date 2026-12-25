@@ -1,5 +1,6 @@
 package exh.md.network
 
+import dev.errnolink.tsuzuki.data.track.readingToken
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.tachiyomi.data.track.mdlist.MdList
 import eu.kanade.tachiyomi.data.track.myanimelist.dto.MALOAuth
@@ -39,7 +40,7 @@ class MangaDexLoginHelper(
             val data = with(MdUtil.jsonParser) {
                 client.newCall(
                     POST(MdApi.baseAuthUrl + MdApi.token, headers = headers, body = loginFormBody),
-                ).awaitSuccess().parseAs<MALOAuth>()
+                ).awaitSuccess().let { readingToken { it.parseAs<MALOAuth>() } }
             }
             mangaDexAuthInterceptor.setAuth(data)
         }.exceptionOrNull()

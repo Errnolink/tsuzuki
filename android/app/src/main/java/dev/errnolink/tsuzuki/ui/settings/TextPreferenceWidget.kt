@@ -8,7 +8,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.unit.dp
 import dev.errnolink.tsuzuki.designsystem.GroupedRow
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 
@@ -22,7 +21,6 @@ fun TextPreferenceWidget(
     iconTint: Color? = null,
     widget: @Composable (() -> Unit)? = null,
     onPreferenceClick: (() -> Unit)? = null,
-    divider: Boolean = true,
 ) {
     val subtitleText = when (subtitle) {
         null -> null
@@ -33,7 +31,6 @@ fun TextPreferenceWidget(
         title = title.orEmpty(),
         modifier = modifier.preferenceHighlight(),
         subtitle = subtitleText,
-        divider = divider,
         enabled = onPreferenceClick != null,
         leading = icon?.let {
             {

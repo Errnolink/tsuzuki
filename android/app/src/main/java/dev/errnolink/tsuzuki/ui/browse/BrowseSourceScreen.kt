@@ -1,5 +1,7 @@
 package dev.errnolink.tsuzuki.ui.browse
 
+import dev.errnolink.tsuzuki.designsystem.TsuzukiLayout
+import dev.errnolink.tsuzuki.ui.shell.CoverChoice
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,12 +23,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -41,6 +47,8 @@ import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.designsystem.selectionFill
 import dev.errnolink.tsuzuki.designsystem.TsuzukiCorners
+import dev.errnolink.tsuzuki.ui.library.levelled
+import dev.errnolink.tsuzuki.ui.library.listColumns
 import dev.errnolink.tsuzuki.ui.shell.ShellError
 import dev.errnolink.tsuzuki.designsystem.ToastAction
 import dev.errnolink.tsuzuki.designsystem.ToastHostState
@@ -50,10 +58,18 @@ import dev.errnolink.tsuzuki.ui.shell.ShellCover
 import dev.errnolink.tsuzuki.ui.shell.ShellEmpty
 import dev.errnolink.tsuzuki.ui.shell.ShellList
 import dev.errnolink.tsuzuki.ui.shell.ShellMangaTile
+import dev.errnolink.tsuzuki.ui.shell.PullLoad
 import dev.errnolink.tsuzuki.ui.shell.ShellRefresh
+import dev.errnolink.tsuzuki.ui.shell.sourceWords
+import dev.errnolink.tsuzuki.ui.shell.words
+import dev.errnolink.tsuzuki.ui.shell.fitsWide
+import dev.errnolink.tsuzuki.ui.shell.tabPageWidth
+import dev.errnolink.tsuzuki.data.library.MissReason
+import eu.kanade.tachiyomi.util.system.isOnline
 import dev.errnolink.tsuzuki.ui.shell.SourceAppendSkeleton
 import eu.kanade.presentation.util.formattedMessage
 import eu.kanade.tachiyomi.source.Source
+import exh.metadata.metadata.EHentaiSearchMetadata
 import exh.metadata.metadata.RaisedSearchMetadata
 import tachiyomi.data.source.NoResultsException
 import tachiyomi.domain.storage.service.StorageManager
@@ -71,6 +87,17 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import tachiyomi.core.common.storage.displayablePath
 
+/** Nothing found is no failure, and the page says it. */
+@Composable
+private fun LoadState.pullLoad(source: String): PullLoad = when (this) {
+    is LoadState.Loading -> PullLoad.Working
+    is LoadState.NotLoading -> PullLoad.Idle
+    is LoadState.Error -> {
+        val reason = MissReason.of(error, LocalContext.current.isOnline()).words(source.ifEmpty { null })
+        if (error is NoResultsException) PullLoad.Idle else PullLoad.Failed(reason)
+    }
+}
+
 @Composable
 fun BrowseSourceContent(
     source: Source?,
@@ -86,13 +113,21 @@ fun BrowseSourceContent(
     onMangaClick: (Manga) -> Unit,
     onMangaLongClick: (Manga) -> Unit,
     selection: List<Manga>,
+    selecting: Boolean = selection.isNotEmpty(),
+    listingHeader: (@Composable () -> Unit)? = null,
+    /** A row with the facts of each gallery, in place of [displayMode]. */
+    galleryRows: Boolean = false,
 ) {
     val context = LocalContext.current
     val selectedIds = remember(selection) { selection.mapTo(HashSet()) { it.id } }
-    val selectionMode = selection.isNotEmpty()
     val error = (mangaList.loadState.refresh as? LoadState.Error) ?: (mangaList.loadState.append as? LoadState.Error)
+    // A pull that fails says so in the gap it opened.
+    var pulled by remember { mutableStateOf(false) }
+    LaunchedEffect(mangaList.loadState.refresh) { if (mangaList.loadState.refresh is LoadState.NotLoading) pulled = false }
     LaunchedEffect(error) {
-        if (error != null && mangaList.itemCount > 0) {
+        if (error != null && error === mangaList.loadState.refresh && pulled) {
+            pulled = false
+        } else if (error != null && mangaList.itemCount > 0) {
             toasts.show(
                 with(context) { error.error.formattedMessage },
                 action = ToastAction(context.stringResource(MR.strings.action_retry)) { mangaList.retry() },
@@ -100,31 +135,50 @@ fun BrowseSourceContent(
         }
     }
 
-    val cells = remember(columns, displayMode) {
-        if (displayMode == LibraryDisplayMode.List) StaggeredGridCells.Fixed(1)
+    val rowColumns = if (galleryRows && fitsWide()) listColumns(tabPageWidth().value, LocalDensity.current.fontScale) else 1
+    val gridEdge = if (galleryRows || displayMode == LibraryDisplayMode.List) TsuzukiTheme.spacing.gutter else TsuzukiLayout.gridEdge
+    val cells = remember(columns, displayMode, galleryRows, rowColumns) {
+        if (galleryRows) StaggeredGridCells.Fixed(rowColumns)
+        else if (displayMode == LibraryDisplayMode.List) StaggeredGridCells.Fixed(1)
         else object : StaggeredGridCells {
             override fun Density.calculateCrossAxisCellSizes(availableSize: Int, spacing: Int): IntArray =
-                with(columns) { calculateCrossAxisCellSizes(availableSize, spacing) }.toIntArray()
+                with(columns) { calculateCrossAxisCellSizes(availableSize, spacing) }.toIntArray().levelled()
         }
     }
     val listingCache = remember { uy.kohesive.injekt.Injekt.get<dev.errnolink.tsuzuki.data.listing.ListingCache>() }
-    ShellRefresh(mangaList.loadState.refresh is LoadState.Loading, selection.isEmpty(), {
-        source?.let { listingCache.forget(it.id) }
-        mangaList.refresh()
-    }) {
+    val gridState = rememberLazyStaggeredGridState()
+    val name = source?.name.orEmpty()
+    ShellRefresh(
+        load = mangaList.loadState.refresh.pullLoad(name),
+        words = sourceWords(name),
+        list = gridState,
+        onRefresh = {
+            pulled = true
+            source?.let { listingCache.forget(it.id) }
+            mangaList.refresh()
+        },
+        enabled = !selecting,
+        top = contentPadding.calculateTopPadding() - 8.dp,
+    ) {
         LazyVerticalStaggeredGrid(
+            state = gridState,
             flingBehavior = dev.errnolink.tsuzuki.designsystem.tsuzukiFlingBehavior(),
             columns = cells,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 20.dp,
-                end = 20.dp,
+                start = gridEdge,
+                end = gridEdge,
                 top = contentPadding.calculateTopPadding(),
                 bottom = contentPadding.calculateBottomPadding(),
             ),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalItemSpacing = 20.dp,
+            horizontalArrangement = Arrangement.spacedBy(if (galleryRows) 28.dp else TsuzukiLayout.gridColumnGap),
+            verticalItemSpacing = if (galleryRows) 14.dp else TsuzukiLayout.gridRowGap,
         ) {
+            if (listingHeader != null) {
+                item("source-listing-header", span = StaggeredGridItemSpan.FullLine) {
+                    listingHeader()
+                }
+            }
             if (mangaList.itemCount == 0) {
                 if (mangaList.loadState.refresh is LoadState.Loading) {
                     items(
@@ -132,7 +186,7 @@ fun BrowseSourceContent(
                         key = { "browse-skeleton-$it" },
                         contentType = { "manga-skeleton" },
                     ) { index ->
-                        MangaCellSkeleton(displayMode, index)
+                        if (galleryRows) GalleryRowSkeleton(index) else MangaCellSkeleton(displayMode, index)
                     }
                 } else {
                     item("source-status", span = StaggeredGridItemSpan.FullLine) {
@@ -181,6 +235,10 @@ fun BrowseSourceContent(
                 val pair by entry.collectAsState()
                 val manga = pair.first
                 val selected = manga.id in selectedIds
+                if (galleryRows) {
+                    GalleryRow(manga, pair.second as? EHentaiSearchMetadata, selected, selecting, { onMangaClick(manga) }, { onMangaLongClick(manga) })
+                    return@items
+                }
                 val colors = TsuzukiTheme.colors
                 Column(Modifier.combinedClickable(onClick = { onMangaClick(manga) }, onLongClick = { onMangaLongClick(manga) })) {
                     when (displayMode) {
@@ -188,24 +246,18 @@ fun BrowseSourceContent(
                             Modifier.clip(RoundedCornerShape(TsuzukiCorners.field))
                                 .background(colors.grouped, RoundedCornerShape(TsuzukiCorners.field))
                                 .selectionFill(selected)
-                                .padding(12.dp),
+                                .padding(6.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (selectionMode) {
+                            if (selecting) {
                                 SelectionMark(selected, Modifier.size(24.dp))
                             }
-                            ShellCover(manga.asMangaCover(), manga.title, Modifier.width(48.dp), fixedRatio = 2f / 3f, hero = false)
+                            ShellCover(manga.asMangaCover(), manga.title, Modifier.width(TsuzukiLayout.rowCover), fixedRatio = 2f / 3f, hero = false)
                             TsuzukiText(manga.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         LibraryDisplayMode.CoverOnlyGrid -> Box {
                             ShellCover(manga.asMangaCover(), manga.title)
-                            if (selectionMode) {
-                                SelectionMark(
-                                    selected = selected,
-                                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
-                                )
-                            }
                             if (manga.favorite) {
                                 Box(
                                     Modifier.align(Alignment.TopEnd).padding(7.dp).size(24.dp)
@@ -215,8 +267,9 @@ fun BrowseSourceContent(
                                     Icon(TsuzukiIcons.Heart, "In library", Modifier.size(14.dp), tint = colors.accent)
                                 }
                             }
+                            CoverChoice(selecting, selected)
                         }
-                        else -> ShellMangaTile(manga, selected)
+                        else -> ShellMangaTile(manga, selected, selecting)
                     }
                 }
             }

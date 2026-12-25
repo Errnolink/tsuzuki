@@ -4,6 +4,7 @@ package dev.errnolink.tsuzuki.mangadex.backup
 import eu.kanade.tachiyomi.data.backup.models.BackupChapter
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.models.BackupMergedMangaReference
+import exh.source.MANGADEX_IDS
 import exh.source.MERGED_SOURCE_ID
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -72,7 +73,7 @@ object NekoBackupMapper {
 
     fun migrate(mangas: List<BackupManga>, sources: List<SourceIdentity>): Result {
         val warnings = mutableListOf<String>()
-        val result = mangas.flatMap { manga ->
+        val result = mangas.map { withPlainUrls(it) }.flatMap { manga ->
             val merges = manga.mergeMangaList.ifEmpty {
                 manga.mergedMangaUrl?.takeIf(String::isNotBlank)?.let {
                     listOf(BackupMergeManga(it, manga.title, manga.mergedMangaImageUrl.orEmpty(), 0))
@@ -154,6 +155,35 @@ object NekoBackupMapper {
         }
         return Result(result, warnings)
     }
+
+    /**
+     * Neko 2.4 to 2.5.2 stored MangaDex titles as "/manga/<uuid>/". The app looks a title up by its exact address and
+     * writes it without the slash, so such a title was added a second time, without its progress.
+     */
+    private fun withPlainUrls(manga: BackupManga, kept: Set<Pair<Long, String>> = emptySet()): BackupManga {
+        fun plain(source: Long, url: String) = if (source to url in kept) url else plainUrl(source, url)
+        val url = plain(manga.source, manga.url)
+        val references = manga.mergedMangaReferences.map { reference ->
+            val plain = plain(reference.mangaSourceId, reference.mangaUrl)
+            if (plain == reference.mangaUrl) reference else reference.copy(mangaUrl = plain)
+        }
+        if (url == manga.url && references == manga.mergedMangaReferences) return manga
+        return manga.copy(url = url, mergedMangaReferences = references)
+    }
+
+    /**
+     * The titles of a synced file as this device names them, so that they meet its own. An address that this device
+     * still has with the slash, because the reader used both copies, stays as it is.
+     */
+    fun withPlainUrls(remote: List<BackupManga>, local: List<BackupManga>): List<BackupManga> {
+        val kept = local.mapNotNullTo(hashSetOf()) { manga ->
+            (manga.source to manga.url).takeIf { plainUrl(manga.source, manga.url) != manga.url }
+        }
+        return remote.map { withPlainUrls(it, kept) }
+    }
+
+    private fun plainUrl(source: Long, url: String) =
+        if (source in MANGADEX_IDS && url.startsWith("/manga/")) url.trimEnd('/') else url
 
     private fun normalize(value: String) = value.lowercase().filter(Char::isLetterOrDigit)
     private fun host(url: String): String? = runCatching { URI(url).host?.lowercase() }.getOrNull()

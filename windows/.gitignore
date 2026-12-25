@@ -7,3 +7,6 @@ publish/
 Releases/
 TestResults/
 __pycache__/
+.verification/**/*.png
+.verification/**/*.mp4
+.verification/**/*.log

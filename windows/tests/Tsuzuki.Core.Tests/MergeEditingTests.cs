@@ -8,7 +8,11 @@ using BackupMessage = Tsuzuki.Core.Proto.Backup;
 
 namespace Tsuzuki.Core.Tests;
 
-public class MergeEditingTests : IDisposable
+public sealed class MergeEditingTests() : MergeEditingCases(true);
+
+public sealed class MergeEditingOldFormTests() : MergeEditingCases(false);
+
+public abstract class MergeEditingCases : IDisposable
 {
     private const long MangaDex = 2499283573021220255;
     private const long WeebCentral = 2131019126180322627;
@@ -18,9 +22,9 @@ public class MergeEditingTests : IDisposable
     private readonly SqliteLibraryStore _store;
     private readonly SqliteMergeEditor _merges;
 
-    public MergeEditingTests()
+    protected MergeEditingCases(bool on)
     {
-        (_db, _store) = TestLib.NewLibrary();
+        (_db, _store) = TestLib.NewLibrary(on);
         _merges = new SqliteMergeEditor(_db, _store);
     }
 
@@ -49,6 +53,8 @@ public class MergeEditingTests : IDisposable
     private async Task<BackupMessage> PhoneDelta(long cursor) =>
         TestLib.BackupOf(await new SyncEngine(_db, _store).Merge("phone", "Phone", new BackupMessage(), cursor, false, Array.Empty<long>()));
 
+    private static bool Favourite(BackupManga manga) => !manga.HasFavorite || manga.Favorite;
+
     private static List<(long Source, string Url, bool Info, bool Updates, int Sort, int Priority, bool Download, string MergeUrl)> Refs(BackupManga parent) =>
         parent.MergedMangaReferences
             .Select(r => (r.MangaSourceId, r.MangaUrl, r.IsInfoManga, r.GetChapterUpdates, r.ChapterSortMode, r.ChapterPriority, r.DownloadChapters, r.MergeUrl))
@@ -67,7 +73,7 @@ public class MergeEditingTests : IDisposable
         var delta = await PhoneDelta(cursor);
 
         var parent = TestLib.FindManga(delta, Merged, "/manga/x");
-        Assert.True(parent.Favorite);
+        Assert.True(Favourite(parent));
         Assert.Equal("Original", parent.Title);
         Assert.Equal("Original blurb", parent.Description);
         Assert.Empty(parent.Chapters);
@@ -81,7 +87,7 @@ public class MergeEditingTests : IDisposable
             },
             Refs(parent));
         var child = TestLib.FindManga(delta, WeebCentral, "/series/y");
-        Assert.False(child.Favorite);
+        Assert.False(Favourite(child));
         Assert.Equal(new[] { "/series/y/1" }, child.Chapters.Select(c => c.Url));
         var entry = Assert.Single(await _store.GetLibraryAsync());
         Assert.Equal(parentId, entry.MangaId);
@@ -134,6 +140,7 @@ public class MergeEditingTests : IDisposable
 
         Assert.Equal(parentId, await _merges.MergeAsync(parentId, third));
         await _merges.RemoveAsync(parentId, new MergedRef(MangaDex, "/manga/x", true, 0));
+        parentId = await new MergeStore(_db, _store).TitleLeftByAsync(parentId);
 
         var parent = await _store.GetMangaAsync(parentId);
         var children = parent!.MergedRefs.Where(r => r.Source != Merged).ToList();
@@ -165,10 +172,10 @@ public class MergeEditingTests : IDisposable
             + (await _store.GetChaptersAsync(library.Single(e => e.Title == "Candidate").MangaId)).Count);
         var delta = await PhoneDelta(cursor);
         var parent = TestLib.FindManga(delta, Merged, "/manga/x");
-        Assert.False(parent.Favorite);
+        Assert.False(Favourite(parent));
         Assert.Empty(parent.MergedMangaReferences);
         Assert.True(parent.Version > mergedVersion);
-        Assert.True(TestLib.FindManga(delta, WeebCentral, "/series/y").Favorite);
+        Assert.True(Favourite(TestLib.FindManga(delta, WeebCentral, "/series/y")));
     }
 
     [Fact]

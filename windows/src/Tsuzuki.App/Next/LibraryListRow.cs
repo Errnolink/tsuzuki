@@ -24,13 +24,25 @@ public sealed partial class LibraryListRow : Button
     private string nextKey = string.Empty;
     private bool selectionActive;
 
+    private static readonly int[] Droppable = [2, 3, 6];
+
+    public static void Fit(Grid grid) => Design.ColumnFit.Apply(grid, Tz.Layout.ListColumns, Droppable, App.MainWindow.Shell.Tight);
+
+    public void Fit()
+    {
+        if (Content is Grid grid)
+        {
+            Fit(grid);
+        }
+    }
+
     public static void Columns(Grid grid)
     {
-        foreach (var width in new[] { new GridLength(56), new GridLength(1, GridUnitType.Star), new GridLength(150), new GridLength(80), new GridLength(130), new GridLength(170), new GridLength(170) })
+        foreach (var width in Tz.Layout.ListColumns)
         {
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = Design.ColumnFit.Length(width) });
         }
-        grid.ColumnSpacing = 12;
+        grid.ColumnSpacing = Tz.Space.Medium;
     }
 
     public LibraryListRow()
@@ -53,29 +65,29 @@ public sealed partial class LibraryListRow : Button
             </Style>
             """);
 
-        cover = new CoverImage { DecodeWidth = 96 };
+        cover = new CoverImage { DecodeWidth = 96, Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform };
         coverFrame = new Border
         {
-            Width = 40,
-            Height = 60,
-            CornerRadius = new CornerRadius(4),
+            Width = Tz.Layout.MiniCover,
+            Height = Tz.Layout.MiniCoverHeight,
+            CornerRadius = Design.Tz.Radius("TzCoverRadiusSmall"),
             BorderBrush = LibraryActions.Brush("CardStrokeColorDefaultBrush"),
-            BorderThickness = new Thickness(1),
+            BorderThickness = new Thickness(Tz.Space.Hairline),
             Child = cover,
             HorizontalAlignment = HorizontalAlignment.Left,
         };
-        title = Text("BodyStrongTextBlockStyle", primary: true);
-        source = Text("BodyTextBlockStyle", primary: false);
-        unread = Text("BodyTextBlockStyle", primary: true);
-        lastRead = Text("BodyTextBlockStyle", primary: false);
-        next = Text("BodyTextBlockStyle", primary: false);
-        progress = new ProgressBar { Minimum = 0, Maximum = 1, Width = 96, VerticalAlignment = VerticalAlignment.Center };
-        progressText = Text("CaptionTextBlockStyle", primary: false);
-        var progressCell = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        title = Text("TzBodyStrong", primary: true);
+        source = Text("TzBody", primary: false);
+        unread = Text("TzBody", primary: true);
+        lastRead = Text("TzBody", primary: false);
+        next = Text("TzBody", primary: false);
+        progress = new ProgressBar { Minimum = 0, Maximum = 1, Width = Tz.Measure.Tiny, VerticalAlignment = VerticalAlignment.Center };
+        progressText = Text("TzCaption", primary: false);
+        var progressCell = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tz.Space.Small, VerticalAlignment = VerticalAlignment.Center };
         progressCell.Children.Add(progress);
         progressCell.Children.Add(progressText);
 
-        var grid = new Grid { Padding = new Thickness(8, 6, 8, 6) };
+        var grid = new Grid { Padding = new Thickness(Tz.Space.Small, Tz.Space.Compact, Tz.Space.Small, Tz.Space.Compact) };
         Columns(grid);
         Place(grid, coverFrame, 0);
         Place(grid, title, 1);
@@ -129,11 +141,12 @@ public sealed partial class LibraryListRow : Button
 
     private void Bind()
     {
+        Fit();
         if (Data is not { } data)
         {
             return;
         }
-        cover.SourceId = data.Source;
+        cover.SourceId = data.CoverSource;
         if (cover.Url != data.ThumbnailUrl)
         {
             cover.Url = data.ThumbnailUrl;

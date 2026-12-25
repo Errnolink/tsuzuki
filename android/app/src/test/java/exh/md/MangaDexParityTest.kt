@@ -8,8 +8,8 @@ import exh.md.dto.LookupPageDto
 import exh.md.dto.RecommendationListDto
 import exh.md.dto.SeasonalDto
 import exh.md.dto.StatisticsDto
+import dev.errnolink.tsuzuki.mangadex.covers.CoverChoice
 import exh.md.handlers.MangaDexArtwork
-import exh.md.handlers.MangaDexDynamicCovers
 import exh.md.handlers.MangaDexFeatureMapper
 import exh.md.handlers.MangaDexImageFallback
 import exh.md.handlers.MangaDexSearch
@@ -103,6 +103,15 @@ class MangaDexParityTest {
     }
 
     @Test
+    fun `chapters asked by id include those that were taken down`() {
+        val url = Requests.chapters(listOf("a", "b")).url
+        assertEquals("/chapter", url.encodedPath)
+        assertEquals(listOf("a", "b"), url.queryParameterValues("ids[]"))
+        assertEquals("1", url.queryParameter("includeUnavailable"))
+        assertEquals(4, url.queryParameterValues("contentRating[]").size)
+    }
+
+    @Test
     fun `multilingual chapter and site feed requests honor blocks and availability`() {
         val request = Requests.chapters(mangaId, 500, listOf("en", "ja"), listOf("g"), listOf("u"), true).url
         assertEquals("/manga/$mangaId/feed", request.encodedPath)
@@ -175,12 +184,13 @@ class MangaDexParityTest {
     }
 
     @Test
-    fun `dynamic covers choose exact last-read volume then matching language`() {
+    fun `dynamic covers choose the last-read volume, else the one before it, then matching language`() {
         val english = MangaDexArtwork("en", mangaId, "en.jpg", "2", "en", "")
         val japanese = english.copy(id = "ja", locale = "ja", fileName = "ja.jpg")
-        assertEquals(english, MangaDexDynamicCovers.select(listOf(japanese, english), "2.0", "en"))
-        assertNull(MangaDexDynamicCovers.select(listOf(english), "3", "en"))
-        assertNull(MangaDexDynamicCovers.select(listOf(english), null, "en"))
+        assertEquals(english, CoverChoice.cover(listOf(japanese, english), "2.0", listOf("en")))
+        assertEquals(english, CoverChoice.cover(listOf(english), "3", listOf("en")))
+        assertNull(CoverChoice.cover(listOf(english), "1", listOf("en")))
+        assertNull(CoverChoice.cover(listOf(english), null, listOf("en")))
     }
 
     @Test

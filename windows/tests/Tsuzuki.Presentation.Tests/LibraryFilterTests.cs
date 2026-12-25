@@ -13,20 +13,20 @@ public sealed class LibraryFilterTests
     [Fact]
     public void Downloaded_shows_only_titles_with_a_downloaded_chapter()
     {
-        var visible = LibraryViewModel.Filter(Entries, new LibraryQuery(DownloadedOnly: true), null, null, new HashSet<long> { 2, 3 });
+        var visible = LibraryViewModel.Filter(Entries, new LibraryQuery(DownloadedOnly: true), null, new HashSet<long> { 2, 3 });
         Assert.Equal([2L, 3L], visible.Select(e => e.MangaId).Order());
     }
 
     [Fact]
     public void Downloaded_with_nothing_downloaded_shows_nothing()
     {
-        Assert.Empty(LibraryViewModel.Filter(Entries, new LibraryQuery(DownloadedOnly: true), null, null, new HashSet<long>()));
+        Assert.Empty(LibraryViewModel.Filter(Entries, new LibraryQuery(DownloadedOnly: true), null, new HashSet<long>()));
     }
 
     [Fact]
     public void Merged_shows_only_merged_titles_and_combines_with_downloaded()
     {
-        Assert.Equal([2L, 4L], LibraryViewModel.Filter(Entries, new LibraryQuery(MergedOnly: true), null, null).Select(e => e.MangaId).Order());
-        Assert.Equal([2L], LibraryViewModel.Filter(Entries, new LibraryQuery(DownloadedOnly: true, MergedOnly: true), null, null, new HashSet<long> { 1, 2 }).Select(e => e.MangaId));
+        Assert.Equal([2L, 4L], LibraryViewModel.Filter(Entries, new LibraryQuery(MergedOnly: true), null).Select(e => e.MangaId).Order());
+        Assert.Equal([2L], LibraryViewModel.Filter(Entries, new LibraryQuery(DownloadedOnly: true, MergedOnly: true), null, new HashSet<long> { 1, 2 }).Select(e => e.MangaId));
     }
 }

@@ -54,11 +54,10 @@ class PaletteScreen(
         ) {
             item(key = "tsuzuki-palette-colors") {
                 InsetGroupedList(title = "Theme colors") {
-                    swatches.forEachIndexed { index, (name, color) ->
+                    swatches.forEach { (name, color) ->
                         GroupedRow(
                             title = name,
                             value = String.format(Locale.ROOT, "#%08X", color.toArgb()),
-                            divider = index < swatches.lastIndex,
                             leading = {
                                 Box(
                                     Modifier

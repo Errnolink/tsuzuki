@@ -1,15 +1,18 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Tsuzuki.App.Design;
 using Microsoft.UI.Xaml.Media;
 using Tsuzuki.Core.Images;
 using Tsuzuki.Core.Sources;
+using Tsuzuki.Presentation;
 
 namespace Tsuzuki.App.Reader;
 
 public sealed class NextThumbnails
 {
     private readonly Dictionary<int, Task<DecodedPage?>> loads = [];
+    private static readonly TimeSpan[] Waits = [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(8)];
     private readonly SemaphoreSlim gate = new(2);
     private CancellationTokenSource cts = new();
     private IReadOnlyList<PageRef> pages = [];
@@ -54,56 +57,59 @@ public sealed class NextThumbnails
 
     private async Task<DecodedPage?> LoadAsync(int page, IReadOnlyList<PageRef> list, long sourceId, int width, CancellationToken ct)
     {
+        var request = ImageRequest.Page(sourceId, list[page]);
         try
         {
-            await gate.WaitAsync(ct);
-            try
+            return await Retry.RunAsync(() => LoadOnceAsync(request, width, ct), Waits, e =>
             {
-                var path = await Services.Engine!.Pages.GetFileAsync(ImageRequest.Page(sourceId, list[page]), ImagePriority.Background, ct);
-                var decoded = await PageDecoder.DecodeAsync(path, width, width * 4, ct);
-                if (ct.IsCancellationRequested)
-                {
-                    decoded.Dispose();
-                    return null;
-                }
-                return decoded;
-            }
-            finally
-            {
-                gate.Release();
-            }
+                Log.Error("reader thumbnail", e);
+                Services.Engine?.Pages.Invalidate(request);
+            }, ct);
         }
-        catch (OperationCanceledException)
-        {
-            return null;
-        }
-        catch (Exception e)
+        catch (Exception)
         {
             if (!ct.IsCancellationRequested)
             {
-                Log.Error("reader thumbnail", e);
-                Services.Engine?.Pages.Invalidate(ImageRequest.Page(sourceId, list[page]));
                 loads.Remove(page);
             }
             return null;
+        }
+    }
+
+    private async Task<DecodedPage> LoadOnceAsync(ImageRequest request, int width, CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            var path = await Services.Engine!.Pages.GetFileAsync(request, ImagePriority.Background, ct);
+            var decoded = await PageDecoder.DecodeAsync(path, width, width * 4, ct);
+            if (ct.IsCancellationRequested)
+            {
+                decoded.Dispose();
+                ct.ThrowIfCancellationRequested();
+            }
+            return decoded;
+        }
+        finally
+        {
+            gate.Release();
         }
     }
 }
 
 public sealed partial class ThumbTile : Button
 {
-    private static readonly SolidColorBrush Placeholder = new(Windows.UI.Color.FromArgb(24, 255, 255, 255));
+    private readonly Brush placeholderFill = Design.Theme.Brush("TzTonalFill");
+    private readonly Brush plateFill = Design.Theme.Brush("TzOnImageScrim");
     private static readonly SolidColorBrush Clear = new(Microsoft.UI.Colors.Transparent);
-    private static readonly SolidColorBrush Plate = new(Windows.UI.Color.FromArgb(170, 0, 0, 0));
     private readonly Image image = new() { Stretch = Stretch.UniformToFill, VerticalAlignment = VerticalAlignment.Top };
-    private readonly Border ring = new() { CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(2), BorderBrush = Clear, IsHitTestVisible = false };
-    private readonly TextBlock number = new() { FontSize = 11, Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(230, 255, 255, 255)), HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly Border ring;
+    private readonly TextBlock number = new() { FontSize = Tz.Type.Micro, Foreground = Design.Theme.Brush("TzOnImage"), HorizontalAlignment = HorizontalAlignment.Center };
     private readonly Border numberPlate = new()
     {
-        Background = Plate,
-        CornerRadius = new CornerRadius(4),
-        Padding = new Thickness(5, 1, 5, 1),
-        Margin = new Thickness(4),
+        CornerRadius = Tz.Radius("TzControlRadius"),
+        Padding = new Thickness(Tz.Space.XSmall, Tz.Space.Hairline, Tz.Space.XSmall, Tz.Space.Hairline),
+        Margin = new Thickness(Tz.Space.XSmall),
         HorizontalAlignment = HorizontalAlignment.Right,
         VerticalAlignment = VerticalAlignment.Bottom,
         IsHitTestVisible = false,
@@ -111,21 +117,23 @@ public sealed partial class ThumbTile : Button
     private readonly Brush accent;
     private int binding;
 
-    public ThumbTile(double width, double height, Brush accent)
+    public ThumbTile(double width, double height, Brush accent, CornerRadius radius)
     {
         this.accent = accent;
         Width = width;
         Height = height;
         Padding = new Thickness(0);
         BorderThickness = new Thickness(0);
-        CornerRadius = new CornerRadius(4);
-        Background = Placeholder;
+        CornerRadius = radius;
+        Background = placeholderFill;
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         VerticalContentAlignment = VerticalAlignment.Stretch;
+        ring = new Border { CornerRadius = radius, BorderThickness = new Thickness(Tz.Space.Tiny), BorderBrush = Clear, IsHitTestVisible = false };
+        numberPlate.Background = plateFill;
         numberPlate.Child = number;
         Content = new Grid
         {
-            CornerRadius = new CornerRadius(4),
+            CornerRadius = radius,
             Children = { image, numberPlate, ring },
         };
     }
@@ -143,10 +151,17 @@ public sealed partial class ThumbTile : Button
         _ = Log.Guard("reader thumbnail bind", async () =>
         {
             var decoded = await cache.GetAsync(page);
-            if (decoded is not null && my == binding)
+            if (my != binding)
             {
-                image.Source = decoded.Slices[0].Source;
+                return;
             }
+            if (decoded is null)
+            {
+                number.Text = $"{page + 1} didn't load";
+                AutomationProperties.SetName(this, $"Page {page + 1}, didn't load");
+                return;
+            }
+            image.Source = decoded.Slices[0].Source;
         });
     }
 
@@ -163,7 +178,7 @@ public sealed partial class ThumbTile : Button
     }
 }
 
-public sealed partial class ThumbFactory(NextThumbnails cache, double width, double height, Action<int> pick) : IElementFactory
+public sealed partial class ThumbFactory(NextThumbnails cache, double width, double height, Action<int> pick, CornerRadius radius) : IElementFactory
 {
     private readonly Stack<ThumbTile> pool = new();
     private readonly Dictionary<int, ThumbTile> realized = [];
@@ -181,7 +196,7 @@ public sealed partial class ThumbFactory(NextThumbnails cache, double width, dou
         }
         else
         {
-            tile = new ThumbTile(width, height, accent);
+            tile = new ThumbTile(width, height, accent, radius);
             tile.Click += (s, _) =>
             {
                 if (s is ThumbTile { Page: >= 0 } t)

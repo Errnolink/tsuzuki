@@ -378,9 +378,9 @@ class TsuzukiTabBarTest {
 
     @Test
     fun `clearance values maintain parity across expanded and inline states`() {
-        assertEquals(54.dp, TsuzukiTabBarClearance.BarHeight)
-        assertEquals(8.dp, TsuzukiTabBarClearance.OuterVerticalPadding)
-        assertEquals(70.dp, TsuzukiTabBarClearance.Clearance)
+        assertEquals(60.dp, TsuzukiTabBarClearance.BarHeight)
+        assertEquals(6.dp, TsuzukiTabBarClearance.OuterVerticalPadding)
+        assertEquals(72.dp, TsuzukiTabBarClearance.Clearance)
 
         val expandedClearance = TsuzukiTabBarClearance.BarHeight + TsuzukiTabBarClearance.OuterVerticalPadding * 2
         val inlineClearance = TsuzukiTabBarClearance.BarHeight + TsuzukiTabBarClearance.OuterVerticalPadding * 2

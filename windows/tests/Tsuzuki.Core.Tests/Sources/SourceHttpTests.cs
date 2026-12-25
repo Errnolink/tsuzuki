@@ -7,6 +7,8 @@ namespace Tsuzuki.Core.Tests.Sources;
 
 public sealed class SourceHttpTests
 {
+    private static SitePace.Turn Turn() => new SitePace("Weeb Central", PaceRule.InAny(TimeSpan.FromSeconds(1), requests: 100, background: 100)).NextTurn();
+
     private static Func<HttpRequestMessage> Get(string url) => () => new HttpRequestMessage(HttpMethod.Get, url);
 
     [Fact]
@@ -18,7 +20,7 @@ public sealed class SourceHttpTests
         });
         var http = new SourceHttp(new HttpClient(server), "Weeb Central", _ => TimeSpan.Zero);
 
-        var error = await Assert.ThrowsAsync<SourceBlockedException>(() => http.GetStringAsync(Get("https://weebcentral.com/search/data"), null, TestContext.Current.CancellationToken));
+        var error = await Assert.ThrowsAsync<SourceBlockedException>(() => http.GetStringAsync(Get("https://weebcentral.com/search/data"), Turn(), TestContext.Current.CancellationToken));
 
         Assert.Equal("Weeb Central", error.SourceName);
         Assert.Single(server.Requests);
@@ -35,7 +37,7 @@ public sealed class SourceHttpTests
         });
         var http = new SourceHttp(new HttpClient(server), "Weeb Central", _ => TimeSpan.Zero);
 
-        await Assert.ThrowsAsync<SourceBlockedException>(() => http.GetStringAsync(Get("https://weebcentral.com/"), null, TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<SourceBlockedException>(() => http.GetStringAsync(Get("https://weebcentral.com/"), Turn(), TestContext.Current.CancellationToken));
         Assert.Single(server.Requests);
     }
 
@@ -48,7 +50,7 @@ public sealed class SourceHttpTests
             : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("ok") });
         var http = new SourceHttp(new HttpClient(server), "Weeb Central", _ => TimeSpan.Zero);
 
-        var body = await http.GetStringAsync(Get("https://weebcentral.com/"), null, TestContext.Current.CancellationToken);
+        var body = await http.GetStringAsync(Get("https://weebcentral.com/"), Turn(), TestContext.Current.CancellationToken);
 
         Assert.Equal("ok", body);
         Assert.Equal(3, calls);

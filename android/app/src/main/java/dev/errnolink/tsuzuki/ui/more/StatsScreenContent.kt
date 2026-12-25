@@ -7,17 +7,22 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.errnolink.tsuzuki.designsystem.InsetGroupedList
+import dev.errnolink.tsuzuki.designsystem.StarFilled
+import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import eu.kanade.presentation.more.stats.StatsScreenState
@@ -129,9 +134,9 @@ private fun TrackerStats(data: StatsData.Trackers) {
     val meanScoreStr = remember(data.trackedTitleCount, data.meanScore) {
         if (data.trackedTitleCount > 0 && !data.meanScore.isNaN()) {
             // All other numbers are localized in English
-            "%.2f ★".format(Locale.ENGLISH, data.meanScore)
+            "%.2f".format(Locale.ENGLISH, data.meanScore)
         } else {
-            notApplicable
+            null
         }
     }
     InsetGroupedList(title = stringResource(MR.strings.label_tracker_section)) {
@@ -145,8 +150,9 @@ private fun TrackerStats(data: StatsData.Trackers) {
                 stringResource(MR.strings.label_tracked_titles),
             )
             StatsItem(
-                meanScoreStr,
+                meanScoreStr ?: notApplicable,
                 stringResource(MR.strings.label_mean_score),
+                trailingIcon = if (meanScoreStr != null) TsuzukiIcons.StarFilled else null,
             )
             StatsItem(
                 data.trackerCount.toString(),
@@ -173,12 +179,14 @@ private fun RowScope.StatsOverviewItem(
 private fun RowScope.StatsItem(
     title: String,
     subtitle: String,
+    trailingIcon: ImageVector? = null,
 ) {
     BaseStatsItem(
         title = title,
         titleStyle = TsuzukiTheme.typography.headline,
         subtitle = subtitle,
         subtitleStyle = TsuzukiTheme.typography.caption1,
+        trailingIcon = trailingIcon,
     )
 }
 
@@ -188,6 +196,7 @@ private fun RowScope.BaseStatsItem(
     titleStyle: TextStyle,
     subtitle: String,
     subtitleStyle: TextStyle,
+    trailingIcon: ImageVector? = null,
 ) {
     androidx.compose.foundation.layout.Column(
         modifier = Modifier
@@ -196,11 +205,30 @@ private fun RowScope.BaseStatsItem(
         verticalArrangement = Arrangement.spacedBy(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        TsuzukiText(
-            text = title,
-            style = titleStyle.copy(textAlign = TextAlign.Center),
-            maxLines = 1,
-        )
+        if (trailingIcon != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TsuzukiText(
+                    text = title,
+                    style = titleStyle.copy(textAlign = TextAlign.Center),
+                    maxLines = 1,
+                )
+                Icon(
+                    imageVector = trailingIcon,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = TsuzukiTheme.colors.text,
+                )
+            }
+        } else {
+            TsuzukiText(
+                text = title,
+                style = titleStyle.copy(textAlign = TextAlign.Center),
+                maxLines = 1,
+            )
+        }
         TsuzukiText(
             text = subtitle,
             style = subtitleStyle.copy(textAlign = TextAlign.Center),

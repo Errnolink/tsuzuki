@@ -8,8 +8,7 @@ fun ReaderSettingsDialog(
     visible: Boolean = true,
     onDismissRequest: () -> Unit,
     onShowMenus: () -> Unit,
-    onHideMenus: () -> Unit,
     screenModel: ReaderSettingsScreenModel,
 ) {
-    ReaderSettingsSheetCurrent(visible, onDismissRequest, onShowMenus, onHideMenus, screenModel)
+    ReadingSheet(visible, onDismissRequest, onShowMenus, screenModel)
 }

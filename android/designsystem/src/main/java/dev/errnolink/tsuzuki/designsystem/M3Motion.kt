@@ -28,6 +28,9 @@ object M3Motion {
     val StandardDecelerate: Easing = CubicBezierEasing(0f, 0f, 0f, 1f)
     val StandardAccelerate: Easing = CubicBezierEasing(0.3f, 0f, 1f, 1f)
 
+    /** From one place on the screen to another: off gently, so what is in the way can leave first. */
+    val InOut: Easing = CubicBezierEasing(0.65f, 0f, 0.35f, 1f)
+
     const val Short1 = 50
     const val Short2 = 100
     const val Short3 = 150
@@ -40,6 +43,48 @@ object M3Motion {
     const val Long2 = 500
     const val Long3 = 550
     const val Long4 = 600
+
+    /**
+     * How calmly the app moves, all in one place. A number with a decimal point is the response of a
+     * spring in seconds, for [KasaneSprings.kasaneStiffness]: without a bounce it has gone 95 % of its
+     * way after three quarters of that time and lands softly after a little more than the whole. A
+     * whole number is a duration in milliseconds. How a title opens and closes, and the menus that pour out
+     * of their buttons, have numbers of their own and are not here.
+     */
+    object Calm {
+        /** One tab gives way to another, the header along with it. */
+        const val TabChange = 400
+
+        /** The header's words change on a page that stays. */
+        const val HeaderSwap = 240
+
+        /** A sheet comes up from the lower edge, goes down again, and moves between its heights. */
+        const val SheetOpen = 0.50f
+        const val SheetClose = 0.44f
+        const val SheetSettle = 0.44f
+
+        /** The search button grows into its field and back. */
+        const val SearchField = 0.42f
+
+        /** A sheet where it is a panel in the middle or at the side of a wide window. */
+        const val PanelOpen = 380
+        const val PanelClose = 260
+
+        /** A page slides in over the one before it, out again, and back to its place after a swipe that was let go. */
+        const val PageOpen = 0.50f
+        const val PageClose = 0.46f
+        const val PageReturn = 0.42f
+
+        /** A page takes the place of another without a direction. */
+        const val PageSwap = 320
+
+        /** The chapters of an open title in the Feed drop out under its cover and go back up. */
+        const val DayOpen = 0.46f
+        const val DayClose = 0.40f
+
+        /** Another title takes over chapters that are already open. */
+        const val DaySwap = 300
+    }
 
     /** Shared axis / forward-backward slide distance. */
     val SharedAxisSlide = 30.dp

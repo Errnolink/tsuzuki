@@ -99,6 +99,7 @@ interface Tracker {
     // SY -->
     suspend fun getMangaMetadata(track: DomainTrack): TrackMangaMetadata
 
+    /** Null only when the site has no title with this id. An outage throws. */
     suspend fun searchById(id: String): TrackSearch?
     // SY <--
 

@@ -2,32 +2,18 @@ package dev.errnolink.tsuzuki.mangadex
 
 import cafe.adriel.voyager.core.model.StateScreenModel
 import cafe.adriel.voyager.core.model.screenModelScope
+import dev.errnolink.tsuzuki.data.merge.use.asOriginManga
+import dev.errnolink.tsuzuki.data.merge.use.isMergeUseEnabled
 import eu.kanade.domain.manga.interactor.UpdateManga
-import android.content.Context
-import coil3.asDrawable
-import coil3.imageLoader
-import coil3.request.ImageRequest
-import coil3.size.Size
-import eu.kanade.tachiyomi.data.cache.CoverCache
-import eu.kanade.tachiyomi.data.saver.Image
-import eu.kanade.tachiyomi.data.saver.ImageSaver
-import eu.kanade.tachiyomi.data.saver.Location
-import eu.kanade.tachiyomi.util.system.getBitmapOrNull
-import eu.kanade.tachiyomi.util.system.toShareIntent
-import exh.md.MangaDexPreferences
 import exh.md.handlers.MangaDexDiscover
 import exh.md.handlers.MangaDexDiscoverRow
 import exh.source.MERGED_SOURCE_ID
 import tachiyomi.domain.manga.repository.MangaMergeRepository
-import kotlinx.coroutines.withContext
-import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.source.online.all.MangaDex
-import eu.kanade.tachiyomi.util.editCover
 import exh.md.dto.CustomListDto
 import exh.md.dto.MangaDataDto
 import exh.md.dto.MangaListDto
 import exh.md.dto.SeasonalDto
-import exh.md.handlers.MangaDexArtwork
 import exh.md.handlers.MangaDexFeatures
 import exh.md.handlers.MangaDexFeedEntry
 import exh.md.service.MangaDexFeatureRequests
@@ -42,7 +28,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import mihon.domain.manga.model.toDomainManga
 import mihon.domain.source.interactor.UpdateMangaFromRemote
-import okhttp3.Request
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.Manga
@@ -57,7 +42,6 @@ import uy.kohesive.injekt.injectLazy
 
 sealed class MangaDexDestination {
     data object Home : MangaDexDestination()
-    data object Covers : MangaDexDestination()
     data object Lists : MangaDexDestination()
     data object ListManga : MangaDexDestination()
     data object Feed : MangaDexDestination()
@@ -72,7 +56,6 @@ internal data class MangaDexState(
     val error: String? = null,
     val notice: String? = null,
     val manga: Manga? = null,
-    val covers: List<MangaDexArtwork> = emptyList(),
     val lists: List<CustomListDto> = emptyList(),
     val titles: List<Manga> = emptyList(),
     val listName: String = "MDList",
@@ -115,10 +98,24 @@ internal class MangaDexScreenModel(
             try {
                 sources.isInitialized.first { it }
                 val title = mangaId?.let { mangaRepository.getMangaById(it) }
-                val sourceTitle = if (title?.source == MERGED_SOURCE_ID) {
-                    Injekt.get<MangaMergeRepository>().getMergedMangaById(title.id)
-                        .firstOrNull { sources.get(it.source)?.getMainSource<MangaDex>() != null }
-                } else title
+                val sourceTitle = when {
+                    title?.source == MERGED_SOURCE_ID -> {
+                        Injekt.get<MangaMergeRepository>().getMergedMangaById(title.id)
+                            .firstOrNull { sources.get(it.source)?.getMainSource<MangaDex>() != null }
+                    }
+                    title != null && isMergeUseEnabled() -> {
+                        val origins = runCatching {
+                            Injekt.get<tachiyomi.domain.manga.repository.MergeOriginRepository>().getActiveOrigins(title.id)
+                        }.getOrDefault(emptyList())
+                        if (origins.isNotEmpty()) {
+                            origins.firstOrNull { sources.get(it.source)?.getMainSource<MangaDex>() != null }
+                                ?.asOriginManga(title)
+                        } else {
+                            title
+                        }
+                    }
+                    else -> title
+                }
                 source = if (sourceTitle != null) sources.get(sourceTitle.source)?.getMainSource<MangaDex>() else MdUtil.getEnabledMangaDex(sourceManager = sources)
                 val current = source
                 mutableState.update { it.copy(sourceAvailable = current != null, signedIn = current?.isLogged() == true, manga = title) }
@@ -131,10 +128,6 @@ internal class MangaDexScreenModel(
                         MangaDexDiscover(features).rows(current.isLogged()).collect { row ->
                             mutableState.update { it.copy(rows = it.rows + row) }
                         }
-                    }
-                    MangaDexDestination.Covers -> {
-                        val covers = features.covers(MdUtil.getMangaId(requireNotNull(sourceTitle).url))
-                        mutableState.update { it.copy(covers = covers) }
                     }
                     MangaDexDestination.Lists -> {
                         val lists = features.lists()
@@ -256,39 +249,6 @@ internal class MangaDexScreenModel(
                 notice = "Added to your library",
             )
         }
-    }
-
-    fun useCover(cover: MangaDexArtwork) = action {
-        val title = mangaRepository.getMangaById(requireNotNull(mangaId))
-        check(title.favorite) { "Add this title to your library before choosing a custom cover" }
-        val request = Request.Builder().url(cover.url).headers(MangaDexFeatureRequests.headers).build()
-        requireNotNull(source).client.newCall(request).awaitSuccess().use { response ->
-            response.body.byteStream().use { title.editCover(Injekt.get(), it) }
-        }
-        MangaDexPreferences().manualCover(title.id).set(true)
-        mutableState.update { it.copy(notice = "${cover.label} is now your library cover") }
-    }
-
-    fun resetCover() = action {
-        val title = mangaRepository.getMangaById(requireNotNull(mangaId))
-        Injekt.get<CoverCache>().deleteCustomCover(title.id)
-        MangaDexPreferences().manualCover(title.id).set(false)
-        MangaDexPreferences().dynamicCoverUrl(MdUtil.getMangaId(title.url)).delete()
-        updateManga.awaitUpdateCoverLastModified(title.id)
-        refreshManga(title, fetchDetails = true, fetchChapters = false).getOrThrow()
-        mutableState.update { it.copy(notice = "Default cover restored") }
-    }
-
-    fun saveCover(context: Context, artwork: MangaDexArtwork, share: Boolean) = action {
-        val drawable = context.imageLoader.execute(
-            ImageRequest.Builder(context).data(artwork.url).size(Size.ORIGINAL).build(),
-        ).image?.asDrawable(context.resources)
-        val bitmap = drawable?.getBitmapOrNull() ?: error("Could not decode this artwork")
-        val uri = Injekt.get<ImageSaver>().save(
-            Image.Cover(bitmap, "${state.value.manga?.title.orEmpty()} ${artwork.label}", if (share) Location.Cache else Location.Pictures.create()),
-        )
-        if (share) withContext(Dispatchers.Main) { context.startActivity(uri.toShareIntent(context)) }
-        else mutableState.update { it.copy(notice = "Cover saved to Pictures") }
     }
 
     private suspend fun resolveReadChapterIds(entries: List<MangaDexFeedEntry>): Set<String> {

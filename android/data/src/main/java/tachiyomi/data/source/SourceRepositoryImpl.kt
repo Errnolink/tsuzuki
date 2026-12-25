@@ -2,12 +2,13 @@ package tachiyomi.data.source
 
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.online.HttpSource
 import exh.source.MERGED_SOURCE_ID
+import exh.source.isEhBasedSource
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import tachiyomi.data.DatabaseHandler
+import tachiyomi.domain.merge.MergeUseSwitch
 import tachiyomi.domain.source.model.SourceWithCount
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.domain.source.repository.SourcePagingSource
@@ -27,14 +28,6 @@ class SourceRepositoryImpl(
                     supportsLatest = it.supportsLatest,
                 )
             }
-        }
-    }
-
-    override fun getOnlineSources(): Flow<List<DomainSource>> {
-        return sourceManager.sources.map { sources ->
-            sources
-                .filterIsInstance<HttpSource>()
-                .map(::mapSourceToDomainSource)
         }
     }
 
@@ -58,8 +51,13 @@ class SourceRepositoryImpl(
     }
 
     override fun getSourcesWithNonLibraryManga(): Flow<List<SourceWithCount>> {
-        val sourceIdWithNonLibraryManga =
-            handler.subscribeToList { mangasQueries.getSourceIdsWithNonLibraryManga() }
+        val sourceIdWithNonLibraryManga = handler.subscribeToList {
+            if (MergeUseSwitch.enabled) {
+                merge_libraryQueries.getSourceIdsWithNonLibraryMangaConverted { source, count -> source to count }
+            } else {
+                mangasQueries.getSourceIdsWithNonLibraryManga { source, count -> source to count }
+            }
+        }
         return sourceIdWithNonLibraryManga.map { sourceId ->
             sourceId.map { (sourceId, count) ->
                 val source = sourceManager.getOrStub(sourceId)
@@ -77,16 +75,31 @@ class SourceRepositoryImpl(
         filterList: FilterList,
     ): SourcePagingSource {
         val source = sourceManager.getOrStub(sourceId)
+        // SY -->
+        if (source.isEhBasedSource()) {
+            return EHentaiSearchPagingSource(source, query, filterList)
+        }
+        // SY <--
         return SourceSearchPagingSource(source, query, filterList)
     }
 
     override fun getPopular(sourceId: Long): SourcePagingSource {
         val source = sourceManager.getOrStub(sourceId)
+        // SY -->
+        if (source.isEhBasedSource()) {
+            return EHentaiPopularPagingSource(source)
+        }
+        // SY <--
         return SourcePopularPagingSource(source)
     }
 
     override fun getLatest(sourceId: Long): SourcePagingSource {
         val source = sourceManager.getOrStub(sourceId)
+        // SY -->
+        if (source.isEhBasedSource()) {
+            return EHentaiLatestPagingSource(source)
+        }
+        // SY <--
         return SourceLatestPagingSource(source)
     }
 

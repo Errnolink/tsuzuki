@@ -2,6 +2,7 @@ package dev.errnolink.tsuzuki.ui.settings
 import eu.kanade.presentation.more.settings.screen.SearchableSettings
 
 import android.content.Context
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,12 +45,14 @@ import dev.errnolink.tsuzuki.mangadex.AutoTrackState as AutoTrackJobState
 import eu.kanade.domain.track.model.AutoTrackState
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.presentation.more.settings.Preference
+import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.Tracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.anilist.AnilistApi
 import eu.kanade.tachiyomi.data.track.bangumi.BangumiApi
 import eu.kanade.tachiyomi.data.track.comick.ComickApi
+import eu.kanade.tachiyomi.data.track.mangabaka.MangaBakaApi
 import eu.kanade.tachiyomi.data.track.myanimelist.MyAnimeListApi
 import eu.kanade.tachiyomi.data.track.shikimori.ShikimoriApi
 import eu.kanade.tachiyomi.util.system.openInBrowser
@@ -148,12 +151,12 @@ val prefKeys: Set<String> = setOf(
             preferenceItems = persistentListOf(
                 Preference.PreferenceItem.TrackerPreference(
                     tracker = trackerManager.myAnimeList,
-                    login = { context.openInBrowser(MyAnimeListApi.authUrl(), forceDefaultBrowser = true) },
+                    login = { context.signInAt(MyAnimeListApi::authUrl) },
                     logout = { dialog = LogoutDialog(trackerManager.myAnimeList) },
                 ),
                 Preference.PreferenceItem.TrackerPreference(
                     tracker = trackerManager.aniList,
-                    login = { context.openInBrowser(AnilistApi.authUrl(), forceDefaultBrowser = true) },
+                    login = { context.signInAt(AnilistApi::authUrl) },
                     logout = { dialog = LogoutDialog(trackerManager.aniList) },
                 ),
                 Preference.PreferenceItem.TrackerPreference(
@@ -168,21 +171,33 @@ val prefKeys: Set<String> = setOf(
                 ),
                 Preference.PreferenceItem.TrackerPreference(
                     tracker = trackerManager.shikimori,
-                    login = { context.openInBrowser(ShikimoriApi.authUrl(), forceDefaultBrowser = true) },
+                    login = { context.signInAt(ShikimoriApi::authUrl) },
                     logout = { dialog = LogoutDialog(trackerManager.shikimori) },
                 ),
                 Preference.PreferenceItem.TrackerPreference(
                     tracker = trackerManager.bangumi,
-                    login = { context.openInBrowser(BangumiApi.authUrl(), forceDefaultBrowser = true) },
+                    login = { context.signInAt(BangumiApi::authUrl) },
                     logout = { dialog = LogoutDialog(trackerManager.bangumi) },
                 ),
                 Preference.PreferenceItem.TrackerPreference(
                     tracker = trackerManager.comick,
-                    login = { context.openInBrowser(ComickApi.authUrl(), forceDefaultBrowser = true) },
+                    login = { context.signInAt(ComickApi::authUrl) },
                     logout = { dialog = LogoutDialog(trackerManager.comick) },
                 ),
                 Preference.PreferenceItem.InfoPreference(stringResource(MR.strings.tracking_info)),
-            ),
+            ).let { rows ->
+                val mangaBaka = trackerManager.mangaBaka ?: return@let rows
+                rows.add(
+                    rows.lastIndex,
+                    Preference.PreferenceItem.TrackerPreference(
+                        tracker = mangaBaka,
+                        login = { context.signInAt(MangaBakaApi::authUrl) },
+                        logout = { dialog = LogoutDialog(mangaBaka) },
+                    ),
+                )
+            }.let { rows ->
+                if (BuildConfig.TRACKER_LOGIN) rows else rows.add(0, Preference.PreferenceItem.InfoPreference(stringResource(MR.strings.tsuzuki_tracker_login_off)))
+            },
         )
         val enhancedGroup = Preference.PreferenceGroup(
             title = stringResource(MR.strings.enhanced_services),
@@ -244,7 +259,7 @@ val prefKeys: Set<String> = setOf(
                     onClick = {
                         if (autoTrackActive) {
                             AutoTrackBackfillJob.cancel(context)
-                        } else if (!AutoTrackBackfillJob.tryStart(context)) {
+                        } else if (!AutoTrackBackfillJob.tryStart(context, byHand = true)) {
                             context.toast("Sign in to a tracker first")
                         }
                     },
@@ -253,6 +268,10 @@ val prefKeys: Set<String> = setOf(
         )
 
         return listOf(servicesGroup, enhancedGroup, automationGroup)
+    }
+
+    private fun Context.signInAt(address: () -> Uri) {
+        if (BuildConfig.TRACKER_LOGIN) openInBrowser(address(), forceDefaultBrowser = true) else toast(MR.strings.tsuzuki_tracker_login_off)
     }
 
     @Composable

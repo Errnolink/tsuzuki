@@ -67,6 +67,15 @@ object MangaDexFeatureRequests {
             .chapterOptions(languages, blockedGroups, blockedUploaders, allRatings, includeUnavailable).build(),
     )
 
+    /** Chapters by id, those that were taken down among them. */
+    fun chapters(ids: List<String>): Request {
+        require(ids.isNotEmpty() && ids.size <= PAGE_SIZE)
+        return get(
+            api("chapter").page(0).parameters("ids[]", ids).parameters("contentRating[]", allRatings)
+                .addQueryParameter("includeUnavailable", "1").build(),
+        )
+    }
+
     fun manga(ids: List<String>, ratings: List<String> = allRatings): Request {
         require(ids.isNotEmpty() && ids.size <= PAGE_SIZE)
         return get(

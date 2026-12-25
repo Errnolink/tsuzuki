@@ -109,7 +109,6 @@ fun TrackInfoDialogHome(
                     GroupedRow(
                         "Remove from ${item.tracker.name}",
                         destructive = true,
-                        divider = false,
                         onClick = { onRemoved(item) },
                     )
                 }
@@ -119,7 +118,6 @@ fun TrackInfoDialogHome(
                         "Track on ${item.tracker.name}",
                         leading = { TrackLogoIcon(tracker = item.tracker) },
                         chevron = true,
-                        divider = false,
                         onClick = { onNewSearch(item) },
                     )
                 }

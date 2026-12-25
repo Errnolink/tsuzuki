@@ -20,6 +20,7 @@ public sealed class Tray : IDisposable
     private const int WmContextMenu = 0x007B;
     private const int NinSelect = 0x0400;
     private const int NinKeySelect = 0x0401;
+    private const int NinBalloonUserClick = 0x0405;
     private const uint MfString = 0x0;
     private const uint MfSeparator = 0x800;
     private const uint TpmReturnCmd = 0x100;
@@ -108,6 +109,7 @@ public sealed class Tray : IDisposable
     private readonly IntPtr icon;
     private readonly SubclassProc proc;
     private bool added;
+    private Action? balloonOpen;
     private string tip = string.Empty;
 
     public Tray(IntPtr hwnd, string iconPath)
@@ -138,8 +140,9 @@ public sealed class Tray : IDisposable
         }
     }
 
-    public void Balloon(string title, string text)
+    public void Balloon(string title, string text, Action? open = null)
     {
+        balloonOpen = open;
         if (!added)
         {
             return;
@@ -178,6 +181,11 @@ public sealed class Tray : IDisposable
             {
                 OpenRequested?.Invoke(this, EventArgs.Empty);
             }
+            else if (evt == NinBalloonUserClick)
+            {
+                OpenRequested?.Invoke(this, EventArgs.Empty);
+                balloonOpen?.Invoke();
+            }
             else if (evt == WmContextMenu)
             {
                 ShowMenu();
@@ -192,7 +200,7 @@ public sealed class Tray : IDisposable
         var menu = CreatePopupMenu();
         AppendMenuW(menu, MfString, (UIntPtr)CommandOpen, "Open Tsuzuki");
         AppendMenuW(menu, MfSeparator, UIntPtr.Zero, null);
-        AppendMenuW(menu, MfString, (UIntPtr)CommandQuit, "Quit (stops phone sync)");
+        AppendMenuW(menu, MfString, (UIntPtr)CommandQuit, "Quit");
         GetCursorPos(out var point);
         SetForegroundWindow(hwnd);
         var command = TrackPopupMenuEx(menu, TpmReturnCmd | TpmRightButton, point.X, point.Y, hwnd, IntPtr.Zero);
@@ -233,6 +241,10 @@ public sealed class Tray : IDisposable
 
     public static void SetStartWithWindows(bool enabled)
     {
+        if (Tsuzuki.Core.DevBuild.Active)
+        {
+            return;
+        }
         using var key = Registry.CurrentUser.CreateSubKey(RunKey);
         if (!enabled)
         {

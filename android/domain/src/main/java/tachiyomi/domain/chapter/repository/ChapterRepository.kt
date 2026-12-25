@@ -24,6 +24,8 @@ interface ChapterRepository {
 
     suspend fun getChapterById(id: Long): Chapter?
 
+    suspend fun getChaptersByIds(chapterIds: List<Long>): List<Chapter>
+
     suspend fun getChapterByMangaIdAsFlow(mangaId: Long, applyFilter: Boolean = false): Flow<List<Chapter>>
 
     suspend fun getChapterByUrlAndMangaId(url: String, mangaId: Long): Chapter?

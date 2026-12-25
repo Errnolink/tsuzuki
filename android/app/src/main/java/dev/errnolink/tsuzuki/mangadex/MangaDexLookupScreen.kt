@@ -65,12 +65,11 @@ class MangaDexLookupScreen(private val initialQuery: String = "", private val in
             if (state.loading) item { MangaDexLoading("Searching MangaDex…") }
             if (state.entries.isNotEmpty()) item {
                 InsetGroupedList {
-                    state.entries.forEachIndexed { index, entry ->
+                    state.entries.forEach { entry ->
                         GroupedRow(
                             title = entry.attributes.name ?: entry.attributes.username ?: entry.id,
                             subtitle = entry.id,
                             chevron = true,
-                            divider = index != state.entries.lastIndex,
                             onClick = { navigator.push(BrowseSourceScreen(requireNotNull(state.sourceId), "${state.type}:${entry.id}")) },
                         )
                     }

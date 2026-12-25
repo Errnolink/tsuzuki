@@ -163,6 +163,8 @@ class ToastHandle internal constructor(
         state.update(id, message, kind, description, action, durationMs)
     }
 
+    fun performAction(): Boolean = state.performAction(id)
+
     fun dismiss() = state.dismiss(id)
 }
 
@@ -179,11 +181,13 @@ class ToastHostState {
         action: ToastAction? = null,
         durationMs: Long? = null,
         closeButton: Boolean = kind == ToastKind.Error,
+        onDismiss: (() -> Unit)? = null,
     ): ToastHandle {
         val id = ++nextId
         entries = entries + ToastEntry(
             id, message, kind, description, action, closeButton,
             ToastSpec.durationMs(kind, action != null, durationMs),
+            onDismiss = onDismiss,
         )
         while (entries.count { !it.removing } > QUEUE) {
             entries.firstOrNull { !it.removing }?.let { dismiss(it.id) }
@@ -212,15 +216,25 @@ class ToastHostState {
                     kind == ToastKind.Error || old.closeButton,
                     ToastSpec.durationMs(kind, action != null || old.action != null, durationMs),
                     previousKind = old.kind,
+                    onDismiss = old.onDismiss,
                 ),
             )
         }
+    }
+
+    fun performAction(id: Long): Boolean {
+        val entry = entries.firstOrNull { it.id == id && !it.removing } ?: return false
+        val action = entry.action ?: return false
+        action.onClick()
+        dismiss(id)
+        return true
     }
 
     fun dismiss(id: Long) {
         val entry = entries.firstOrNull { it.id == id && !it.removing } ?: return
         entry.removing = true
         entry.swiping = false
+        entry.notifyDismissed()
         if (!entries.any { !it.removing }) expanded = false
     }
 
@@ -261,7 +275,15 @@ internal class ToastEntry(
     closeButton: Boolean,
     remainingMs: Long,
     previousKind: ToastKind? = null,
+    internal val onDismiss: (() -> Unit)? = null,
 ) {
+    private var dismissedNotified = false
+
+    internal fun notifyDismissed() {
+        if (dismissedNotified) return
+        dismissedNotified = true
+        onDismiss?.invoke()
+    }
     val neverTimesOut = remainingMs == 0L
     var message by mutableStateOf(message)
     var kind by mutableStateOf(kind)
@@ -562,6 +584,7 @@ private fun BoxScope.ToastItem(
             glass = glass,
             contentVisible = contentVisible,
             onNaturalHeight = { state.setHeight(entry.id, it) },
+            onAction = { state.performAction(entry.id) },
             onDismiss = { state.dismiss(entry.id) },
         )
     }
@@ -574,6 +597,7 @@ private fun ToastPill(
     glass: GlassContext?,
     contentVisible: Float,
     onNaturalHeight: (Int) -> Unit,
+    onAction: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val reduced = TsuzukiTheme.motion.reduced
@@ -592,12 +616,13 @@ private fun ToastPill(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 52.dp)
-                .padding(start = 18.dp, end = 8.dp)
+                // A button at the end brings room of its own.
+                .padding(start = 18.dp, end = if (entry.action != null || entry.closeButton) 8.dp else 18.dp)
                 .alpha(contentVisible),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            ToastLead(entry)
+            if (entry.kind != ToastKind.Default) ToastLead(entry)
             Column(Modifier.weight(1f)) {
                 AnimatedContent(
                     entry.message,
@@ -631,13 +656,13 @@ private fun ToastPill(
                     action.label,
                     Modifier
                         .pressScale(actionInteraction)
-                        .heightIn(min = 36.dp)
+                        .heightIn(min = 48.dp)
                         .clip(CircleShape)
                         .clickable(actionInteraction, indication = null, role = Role.Button) {
-                            onDismiss()
-                            action.onClick()
+                            onAction()
                         }
                         .padding(horizontal = 10.dp)
+                        .wrapContentHeight()
                         .semantics { role = Role.Button },
                     style = TsuzukiTheme.typography.subhead,
                     fontWeight = FontWeight.SemiBold,
@@ -648,6 +673,7 @@ private fun ToastPill(
                 val closeInteraction = remember { MutableInteractionSource() }
                 Box(
                     Modifier
+                        .minimumTouchTarget()
                         .pressScale(closeInteraction)
                         .size(32.dp)
                         .clip(CircleShape)

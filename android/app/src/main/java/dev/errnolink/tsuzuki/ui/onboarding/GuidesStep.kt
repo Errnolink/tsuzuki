@@ -22,7 +22,6 @@ internal class GuidesStep(
                 title = stringResource(MR.strings.pref_restore_backup),
                 chevron = true,
                 onClick = onRestoreBackup,
-                divider = false,
             )
         }
     }

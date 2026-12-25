@@ -1,5 +1,6 @@
 package dev.errnolink.tsuzuki.ui.shell
 
+import dev.errnolink.tsuzuki.designsystem.M3Motion
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -89,5 +90,31 @@ class ShellTopControlsTransitionTest {
         )
         assertTrue(state.showFrom)
         assertEquals(0.62f, state.morph, 0.0001f)
+    }
+
+    @Test
+    fun `inlineTitleNow reads live lambda without caching stale value`() {
+        val declaration = ShellTopDeclaration()
+        assertEquals(1f, declaration.inlineTitleNow(), 0.0001f)
+
+        var fraction = 0.25f
+        declaration.inlineTitleFraction = { fraction }
+        assertEquals(0.25f, declaration.inlineTitleNow(), 0.0001f)
+
+        fraction = 0.9f
+        assertEquals(0.9f, declaration.inlineTitleNow(), 0.0001f)
+    }
+
+    @Test
+    fun `words called back look the same in the frame they turn`() {
+        for (step in 0..100) {
+            val there = step / 100f
+            val back = turnedBack(there)
+            assertEquals(M3Motion.fadeThroughIn(there), M3Motion.fadeThroughOut(back), 1e-3f, "what was coming, at $there")
+            assertEquals(M3Motion.fadeThroughOut(there), M3Motion.fadeThroughIn(back), 1e-3f, "what was leaving, at $there")
+        }
+        val turn = WordsTurn(clock = 0.4f, share = 0.2f)
+        assertEquals(0.2f, turn.at(0.4f), 1e-6f)
+        assertEquals(1f, turn.at(1f), 1e-6f)
     }
 }

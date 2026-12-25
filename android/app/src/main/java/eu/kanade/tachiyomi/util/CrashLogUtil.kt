@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.extension.ExtensionManager
+import eu.kanade.tachiyomi.extension.model.findAvailable
 import eu.kanade.tachiyomi.util.storage.getUriCompat
 import eu.kanade.tachiyomi.util.system.WebViewUtil
 import eu.kanade.tachiyomi.util.system.createFileInCacheDir
@@ -26,6 +27,7 @@ class CrashLogUtil(
 
             file.appendText(getDebugInfo() + "\n\n")
             getExtensionsInfo()?.let { file.appendText("$it\n\n") }
+            dev.errnolink.tsuzuki.system.ExitHistory(context, Injekt.get()).report()?.let { file.appendText("$it\n\n") }
             exception?.let { file.appendText("$it\n\n") }
 
             Runtime.getRuntime().exec("logcat *:E -d -v year -v zone -f ${file.absolutePath}").waitFor()
@@ -54,12 +56,12 @@ class CrashLogUtil(
 
     private fun getExtensionsInfo(): String? {
         val extensionManager: ExtensionManager = Injekt.get()
-        val availableExtensions = extensionManager.availableExtensionsFlow.value.associateBy { it.pkgName }
+        val availableExtensions = extensionManager.availableExtensionsFlow.value
 
         val extensionInfoList = extensionManager.installedExtensionsFlow.value
             .sortedBy { it.name }
             .mapNotNull {
-                val availableExtension = availableExtensions[it.pkgName]
+                val availableExtension = it.findAvailable(availableExtensions)
                 val hasUpdate = (availableExtension?.versionCode ?: 0) > it.versionCode
 
                 if (!hasUpdate && !it.isObsolete) return@mapNotNull null

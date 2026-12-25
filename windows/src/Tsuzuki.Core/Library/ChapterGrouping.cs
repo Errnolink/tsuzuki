@@ -1,18 +1,45 @@
 namespace Tsuzuki.Core.Library;
 
+public sealed record ReadingStart(ChapterRow Copy, int Page, ChapterRow? LeftBehind);
+
 public sealed record ChapterGroup(ChapterRow Primary, IReadOnlyList<ChapterRow> Alternates, bool Nested = false)
 {
     public bool Read => Primary.Read || Alternates.Any(a => a.Read);
-    public bool InProgress => !Read && (Primary.LastPageRead > 0 || Alternates.Any(a => a.LastPageRead > 0));
+    public bool InProgress => Resume is not null;
+    public bool Finished => Read && !InProgress;
+    public ChapterRow? Resume
+    {
+        get
+        {
+            var latest = Copies.Where(c => !c.Read && c.LastPageRead > 0).OrderByDescending(c => c.LastReadAt).ThenByDescending(c => c.LastPageRead).FirstOrDefault();
+            return latest is not null && Copies.All(c => !c.Read || c.LastReadAt < latest.LastReadAt) ? latest : null;
+        }
+    }
+    public IEnumerable<ChapterRow> Copies => Alternates.Prepend(Primary);
     public long LastReadAt => Math.Max(Primary.LastReadAt, Alternates.Count == 0 ? 0 : Alternates.Max(a => a.LastReadAt));
     public double Number => Primary.ChapterNumber;
+
+    public ReadingStart? Start(Func<ChapterRow, bool> canOpen)
+    {
+        var resume = Resume;
+        var copy = new[] { resume, Primary }.OfType<ChapterRow>().Concat(Alternates).FirstOrDefault(canOpen);
+        if (copy is null)
+        {
+            return null;
+        }
+        var page = copy.Read || (Read && resume is null) ? 0 : Math.Max(copy.LastPageRead, 0);
+        return new ReadingStart(copy, page, resume is not null && resume != copy ? resume : null);
+    }
 }
 
 public static class ChapterGrouping
 {
     public static Func<long, string?>? PreferredFor { get; set; }
 
-    public static IReadOnlyList<ChapterGroup> Group(IReadOnlyList<ChapterRow> rows, long mangaId = 0)
+    public static IReadOnlyList<ChapterGroup> Group(IReadOnlyList<ChapterRow> rows, long mangaId = 0) =>
+        Group(rows, mangaId, Tsuzuki.Core.Storage.MergeStoreSwitch.Enabled);
+
+    internal static IReadOnlyList<ChapterGroup> Group(IReadOnlyList<ChapterRow> rows, long mangaId, bool byListing)
     {
         var preferred = mangaId == 0 ? null : PreferredFor?.Invoke(mangaId);
         var scanlatorCounts = rows
@@ -26,7 +53,7 @@ public static class ChapterGrouping
             .FirstOrDefault();
 
         var groups = new List<ChapterGroup>();
-        foreach (var bucket in rows.GroupBy(r => r.ChapterNumber >= 0 ? Math.Round(r.ChapterNumber, 3).ToString(System.Globalization.CultureInfo.InvariantCulture) : "u:" + r.Url))
+        foreach (var bucket in rows.GroupBy(r => r.ChapterNumber >= 0 ? Math.Round(r.ChapterNumber, 3).ToString(System.Globalization.CultureInfo.InvariantCulture) : "u:" + (byListing ? r.OwnerMangaId + "|" : "") + r.Url))
         {
             var copies = bucket.ToList();
             var primary = copies
@@ -56,7 +83,7 @@ public static class ChapterGrouping
         var ascending = descending.Reverse().ToList();
         if (lastRead is not null)
         {
-            if (!lastRead.Read)
+            if (!lastRead.Read || lastRead.InProgress)
             {
                 return lastRead;
             }

@@ -4,6 +4,7 @@ import android.graphics.RenderEffect
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.BackdropEffectScope
 import com.kyant.backdrop.effects.blur
@@ -49,6 +50,8 @@ internal fun BackdropEffectScope.kasaneBand(fromY: Float, toY: Float, tint: Colo
     effect(RenderEffect.createRuntimeShaderEffect(shader, "content"))
 }
 
+internal val ProgressiveBandBlur = 16.dp
+
 private const val ProgressiveBandShader = """
 uniform shader content;
 uniform float2 layerSize;
@@ -93,9 +96,9 @@ half4 main(float2 coord) {
 """
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-internal fun BackdropEffectScope.progressiveBand(fromY: Float, toY: Float, tint: Color, page: Color) {
+internal fun BackdropEffectScope.progressiveBand(fromY: Float, toY: Float, tint: Color, page: Color, maxRadius: Dp) {
     val preBlurPx = 2.dp.toPx()
-    val maxRadiusPx = 16.dp.toPx()
+    val maxRadiusPx = maxRadius.toPx()
     val reach = kotlin.math.ceil(maxRadiusPx + preBlurPx * 2f)
     if (padding < reach) padding = reach
     blur(preBlurPx)

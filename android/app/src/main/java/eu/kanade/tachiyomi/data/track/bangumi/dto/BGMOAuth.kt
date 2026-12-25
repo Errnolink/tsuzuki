@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.track.bangumi.dto
 
+import dev.errnolink.tsuzuki.data.track.TrackerToken
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -16,10 +17,13 @@ data class BGMOAuth(
     @SerialName("expires_in")
     val expiresIn: Long,
     @SerialName("refresh_token")
-    val refreshToken: String?,
+    override val refreshToken: String?,
     @SerialName("user_id")
     val userId: Long?,
-)
+    // Tsuzuki: the app that got this login
+    @SerialName("client_id")
+    override val clientId: String? = null,
+) : TrackerToken
 
 // Access token refresh before expired
 fun BGMOAuth.isExpired() = (System.currentTimeMillis() / 1000) > (createdAt + expiresIn - 3600)

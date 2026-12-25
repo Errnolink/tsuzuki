@@ -3,7 +3,9 @@ package dev.errnolink.tsuzuki.ui.reader.viewer
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import dev.errnolink.tsuzuki.designsystem.M3Motion
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -12,7 +14,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -24,6 +27,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Velocity
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
@@ -113,7 +117,15 @@ class WebtoonZoomState(
 }
 
 @Composable
-fun rememberWebtoonZoomState(): WebtoonZoomState = remember { WebtoonZoomState() }
+fun rememberWebtoonZoomState(): WebtoonZoomState {
+    val width = LocalWindowInfo.current.containerSize.width
+    // The offset is kept as a share of the width, which is another one after a turn.
+    val saver = Saver<WebtoonZoomState, FloatArray>(
+        save = { floatArrayOf(it.scale, it.offsetX / width.coerceAtLeast(1)) },
+        restore = { WebtoonZoomState(it[0], it[1] * width) },
+    )
+    return rememberSaveable(saver = saver) { WebtoonZoomState() }
+}
 
 /**
  * Modifier extracting multi-touch pinch-to-zoom, horizontal panning, velocity tracking, and fling
@@ -123,6 +135,7 @@ fun Modifier.webtoonZoomable(
     state: WebtoonZoomState,
     enableZoomOut: Boolean = false,
     enablePinchToZoom: Boolean = true,
+    reduced: Boolean = false,
     coroutineScope: CoroutineScope,
 ): Modifier =
     this.graphicsLayer {
@@ -189,10 +202,11 @@ fun Modifier.webtoonZoomable(
 
                 if (state.scale < 1f && !enableZoomOut) {
                     coroutineScope.launch {
+                        val snapSpec = if (reduced) snap<Float>() else tween(M3Motion.Short4)
                         val animScale = Animatable(state.scale)
                         val animX = Animatable(state.offsetX)
-                        launch { animScale.animateTo(1f, tween(200)) { state.scale = value } }
-                        launch { animX.animateTo(0f, tween(200)) { state.offsetX = value } }
+                        launch { animScale.animateTo(1f, snapSpec) { state.scale = value } }
+                        launch { animX.animateTo(0f, snapSpec) { state.offsetX = value } }
                     }
                 } else if (state.scale > ZOOM_INTERACTION_THRESHOLD) {
                     val velocity = velocityTracker.calculateVelocity()

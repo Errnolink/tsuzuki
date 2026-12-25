@@ -1,7 +1,7 @@
 package dev.errnolink.tsuzuki.ui.settings
 
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -31,6 +31,7 @@ fun ExtensionStoresScreen(
     onCopy: (ExtensionStore) -> Unit,
     onOpenWebsite: (ExtensionStore) -> Unit,
     onOpenDiscord: (ExtensionStore) -> Unit,
+    onClickApprove: (ExtensionStore) -> Unit,
     onClickDelete: (ExtensionStore) -> Unit,
     // KMK -->
     onClickEnable: (ExtensionStore) -> Unit,
@@ -48,22 +49,52 @@ fun ExtensionStoresScreen(
             ShellTopAction("Refresh repositories", TsuzukiIcons.RefreshCw, onClickRefresh),
             ShellTopAction("Add repository", TsuzukiIcons.Plus, onClickCreate),
         ),
-    ) {
-        if (state.isEmpty) {
-            item(key = "extension-stores-empty") {
-                ShellEmpty("Add your catalogs", emptyLabel) {
-                    PillButton("Add repository", onClickCreate)
-                }
-            }
-            return@SettingsScaffold
-        }
+        // Built by a plain call, not a composable-site lambda literal: the compiler's lambda
+        // memoization can otherwise hand the lazy provider a reused lambda whose captured state
+        // no longer matches what this body composed, and the list then renders a frozen snapshot
+        // (the row that existed before the dialog changed the stores) until the screen is
+        // re-entered. A fresh instance per composition forces the lazy provider to rebuild.
+        content = storesContent(
+            state = state,
+            emptyLabel = emptyLabel,
+            onClickCreate = onClickCreate,
+            onCopy = onCopy,
+            onOpenWebsite = onOpenWebsite,
+            onOpenDiscord = onOpenDiscord,
+            onClickApprove = onClickApprove,
+            onClickDelete = onClickDelete,
+            onClickEnable = onClickEnable,
+            onClickDisable = onClickDisable,
+        ),
+    )
+}
 
+private fun storesContent(
+    state: ExtensionStoreScreenState.Success,
+    emptyLabel: String,
+    onClickCreate: () -> Unit,
+    onCopy: (ExtensionStore) -> Unit,
+    onOpenWebsite: (ExtensionStore) -> Unit,
+    onOpenDiscord: (ExtensionStore) -> Unit,
+    onClickApprove: (ExtensionStore) -> Unit,
+    onClickDelete: (ExtensionStore) -> Unit,
+    onClickEnable: (ExtensionStore) -> Unit,
+    onClickDisable: (ExtensionStore) -> Unit,
+): LazyListScope.() -> Unit = {
+    if (state.isEmpty) {
+        item(key = "extension-stores-empty") {
+            ShellEmpty("Add your catalogs", emptyLabel) {
+                PillButton("Add repository", onClickCreate)
+            }
+        }
+    } else {
         item(key = "extension-stores-list") {
             ExtensionStoresList(
                 repos = state.stores,
                 onCopy = onCopy,
                 onOpenWebsite = onOpenWebsite,
                 onOpenDiscord = onOpenDiscord,
+                onClickApprove = onClickApprove,
                 onClickDelete = onClickDelete,
                 onClickEnable = onClickEnable,
                 onClickDisable = onClickDisable,
@@ -93,6 +124,7 @@ private fun ExtensionStoresScreenPreview() {
                 onCopy = { },
                 onOpenWebsite = { },
                 onOpenDiscord = { },
+                onClickApprove = { },
                 onClickDelete = { },
                 onClickEnable = { },
                 onClickDisable = { },
@@ -115,6 +147,7 @@ private fun ExtensionStoresScreenEmptyPreview() {
                 onCopy = { },
                 onOpenWebsite = { },
                 onOpenDiscord = { },
+                onClickApprove = { },
                 onClickDelete = { },
                 onClickEnable = { },
                 onClickDisable = { },

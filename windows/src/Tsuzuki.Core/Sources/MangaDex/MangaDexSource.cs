@@ -62,7 +62,7 @@ public sealed partial class MangaDexSource : ISource
     private readonly MangaDexClient client;
     private readonly MangaDexOptions options;
     private readonly FilterSpec contentRatingFilter;
-    private readonly ConcurrentDictionary<string, (long At, Task<IReadOnlyList<PageRef>> Pages)> pageLists = new();
+    private readonly ConcurrentDictionary<string, (long At, bool Background, Task<IReadOnlyList<PageRef>> Pages)> pageLists = new();
     private readonly Lock filtersGate = new();
     private Task<IReadOnlyList<FilterSpec>>? filters;
 
@@ -198,7 +198,7 @@ public sealed partial class MangaDexSource : ISource
 
     private async Task<IReadOnlyList<FilterSpec>> FetchFiltersAsync()
     {
-        var response = await GetWithTimeoutAsync<TagListResponse>("/manga/tag").ConfigureAwait(false)
+        var response = await client.GetAsync<TagListResponse>("/manga/tag", patience: ShortCallTimeout).ConfigureAwait(false)
             ?? throw new HttpRequestException("MangaDex returned no tag list");
         var tags = response.Data
             .Where(tag => tag.Attributes is { Name.Length: > 0 })
@@ -288,7 +288,8 @@ public sealed partial class MangaDexSource : ISource
         var chapterId = UuidFromUrl(chapterUrl);
         var now = Environment.TickCount64;
         if (!refresh && pageLists.TryGetValue(chapterId, out var cached) && now - cached.At < PageListLifetimeMs
-            && !cached.Pages.IsFaulted && !cached.Pages.IsCanceled)
+            && !cached.Pages.IsFaulted && !cached.Pages.IsCanceled
+            && (cached.Pages.IsCompleted || !cached.Background || RequestOrder.InBackground))
         {
             return cached.Pages.WaitAsync(ct);
         }
@@ -300,7 +301,7 @@ public sealed partial class MangaDexSource : ISource
             }
         }
         var fetch = FetchPageListAsync(chapterId, chapterUrl);
-        pageLists[chapterId] = (now, fetch);
+        pageLists[chapterId] = (now, RequestOrder.InBackground, fetch);
         return fetch.WaitAsync(ct);
     }
 
@@ -313,7 +314,7 @@ public sealed partial class MangaDexSource : ISource
 
     private async Task<IReadOnlyList<PageRef>> FetchPageListAsync(string chapterId, string chapterUrl)
     {
-        var response = await GetWithTimeoutAsync<AtHomeResponse>($"/at-home/server/{chapterId}").ConfigureAwait(false)
+        var response = await client.GetAsync<AtHomeResponse>($"/at-home/server/{chapterId}", patience: ShortCallTimeout).ConfigureAwait(false)
             ?? throw new HttpRequestException($"MangaDex returned no at-home server for {chapterUrl}");
         var quality = options.DataSaver ? "data-saver" : "data";
         var files = options.DataSaver ? response.Chapter.DataSaver : response.Chapter.Data;
@@ -333,19 +334,6 @@ public sealed partial class MangaDexSource : ISource
             .Select(m => MangaDexMapper.CreateBasic(m, DexLang, options.CoverQuality))
             .ToList();
         return new MangasPage(mangas, HasNextPage(response, offset));
-    }
-
-    private async Task<T?> GetWithTimeoutAsync<T>(string path) where T : class
-    {
-        using var timeout = new CancellationTokenSource(ShortCallTimeout);
-        try
-        {
-            return await client.GetAsync<T>(path, timeout.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException ex)
-        {
-            throw new HttpRequestException($"MangaDex timed out for {path}", ex);
-        }
     }
 
     private static bool HasNextPage(ChapterListResponse response, int offset) => HasNextPage(response.Limit, offset, response.Total);

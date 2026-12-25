@@ -1,22 +1,18 @@
 package dev.errnolink.tsuzuki.ui.settings
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import dev.errnolink.tsuzuki.designsystem.GroupedRow
 import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
+import dev.errnolink.tsuzuki.designsystem.Check
 import dev.errnolink.tsuzuki.designsystem.ContextMenuAction
 import dev.errnolink.tsuzuki.designsystem.Ellipsis
 import dev.errnolink.tsuzuki.designsystem.Trash2
@@ -36,6 +32,7 @@ fun ExtensionStoresList(
     onCopy: (ExtensionStore) -> Unit,
     onOpenWebsite: (ExtensionStore) -> Unit,
     onOpenDiscord: (ExtensionStore) -> Unit,
+    onClickApprove: (ExtensionStore) -> Unit,
     onClickDelete: (ExtensionStore) -> Unit,
     onClickEnable: (ExtensionStore) -> Unit,
     onClickDisable: (ExtensionStore) -> Unit,
@@ -43,13 +40,13 @@ fun ExtensionStoresList(
     modifier: Modifier = Modifier,
 ) {
     InsetGroupedList(modifier = modifier) {
-        repos.forEachIndexed { index, store ->
-            if (index > 0) GroupDivider()
+        repos.forEach { store ->
             ExtensionStoresListItem(
                 store = store,
                 onOpenWebsite = { onOpenWebsite(store) },
                 onOpenDiscord = { onOpenDiscord(store) },
                 onCopy = { onCopy(store) },
+                onApprove = { onClickApprove(store) },
                 onDelete = { onClickDelete(store) },
                 onEnable = { onClickEnable(store) },
                 onDisable = { onClickDisable(store) },
@@ -65,16 +62,22 @@ private fun ExtensionStoresListItem(
     onOpenWebsite: () -> Unit,
     onOpenDiscord: () -> Unit,
     onCopy: () -> Unit,
+    onApprove: () -> Unit,
     onDelete: () -> Unit,
     isDisabled: Boolean,
     onEnable: () -> Unit,
     onDisable: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val subtitle = when {
+        !store.hasValidSigningKey -> "No signing key yet: ${store.indexUrl}"
+        !store.isApproved -> "Pending approval: ${store.indexUrl}"
+        isDisabled -> "Disabled"
+        else -> store.indexUrl
+    }
     GroupedRow(
         title = store.name,
-        subtitle = if (isDisabled) "Disabled" else store.indexUrl,
-        divider = false,
+        subtitle = subtitle,
         leading = {
             Image(
                 painter = painterResource(repoResId(store.signingKey)),
@@ -85,10 +88,10 @@ private fun ExtensionStoresListItem(
         trailing = {
             androidx.compose.foundation.layout.Box {
                 ShellAction("Repository actions", TsuzukiIcons.Ellipsis, { expanded = true })
-                StoreMenu(store, expanded, isDisabled, onOpenWebsite, onOpenDiscord, onCopy, onEnable, onDisable, onDelete) { expanded = false }
+                StoreMenu(store, expanded, isDisabled, onOpenWebsite, onOpenDiscord, onCopy, onApprove, onEnable, onDisable, onDelete) { expanded = false }
             }
         },
-        onClick = onOpenWebsite,
+        onClick = if (!store.isApproved) onApprove else onOpenWebsite,
     )
 }
 
@@ -100,6 +103,7 @@ private fun StoreMenu(
     onOpenWebsite: () -> Unit,
     onOpenDiscord: () -> Unit,
     onCopy: () -> Unit,
+    onApprove: () -> Unit,
     onEnable: () -> Unit,
     onDisable: () -> Unit,
     onDelete: () -> Unit,
@@ -109,19 +113,30 @@ private fun StoreMenu(
         expanded = expanded,
         label = store.name,
         actions = buildList {
+            if (!store.isApproved && store.hasValidSigningKey) {
+                add(
+                    ContextMenuAction(
+                        "Approve repository",
+                        icon = { dev.errnolink.tsuzuki.designsystem.TsuzukiIcon(TsuzukiIcons.Check, null) },
+                        onClick = onApprove,
+                    ),
+                )
+            }
             add(ContextMenuAction("Website", icon = { dev.errnolink.tsuzuki.designsystem.TsuzukiIcon(TsuzukiIcons.Globe, null) }, onClick = onOpenWebsite))
             if (store.contact.discord != null) {
                 add(ContextMenuAction("Discord", icon = { dev.errnolink.tsuzuki.designsystem.TsuzukiIcon(TsuzukiIcons.Globe, null) }, onClick = onOpenDiscord))
             }
             add(ContextMenuAction("Copy URL", icon = { dev.errnolink.tsuzuki.designsystem.TsuzukiIcon(TsuzukiIcons.Copy, null) }, onClick = onCopy))
-            add(
-                ContextMenuAction(
-                    if (isDisabled) "Enable repository" else "Disable repository",
-                    icon = { dev.errnolink.tsuzuki.designsystem.TsuzukiIcon(TsuzukiIcons.EyeOff, null) },
-                    group = 1,
-                    onClick = if (isDisabled) onEnable else onDisable,
-                ),
-            )
+            if (store.isApproved) {
+                add(
+                    ContextMenuAction(
+                        if (isDisabled) "Enable repository" else "Disable repository",
+                        icon = { dev.errnolink.tsuzuki.designsystem.TsuzukiIcon(TsuzukiIcons.EyeOff, null) },
+                        group = 1,
+                        onClick = if (isDisabled) onEnable else onDisable,
+                    ),
+                )
+            }
             add(
                 ContextMenuAction(
                     "Delete repository",

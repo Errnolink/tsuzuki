@@ -17,11 +17,23 @@ class TrustExtension(
     fun isTrusted(pkgInfo: PackageInfo, fingerprints: List<String>, stores: List<ExtensionStore>): Boolean {
         // KMK -->
         if (isDebugBuildType) return true
-        if (fingerprints.contains(KOMIKKU_SIGNATURE)) return true
         // KMK <--
-        val trustedFingerprints = stores.mapTo(HashSet()) { it.signingKey }
+        return isTrustedStrict(pkgInfo, fingerprints, stores)
+    }
+
+    internal fun isTrustedStrict(
+        pkgInfo: PackageInfo,
+        fingerprints: List<String>,
+        stores: List<ExtensionStore>,
+    ): Boolean {
+        if (fingerprints.isEmpty()) return false
+        if (fingerprints.any { it.equals(KOMIKKU_SIGNATURE, ignoreCase = true) }) return true
+        val trustedFingerprints = stores
+            .asSequence()
+            .filter { it.isTrustedForExtensions }
+            .mapTo(HashSet()) { it.signingKey.lowercase() }
         val key = "${pkgInfo.packageName}:${PackageInfoCompat.getLongVersionCode(pkgInfo)}:${fingerprints.last()}"
-        return trustedFingerprints.any { fingerprints.contains(it) } || key in preferences.trustedExtensions().get()
+        return fingerprints.any { it.lowercase() in trustedFingerprints } || key in preferences.trustedExtensions().get()
     }
 
     fun trust(pkgName: String, versionCode: Long, signatureHash: String) {

@@ -37,8 +37,10 @@ import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import dev.errnolink.tsuzuki.data.merge.store.MergeBackup
+import dev.errnolink.tsuzuki.data.merge.store.MergeStoreSwitch
 import dev.errnolink.tsuzuki.sync.ExtensionSync
-import eu.kanade.domain.sync.SyncPreferences
+import dev.errnolink.tsuzuki.work.AutoBackupFile
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.time.Instant
@@ -70,20 +72,14 @@ class BackupCreator(
 
     suspend fun backup(uri: Uri, options: BackupOptions): String {
         var file: UniFile? = null
+        var autoFile: AutoBackupFile? = null
         try {
             file = if (isAutoBackup) {
                 // Get dir of file and create
                 val dir = UniFile.fromUri(context, uri)
 
-                // Delete older backups
-                dir?.listFiles { _, filename -> FILENAME_REGEX.matches(filename) }
-                    .orEmpty()
-                    .sortedByDescending { it.name }
-                    .drop(MAX_AUTO_BACKUPS - 1)
-                    .forEach { it.delete() }
-
-                // Create new file to place backup
-                dir?.createFile(getFilename())
+                // Not under its final name until it is complete: the app may be killed on the way
+                dir?.let(::AutoBackupFile)?.also { autoFile = it }?.create()
             } else {
                 UniFile.fromUri(context, uri)
             }
@@ -114,7 +110,7 @@ class BackupCreator(
                         backupCategories = backupCategories(options),
                         backupSources = backupSources(backupManga),
                         backupPreferences = backupAppPreferences(options),
-                        backupExtensionStores = backupExtensionStores(options),
+                        backupExtensionStores = backupExtensionStores(options, approvedOnly = false),
                         backupSourcePreferences = backupSourcePreferences(options),
                         // SY -->
                         backupSavedSearches = backupSavedSearches(options),
@@ -126,8 +122,8 @@ class BackupCreator(
                     )
 
                     // KMK -->
-                    if (options.appSettings && Injekt.get<SyncPreferences>().syncExtensions().get()) {
-                        metadata.wantedExtensions = ExtensionSync.buildSection()
+                    if (options.appSettings) {
+                        metadata.wantedExtensions = ExtensionSync.buildFileSection()
                     }
                     // KMK <--
 
@@ -137,10 +133,11 @@ class BackupCreator(
                         throw IllegalStateException(context.stringResource(MR.strings.empty_backup_error))
                     }
                 }
-            val fileUri = file.uri
-
             // Make sure it's a valid backup file
-            BackupFileValidator(context).validate(fileUri)
+            BackupFileValidator(context).validate(file.uri)
+
+            // Only now older backups go
+            val fileUri = (autoFile?.finish(file, getFilename(), FILENAME_REGEX, MAX_AUTO_BACKUPS) ?: file).uri
 
             if (isAutoBackup) {
                 backupPreferences.lastAutoBackupTimestamp().set(Instant.now().toEpochMilli())
@@ -161,8 +158,13 @@ class BackupCreator(
     }
 
     suspend fun backupMangas(mangas: List<Manga>, options: BackupOptions): List<BackupManga> {
-        if (!options.libraryEntries) return emptyList()
+        if (!options.libraryEntries || mangas.isEmpty()) return emptyList()
 
+        // A title converted to the Neko-style merge leaves as the old shape an older app reads.
+        if (MergeStoreSwitch.ENABLED) {
+            val unique = mangas.distinctBy { it.id }
+            return MergeBackup().project(unique, mangaBackupCreator(unique, options), options)
+        }
         return mangaBackupCreator(mangas, options)
     }
 
@@ -176,10 +178,14 @@ class BackupCreator(
         return preferenceBackupCreator.createApp(includePrivatePreferences = options.privateSettings)
     }
 
-    internal suspend fun backupExtensionStores(options: BackupOptions): List<BackupExtensionStore> {
+    /** By default only the approved stores, which is what a sync sends. */
+    internal suspend fun backupExtensionStores(
+        options: BackupOptions,
+        approvedOnly: Boolean = true,
+    ): List<BackupExtensionStore> {
         if (!options.extensionStores) return emptyList()
 
-        return extensionStoresBackupCreator()
+        return extensionStoresBackupCreator(approvedOnly)
     }
 
     fun backupSourcePreferences(options: BackupOptions): List<BackupSourcePreferences> {

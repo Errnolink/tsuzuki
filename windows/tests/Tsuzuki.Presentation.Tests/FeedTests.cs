@@ -14,8 +14,6 @@ public sealed class FeedTests
     private static UpdateEntry Update(long mangaId, long chapterId, double number, long fetched, bool read = false) =>
         new(mangaId, "Title " + mangaId, null, chapterId, "Ch. " + number, number, null, fetched, fetched, read, 0, 2499283573021220255);
 
-    private static HistoryEntry Read(long mangaId, long chapterId, long at) =>
-        new(mangaId, "Title " + mangaId, null, chapterId, "Ch", chapterId, 0, at, 2499283573021220255, null);
 
     [Fact]
     public void New_chapters_of_one_title_on_one_day_collapse_into_one_row()
@@ -51,20 +49,4 @@ public sealed class FeedTests
         Assert.Equal([13L], UpdateClusters.UnreadIds(updates));
     }
 
-    [Fact]
-    public void Reading_one_title_several_times_in_a_row_shows_as_one_streak_per_day()
-    {
-        var history = new[]
-        {
-            Read(1, 3, At(0, 12)),
-            Read(1, 2, At(0, 11)),
-            Read(2, 9, At(0, 10)),
-            Read(1, 1, At(0, 9)),
-            Read(1, 0, At(1, 9)),
-        };
-
-        var streaks = HistoryStreaks.Build(history, Day);
-
-        Assert.Equal([2, 1, 1, 1], streaks.Select(s => s.Count));
-    }
 }

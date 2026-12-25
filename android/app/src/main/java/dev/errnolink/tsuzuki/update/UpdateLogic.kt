@@ -25,10 +25,42 @@ object UpdateLogic {
         return json.decodeFromString(ListSerializer(GithubRelease.serializer()), jsonString)
     }
 
-    fun latestAndroidRelease(releases: List<GithubRelease>): GithubRelease? {
+    fun latestAndroidRelease(releases: List<GithubRelease>): GithubRelease? = androidReleases(releases).firstOrNull()
+
+    /** Published releases of the app, the newest first. */
+    private fun androidReleases(releases: List<GithubRelease>): List<GithubRelease> {
         return releases
             .filter { !it.draft && !it.prerelease && releaseTagRegex.containsMatchIn(it.tagName) }
-            .maxWithOrNull { a, b -> compareSemver(a.tagName, b.tagName) }
+            .sortedWith { a, b -> compareSemver(b.tagName, a.tagName) }
+    }
+
+    /**
+     * The newest release this phone can install, when it is newer than the app. [learnedSdks] holds what the APK
+     * behind a download address turned out to need, for releases whose notes do not say it.
+     */
+    fun decide(
+        releases: List<GithubRelease>,
+        applicationId: String,
+        supportedAbis: Array<String>,
+        currentVersionCode: Long,
+        currentVersionName: String,
+        deviceSdk: Int,
+        learnedSdks: Map<String, Int> = emptyMap(),
+    ): CheckResult {
+        var refused: CheckResult? = null
+        for (release in androidReleases(releases)) {
+            val candidate = findReleaseCandidate(
+                release = release,
+                applicationId = applicationId,
+                supportedAbis = supportedAbis,
+                currentVersionCode = currentVersionCode,
+                currentVersionName = currentVersionName,
+            ) ?: break
+            val sdk = AndroidRequirement.fromNotes(release.body) ?: learnedSdks[candidate.downloadUrl]
+            if (sdk == null || sdk <= deviceSdk) return CheckResult.NewUpdate(candidate)
+            if (refused == null) refused = CheckResult.NeedsNewerAndroid(candidate.versionName, sdk)
+        }
+        return refused ?: CheckResult.NoNewUpdate
     }
 
     fun extractVersionCode(tagName: String, assetVersionCode: Long? = null): Long? {

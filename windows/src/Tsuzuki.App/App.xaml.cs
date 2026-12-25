@@ -7,20 +7,15 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
-        if (!DevHarness.Active && Tsuzuki.Core.AppIdentity.IsPreview)
-        {
-            try
-            {
-                Tsuzuki.Core.Storage.LibrarySnapshot.SeedFrom(Tsuzuki.Core.AppPaths.Stable, Tsuzuki.Core.AppPaths.Default);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
-            {
-                Log.Error("preview-seed", e);
-            }
-        }
+        AppSettings.SaveFailed += e => Log.Error("settings-save", e);
         Services.Settings = AppSettings.Load(DevHarness.ResolvePaths().Settings);
+#if TSUZUKI_DEV
+        Dev.SampleLibrary.ApplyDefaults(Services.Settings);
+#endif
         Tsuzuki.Core.Library.ChapterGrouping.PreferredFor = id => Services.Settings.PreferredGroups.TryGetValue(id, out var group) ? group : null;
+#if TSUZUKI_DEV
         DevHarness.ApplyThemeOverride();
+#endif
         if (Services.Settings.Theme != ThemeChoice.System)
         {
             RequestedTheme = Services.Settings.Theme == ThemeChoice.Light ? ApplicationTheme.Light : ApplicationTheme.Dark;
@@ -51,8 +46,16 @@ public partial class App : Application
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
+        Design.StyleHost.Install();
         MainWindow = new MainWindow();
         Program.PublishWindowHandle(WinRT.Interop.WindowNative.GetWindowHandle(MainWindow));
+#if TSUZUKI_DEV
+        if (DevHarness.Current is { RenderOutput: not null })
+        {
+            Dev.RenderRun.ShowOffScreen(MainWindow);
+        }
+        else
+#endif
         if (!Environment.GetCommandLineArgs().Contains("--background", StringComparer.OrdinalIgnoreCase))
         {
             MainWindow.Activate();

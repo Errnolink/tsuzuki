@@ -147,9 +147,9 @@ private fun Gallery(
         item {
             GallerySection("Controls from Kasane") {
                 InsetGroupedList(title = "Switch", footer = "Held, the thumb stretches into a glass lens; drag it to toggle.") {
-                    GroupedRow("With check icon", checked = switchOn, onCheckedChange = { switchOn = it }, thumbIcon = true, divider = false)
-                    GroupedRow("Off", checked = switchOff, onCheckedChange = { switchOff = it }, divider = false)
-                    GroupedRow("Disabled", checked = true, onCheckedChange = {}, enabled = false, divider = false)
+                    GroupedRow("With check icon", checked = switchOn, onCheckedChange = { switchOn = it }, thumbIcon = true)
+                    GroupedRow("Off", checked = switchOff, onCheckedChange = { switchOff = it })
+                    GroupedRow("Disabled", checked = true, onCheckedChange = {}, enabled = false)
                 }
                 SliderRow("Continuous slider", sliderValue, sliderValue.toString(), 0..100, true, { sliderValue = it }, Modifier.fillMaxWidth(), startLabel = "0", endLabel = "100")
                 SliderRow("Stepped slider", steppedValue, "$steppedValue%", 0..100 step 25, true, { steppedValue = it }, Modifier.fillMaxWidth(), startLabel = "0%", endLabel = "100%")
@@ -259,23 +259,17 @@ private fun Gallery(
         }
         item {
             GallerySection("Button groups") {
-                TsuzukiText("Standard — press one, it grows", style = TsuzukiTheme.typography.title3)
-                ButtonGroup {
-                    item(onClick = { notice = "Save" }) {
-                        GalleryIcon(3, false)
-                        TsuzukiText("Save")
-                    }
-                    item(onClick = { notice = "Download" }) {
-                        GalleryIcon(4, false)
-                        TsuzukiText("Download")
-                    }
-                    item(onClick = { notice = "More" }) {
-                        GalleryIcon(5, false)
-                    }
-                }
+                TsuzukiText("Actions — press one, it grows", style = TsuzukiTheme.typography.title3)
+                ActionGroup(
+                    listOf(
+                        GroupAction("read", "Read", TsuzukiIcons.Check, { notice = "Read" }, prominent = true),
+                        GroupAction("save", "Save", TsuzukiIcons.Bookmark, { notice = "Save" }),
+                        GroupAction("delete", "Delete", TsuzukiIcons.Trash2, { notice = "Delete" }, enabled = false),
+                    ),
+                )
                 TsuzukiText("Connected, single select", style = TsuzukiTheme.typography.title3)
                 val modes = listOf("Paged", "Scroll", "Webtoon", "Spread")
-                ButtonGroup(connected = true, height = 40.dp) {
+                ButtonGroup(height = 40.dp) {
                     modes.forEachIndexed { index, mode ->
                         item(onClick = { singleGroup = index }, selected = singleGroup == index) {
                             Row(Modifier.padding(horizontal = 14.dp)) {
@@ -286,7 +280,7 @@ private fun Gallery(
                 }
                 TsuzukiText("Connected, multi select", style = TsuzukiTheme.typography.title3)
                 val filters = listOf("Unread", "Downloaded", "Finished")
-                ButtonGroup(connected = true, height = 40.dp) {
+                ButtonGroup(height = 40.dp) {
                     filters.forEachIndexed { index, filter ->
                         item(
                             onClick = { multiGroup = multiGroup.toMutableList().also { it[index] = !it[index] } },
@@ -300,7 +294,7 @@ private fun Gallery(
                 }
                 TsuzukiText("Connected, fill the row", style = TsuzukiTheme.typography.title3)
                 val fonts = listOf("Literata", "Source", "Legible")
-                ButtonGroup(connected = true, fill = true, height = 40.dp) {
+                ButtonGroup(fill = true, height = 40.dp) {
                     fonts.forEachIndexed { index, font ->
                         item(onClick = { singleGroup = index }, selected = singleGroup == index) {
                             TsuzukiText(font, style = TsuzukiTheme.typography.subhead.copy(fontWeight = FontWeight.SemiBold))
@@ -409,7 +403,7 @@ private fun Gallery(
                 GroupedRow("Reduce transparency", checked = opaque, onCheckedChange = onOpaque)
                 GroupedRow("Reduce motion", checked = reduced, onCheckedChange = onReduced)
                 GroupedRow("Reading settings", value = "Medium / Large", chevron = true, onClick = { sheet = true })
-                GroupedRow("Download quality", subtitle = "Stored only on this device", value = "Original", divider = false)
+                GroupedRow("Download quality", subtitle = "Stored only on this device", value = "Original")
             }
         }
         item {

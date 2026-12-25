@@ -133,20 +133,3 @@ public static class UpdateClusters
         updates.Where(u => !u.Read).Select(u => u.ChapterId).Distinct().ToList();
 }
 
-public static class HistoryStreaks
-{
-    public static IReadOnlyList<IReadOnlyList<HistoryEntry>> Build(IReadOnlyList<HistoryEntry> history, Func<long, string> dayOf)
-    {
-        var streaks = new List<List<HistoryEntry>>();
-        foreach (var entry in history)
-        {
-            if (streaks.Count > 0 && streaks[^1][0].MangaId == entry.MangaId && dayOf(streaks[^1][0].LastReadAt) == dayOf(entry.LastReadAt))
-            {
-                streaks[^1].Add(entry);
-                continue;
-            }
-            streaks.Add([entry]);
-        }
-        return streaks;
-    }
-}

@@ -1,8 +1,9 @@
+using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Markup;
-using Microsoft.UI.Xaml.Media.Animation;
+using Tsuzuki.App.Controls;
 using Tsuzuki.App.Design;
 using Tsuzuki.App.Navigation;
 using Tsuzuki.Core.Downloads;
@@ -15,13 +16,16 @@ public sealed partial class DownloadsPage : TzPage, ITzPage, ICoverHost
         """<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><Grid MinHeight="60" /></DataTemplate>""");
 
     private readonly ListView list;
-    private readonly TextBlock summary = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly ObservableCollection<DownloadItem> liveItems = [];
+    private readonly TextBlock summary = new();
+    private readonly Grid summaryLine = new() { MinHeight = Tz.Type.PageLine, VerticalAlignment = VerticalAlignment.Top };
     private readonly TextBlock queueTitle = new() { Text = "Queue" };
-    private readonly TextBlock emptyQueue = new() { Text = "Nothing is downloading. Choose Download on a title or a chapter to save it for offline reading.", TextWrapping = TextWrapping.Wrap };
-    private readonly Button pause = new() { MinWidth = 96 };
-    private readonly Button retry = new() { Content = "Retry failed" };
-    private readonly Button cancelAll = new() { Content = "Cancel all" };
-    private readonly StackPanel downloadedPanel = new() { Spacing = 4 };
+    private readonly TextBlock emptyQueue = new() { Text = "Nothing downloaded yet. Choose Download on a title or a chapter to read it offline.", TextWrapping = TextWrapping.Wrap };
+    private readonly Button pause = ControlSize.List(new Button());
+    private readonly Button retry = ControlSize.List(new Button { Content = "Retry failed" });
+    private readonly Button cancelAll = ControlSize.List(new Button { Content = "Cancel all" });
+    private readonly StackPanel downloadedPanel = new() { Spacing = Tz.Space.XSmall };
+    private bool nothingSaved;
     private readonly TextBlock downloadedTitle = new() { Text = "Downloaded" };
     private readonly StackPanel titleBlock = new();
     private readonly Dictionary<long, Row> bound = [];
@@ -36,15 +40,19 @@ public sealed partial class DownloadsPage : TzPage, ITzPage, ICoverHost
         {
             SelectionMode = ListViewSelectionMode.None,
             ItemTemplate = RowTemplate,
-            ItemContainerTransitions = new TransitionCollection(),
-            Padding = new Thickness(36, 28, 36, 56),
+            ItemContainerTransitions = ListMotion.ItemTransitions(),
+            Padding = new Thickness(Tz.Space.PageRegular, Tz.Space.Section, Tz.Space.PageRegular, Tz.Space.ListEnd),
             Header = BuildHeader(),
             Footer = BuildFooter(),
+            ItemsSource = liveItems,
         };
+        App.MainWindow.Shell.ContentClassChanged += (_, _) => ApplyWidthClass();
+        Loaded += (_, _) => ApplyWidthClass();
+        ApplyWidthClass();
         var itemStyle = new Style(typeof(ListViewItem));
         itemStyle.Setters.Add(new Setter(ListViewItem.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
         itemStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
-        itemStyle.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(0, 0, 0, 4)));
+        itemStyle.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(0, 0, 0, Tz.Space.XSmall)));
         itemStyle.Setters.Add(new Setter(Control.IsTabStopProperty, false));
         list.ItemContainerStyle = itemStyle;
         list.ContainerContentChanging += OnContainerChanging;
@@ -85,19 +93,28 @@ public sealed partial class DownloadsPage : TzPage, ITzPage, ICoverHost
 
     private static T Res<T>(string key) => (T)Application.Current.Resources[key];
 
+    private void ApplyWidthClass()
+    {
+        var shell = App.MainWindow.Shell;
+        var pad = Tz.Space.Page(shell.ContentClass);
+        list.Padding = new Thickness(pad, Tz.Space.PageTop, pad, Tz.Space.ListEnd);
+        // Beside the buttons there is no room for the status on a narrow page.
+        var narrow = shell.ContentClass == Tsuzuki.Presentation.WidthClass.Narrow;
+        Grid.SetRow(summaryLine, narrow ? 1 : 0);
+        Grid.SetColumn(summaryLine, narrow ? 0 : 1);
+        Grid.SetColumnSpan(summaryLine, narrow ? 3 : 1);
+    }
+
     private UIElement BuildHeader()
     {
-        var header = new StackPanel { Spacing = 16, Margin = new Thickness(0, 0, 0, 12), MaxWidth = 1080, HorizontalAlignment = HorizontalAlignment.Stretch };
-        titleBlock.Children.Add(new TextBlock { Text = "Downloads", Style = Res<Style>("TzLargeTitle"), Margin = new Thickness(0, 2, 0, 0) });
-        header.Children.Add(titleBlock);
+        var header = new StackPanel { Spacing = Tz.Space.Large, Margin = new Thickness(0, 0, 0, Tz.Space.Medium), HorizontalAlignment = HorizontalAlignment.Stretch };
+        titleBlock.Children.Add(new TextBlock { Text = "Downloads", Style = Res<Style>("TzLargeTitle") });
         summary.Style = Res<Style>("TzSecondary");
         AutomationProperties.SetLiveSetting(summary, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
-        header.Children.Add(summary);
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        actions.Children.Add(pause);
-        actions.Children.Add(retry);
-        actions.Children.Add(cancelAll);
-        var folder = new Button { Content = "Open folder" };
+        summary.TextTrimming = TextTrimming.CharacterEllipsis;
+        summary.TextWrapping = TextWrapping.NoWrap;
+        summary.VerticalAlignment = VerticalAlignment.Center;
+        var folder = ControlSize.List(new Button { Content = "Open folder" });
         folder.Click += (_, _) => _ = Log.Guard("downloads-folder", async () =>
         {
             if (Services.Engine is { } engine)
@@ -106,8 +123,18 @@ public sealed partial class DownloadsPage : TzPage, ITzPage, ICoverHost
                 await Windows.System.Launcher.LaunchFolderPathAsync(engine.Downloads.Options.Root);
             }
         });
-        actions.Children.Add(folder);
-        header.Children.Add(actions);
+        var actions = new ButtonRow(pause, retry, cancelAll, folder) { VerticalAlignment = VerticalAlignment.Bottom };
+        var bar = new Grid { MinHeight = Tz.Size.PageBar, ColumnSpacing = Tz.Space.Medium, RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Auto } } };
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        titleBlock.VerticalAlignment = VerticalAlignment.Top;
+        bar.Children.Add(titleBlock);
+        summaryLine.Children.Add(summary);
+        bar.Children.Add(summaryLine);
+        Grid.SetColumn(actions, 2);
+        bar.Children.Add(actions);
+        header.Children.Add(bar);
         queueTitle.Style = Res<Style>("TzBodyStrong");
         header.Children.Add(queueTitle);
         emptyQueue.Style = Res<Style>("TzCaption");
@@ -117,7 +144,7 @@ public sealed partial class DownloadsPage : TzPage, ITzPage, ICoverHost
 
     private UIElement BuildFooter()
     {
-        var footer = new StackPanel { Spacing = 8, Margin = new Thickness(0, 24, 0, 0), MaxWidth = 1080, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var footer = new StackPanel { Spacing = Tz.Space.Small, Margin = new Thickness(0, Tz.Space.Section, 0, 0), HorizontalAlignment = HorizontalAlignment.Stretch };
         downloadedTitle.Style = Res<Style>("TzBodyStrong");
         footer.Children.Add(downloadedTitle);
         footer.Children.Add(downloadedPanel);
@@ -181,9 +208,9 @@ public sealed partial class DownloadsPage : TzPage, ITzPage, ICoverHost
             return;
         }
         var next = engine.Downloads.Items.ToList();
-        var sameOrder = next.Count == items.Count && next.Select(i => i.Id).SequenceEqual(items.Select(i => i.Id));
+        var sameOrder = next.Count == liveItems.Count && next.Select(i => i.Id).SequenceEqual(liveItems.Select(i => i.Id));
         items = next;
-        if (sameOrder && list.ItemsSource is not null)
+        if (sameOrder)
         {
             foreach (var item in next)
             {
@@ -195,25 +222,49 @@ public sealed partial class DownloadsPage : TzPage, ITzPage, ICoverHost
         }
         else
         {
-            bound.Clear();
-            list.ItemsSource = next;
+            var current = new Tsuzuki.Presentation.GroupSnapshot<string>("queue", [.. liveItems.Select(i => i.Id.ToString())]);
+            var target = new Tsuzuki.Presentation.GroupSnapshot<string>("queue", [.. next.Select(i => i.Id.ToString())]);
+            var changes = Tsuzuki.Presentation.GroupedMotion.Patch([current], [target], id => id);
+            var byId = next.ToDictionary(i => i.Id.ToString());
+            foreach (var change in changes)
+            {
+                switch (change.Kind)
+                {
+                    case Tsuzuki.Presentation.ListChangeKind.ItemRemove when change.Index < liveItems.Count:
+                        liveItems.RemoveAt(change.Index);
+                        break;
+                    case Tsuzuki.Presentation.ListChangeKind.ItemAdd when change.Index <= liveItems.Count && byId.TryGetValue(change.ItemSignature, out var added):
+                        liveItems.Insert(change.Index, added);
+                        break;
+                    case Tsuzuki.Presentation.ListChangeKind.ItemMove when change.FromIndex < liveItems.Count && change.Index < liveItems.Count:
+                        liveItems.Move(change.FromIndex, change.Index);
+                        break;
+                }
+            }
         }
         var block = engine.Downloads.Block;
         var failed = next.Count(i => i.State == DownloadState.Failed);
         summary.Text = (next.Count, block) switch
         {
-            (0, _) => "Downloaded chapters open instantly and read with no connection.",
-            (_, DownloadBlock.Paused) => $"{next.Count} waiting · paused",
+            (0, _) => string.Empty,
+            (_, DownloadBlock.Paused) => $"{next.Count} waiting, paused",
             (_, DownloadBlock.Metered) => $"{next.Count} waiting for an unmetered connection (Settings › Downloads)",
-            (_, DownloadBlock.LowSpace) => $"{next.Count} waiting · less than 1 GB free on the download drive",
-            _ => $"{next.Count} in the queue" + (failed > 0 ? $" · {failed} failed" : string.Empty),
+            (_, DownloadBlock.LowSpace) => $"{next.Count} waiting, less than 1 GB free on the download drive",
+            _ => $"{next.Count} in the queue" + (failed > 0 ? $", {failed} failed" : string.Empty),
         };
         pause.Content = block == DownloadBlock.Paused ? "Resume" : "Pause";
         AutomationProperties.SetName(pause, block == DownloadBlock.Paused ? "Resume downloads" : "Pause downloads");
         retry.Visibility = failed > 0 ? Visibility.Visible : Visibility.Collapsed;
-        cancelAll.IsEnabled = next.Count > 0;
-        emptyQueue.Visibility = next.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        var working = next.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        pause.Visibility = working;
+        cancelAll.Visibility = working;
+        queueTitle.Visibility = working;
+        ShowEmpty();
+        list.VerticalAlignment = next.Count == 0 ? VerticalAlignment.Top : VerticalAlignment.Stretch;
     }
+
+    private void ShowEmpty() =>
+        emptyQueue.Visibility = nothingSaved && liveItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
     private async Task LoadDownloadedAsync()
     {
@@ -229,32 +280,34 @@ public sealed partial class DownloadsPage : TzPage, ITzPage, ICoverHost
         }
         downloadedPanel.Children.Clear();
         var series = entries.GroupBy(e => (e.MangaId, e.MangaTitle)).OrderBy(g => g.Key.MangaTitle, StringComparer.CurrentCultureIgnoreCase).ToList();
+        downloadedTitle.Visibility = series.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        nothingSaved = series.Count == 0;
+        ShowEmpty();
         downloadedTitle.Text = series.Count == 0
             ? "Downloaded"
-            : $"Downloaded · {entries.Count} chapters · {Size(entries.Sum(e => e.Bytes))}";
+            : $"Downloaded: {entries.Count} chapters, {Size(entries.Sum(e => e.Bytes))}";
         if (series.Count == 0)
         {
-            downloadedPanel.Children.Add(new TextBlock { Text = "No downloaded chapters yet.", Style = Res<Style>("TzCaption") });
             return;
         }
         foreach (var group in series)
         {
-            var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(16, 10, 12, 10), CornerRadius = new CornerRadius(6), Background = Theme.Brush("TzCardBackground") };
+            var row = new Grid { ColumnSpacing = Tz.Space.Medium, Padding = new Thickness(Tz.Space.Large, Tz.Space.Small, Tz.Space.Medium, Tz.Space.Small), CornerRadius = Design.Tz.Radius("TzCardRadius"), Background = Theme.Brush("TzCardBackground") };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var text = new StackPanel();
             text.Children.Add(new TextBlock { Text = group.Key.MangaTitle, Style = Res<Style>("TzBodyStrong"), TextTrimming = TextTrimming.CharacterEllipsis });
-            text.Children.Add(new TextBlock { Text = $"{group.Count()} chapters · {Size(group.Sum(e => e.Bytes))}", Style = Res<Style>("TzCaption") });
+            text.Children.Add(new TextBlock { Text = $"{group.Count()} chapters, {Size(group.Sum(e => e.Bytes))}", Style = Res<Style>("TzCaption") });
             row.Children.Add(text);
-            var open = new Button { Content = "Open" };
+            var open = ControlSize.List(new Button { Content = "Open" });
             AutomationProperties.SetName(open, $"Open {group.Key.MangaTitle}");
             var mangaId = group.Key.MangaId;
             row.Tag = mangaId;
             open.Click += (_, _) => _ = Log.Guard("downloads-open", () => AppNav.OpenDetailsAsync(mangaId, row));
             Grid.SetColumn(open, 1);
             row.Children.Add(open);
-            var delete = new Button { Content = "Delete" };
+            var delete = ControlSize.List(new Button { Content = "Delete" });
             AutomationProperties.SetName(delete, $"Delete downloads of {group.Key.MangaTitle}");
             var chapters = group.Select(e => (e.MangaId, e.ChapterUrl)).ToList();
             delete.Click += (_, _) => _ = Log.Guard("downloads-delete", async () =>
@@ -317,16 +370,16 @@ public sealed partial class DownloadsPage : TzPage, ITzPage, ICoverHost
     {
         private readonly TextBlock title = new() { TextTrimming = TextTrimming.CharacterEllipsis };
         private readonly TextBlock detail = new() { TextTrimming = TextTrimming.CharacterEllipsis };
-        private readonly ProgressBar progress = new() { Minimum = 0, Maximum = 1, MinHeight = 3, Margin = new Thickness(0, 6, 0, 0) };
-        private readonly Button up = new() { Content = new FontIcon { Glyph = "\uE70E", FontSize = 12 } };
-        private readonly Button down = new() { Content = new FontIcon { Glyph = "\uE70D", FontSize = 12 } };
-        private readonly Button action = new() { MinWidth = 88 };
+        private readonly ProgressBar progress = new() { Minimum = 0, Maximum = 1, MinHeight = Tz.Size.Progress, Margin = new Thickness(0, Tz.Space.Compact, 0, 0) };
+        private readonly Button up = new() { Content = new FontIcon { Glyph = Icons.ChevronUp, FontFamily = (Microsoft.UI.Xaml.Media.FontFamily)Application.Current.Resources["TzIconFont"], FontSize = Tz.Icon.Small } };
+        private readonly Button down = new() { Content = new FontIcon { Glyph = Icons.ChevronDown, FontFamily = (Microsoft.UI.Xaml.Media.FontFamily)Application.Current.Resources["TzIconFont"], FontSize = Tz.Icon.Small } };
+        private readonly Button action = ControlSize.List(new Button());
 
         public Row(Grid root, DownloadsPage page)
         {
-            root.ColumnSpacing = 8;
-            root.Padding = new Thickness(16, 10, 12, 10);
-            root.CornerRadius = new CornerRadius(6);
+            root.ColumnSpacing = Tz.Space.Small;
+            root.Padding = new Thickness(Tz.Space.Large, Tz.Space.Small, Tz.Space.Medium, Tz.Space.Small);
+            root.CornerRadius = Design.Tz.Radius("TzCardRadius");
             root.Background = Theme.Brush("TzCardBackground");
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -385,10 +438,10 @@ public sealed partial class DownloadsPage : TzPage, ITzPage, ICoverHost
             var chapter = item.ChapterNumber >= 0 ? "Ch. " + Format.ChapterNumber(item.ChapterNumber) : item.ChapterName;
             detail.Text = item.State switch
             {
-                DownloadState.Failed => $"{chapter} · failed: {item.Error ?? "unknown error"}",
-                DownloadState.Downloading when item.PagesTotal > 0 => $"{chapter} · page {item.PagesDone} of {item.PagesTotal}",
-                DownloadState.Downloading => $"{chapter} · starting",
-                _ => $"{chapter} · waiting",
+                DownloadState.Failed => $"{chapter}, failed: {item.Error ?? "unknown error"}",
+                DownloadState.Downloading when item.PagesTotal > 0 => $"{chapter}, page {item.PagesDone} of {item.PagesTotal}",
+                DownloadState.Downloading => $"{chapter}, starting",
+                _ => $"{chapter}, waiting",
             };
             detail.Foreground = item.State == DownloadState.Failed ? Theme.Brush("TzDanger") : Theme.Brush("TzTextSecondary");
             progress.Visibility = item.State == DownloadState.Downloading ? Visibility.Visible : Visibility.Collapsed;

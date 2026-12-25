@@ -4,11 +4,13 @@ namespace Tsuzuki.Presentation;
 
 public sealed class ShellViewModel
 {
+    public const int UpdatesShown = 300;
+
     private readonly FeedViewModel<UpdateEntry> updates;
 
     public ShellViewModel(ILibraryStore library, IUiThread ui, Func<bool> readerOpen, TimeSpan? coalesce = null)
     {
-        updates = new FeedViewModel<UpdateEntry>(library, store => store.GetUpdatesAsync(1000), ui, readerOpen, coalesce ?? TimeSpan.FromMilliseconds(700));
+        updates = new FeedViewModel<UpdateEntry>(library, store => store.GetUpdatesAsync(UpdatesShown), ui, readerOpen, coalesce ?? TimeSpan.FromMilliseconds(700));
         updates.Changed += (_, _) =>
         {
             UnreadUpdates = updates.Items.Count(u => !u.Read);

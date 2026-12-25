@@ -4,13 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.graphics.res.animatedVectorResource
 import androidx.compose.animation.graphics.res.rememberAnimatedVectorPainter
 import androidx.compose.animation.graphics.vector.AnimatedImageVector
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.HelpOutline
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
-import dev.errnolink.tsuzuki.designsystem.ToastAction
 import dev.errnolink.tsuzuki.designsystem.ToastHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -18,8 +11,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
@@ -30,24 +21,17 @@ import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import cafe.adriel.voyager.navigator.tab.LocalTabNavigator
 import cafe.adriel.voyager.navigator.tab.TabOptions
+import dev.errnolink.tsuzuki.data.merge.edit.MergeEditRefusedException
 import dev.errnolink.tsuzuki.ui.category.ChangeCategoryDialog
-import dev.errnolink.tsuzuki.ui.library.ContinueReadingScreen
 import dev.errnolink.tsuzuki.ui.library.DeleteLibraryMangaDialog
-import eu.kanade.presentation.library.components.LibraryContent
-import eu.kanade.presentation.library.components.LibraryToolbar
-import dev.errnolink.tsuzuki.ui.library.ShellLibraryActions
+import dev.errnolink.tsuzuki.ui.library.librarySelectionView
 import dev.errnolink.tsuzuki.ui.library.TsuzukiLibraryScreen
 import dev.errnolink.tsuzuki.ui.shell.ShellSearch
 import eu.kanade.tachiyomi.ui.setting.SettingsScreen
 import eu.kanade.tachiyomi.ui.stats.StatsScreen
-import eu.kanade.presentation.more.onboarding.GETTING_STARTED_URL
 import eu.kanade.presentation.util.Tab
 import eu.kanade.tachiyomi.R
-import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
-import eu.kanade.tachiyomi.data.sync.SyncDataJob
-import eu.kanade.tachiyomi.ui.browse.source.SourcesScreen
-import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalSearchScreen
 import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.download.DownloadQueueScreen
 import eu.kanade.tachiyomi.ui.home.HomeScreen
@@ -60,7 +44,6 @@ import exh.recs.batch.RecommendationSearchBottomSheetDialog
 import exh.recs.batch.RecommendationSearchProgressDialog
 import exh.recs.batch.SearchStatus
 import exh.source.MERGED_SOURCE_ID
-import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -69,21 +52,14 @@ import mihon.feature.migration.config.MigrationConfigScreen
 import tachiyomi.core.common.Constants
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchNonCancellable
-import tachiyomi.core.common.util.lang.launchIO
+import kotlinx.coroutines.CancellationException
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.library.model.LibraryGroup
-import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.i18n.MR
-import tachiyomi.i18n.kmk.KMR
 import tachiyomi.i18n.sy.SYMR
-import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
-import tachiyomi.presentation.core.screens.EmptyScreen
-import tachiyomi.presentation.core.screens.EmptyScreenAction
-import tachiyomi.presentation.core.screens.LoadingScreen
 import tachiyomi.source.local.isLocal
-import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
 data object LibraryTab : Tab {
@@ -123,7 +99,8 @@ data object LibraryTab : Tab {
         val onClickRefresh: (Category?) -> Unit = { category ->
             // SY -->
             scope.launchNonCancellable {
-                val started = LibraryUpdateJob.startNow(
+                // The gap above the page shows the update, also one that is already running.
+                LibraryUpdateJob.startNow(
                     context = context,
                     category = if (state.groupType == LibraryGroup.BY_DEFAULT) category else null,
                     group = state.groupType,
@@ -135,9 +112,6 @@ data object LibraryTab : Tab {
                     },
                 )
                 // SY <--
-                if (!started) {
-                    toasts.show(context.stringResource(MR.strings.update_already_running))
-                }
             }
         }
 
@@ -148,7 +122,7 @@ data object LibraryTab : Tab {
             val selection = state
                 // KMK -->
                 .selectedManga
-                .filterNot { it.source == MERGED_SOURCE_ID }
+                .filterNot { it.source == MERGED_SOURCE_ID || state.libraryData.favoritesById[it.id]?.isMerged == true }
                 .map { it.id }
                 // KMK <--
             screenModel.clearSelection()
@@ -164,31 +138,26 @@ data object LibraryTab : Tab {
         val onLibraryMergeClicked: () -> Unit = {
             if (state.selection.size == 1) {
                 val manga = state.selectedManga.first()
-                // Invoke merging for this manga
                 screenModel.clearSelection()
-                val smartSearchConfig = SourcesScreen.SmartSearchConfig(manga.title, manga.id)
-                navigator.push(SourcesScreen(smartSearchConfig))
+                navigator.push(MangaScreen(manga.id, openMerge = true))
             } else if (state.selection.isNotEmpty()) {
                 // Invoke multiple merge
                 val selectedManga = state.selectedManga
                 screenModel.clearSelection()
-                scope.launchIO {
-                    val mergingMangas = selectedManga.filterNot { it.source == MERGED_SOURCE_ID }
-                    val mergedMangaId = screenModel.smartSearchMerge(selectedManga.toPersistentList())
-                    toasts.show(context.stringResource(SYMR.strings.entry_merged))
+                scope.launch {
+                    val mergedMangaId = try {
+                        screenModel.smartSearchMerge(selectedManga.toPersistentList())
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: MergeEditRefusedException) {
+                        toasts.show(e.reason)
+                        return@launch
+                    } catch (e: Exception) {
+                        toasts.show(context.stringResource(MR.strings.tsuzuki_merge_failed))
+                        return@launch
+                    }
                     if (mergedMangaId != null) {
-                        toasts.show(
-                            context.stringResource(KMR.strings.action_remove_merged),
-                            action = ToastAction(context.stringResource(MR.strings.action_remove)) {
-                                screenModel.removeMangas(
-                                    mangas = mergingMangas,
-                                    deleteFromLibrary = true,
-                                    deleteChapters = false,
-                                )
-                            },
-                            closeButton = true,
-                        )
-                        navigator.push(MangaScreen(mergedMangaId))
+                        navigator.push(MangaScreen(mergedMangaId, refreshMerge = true))
                     } else {
                         toasts.show(context.stringResource(SYMR.strings.merged_references_invalid))
                     }
@@ -201,19 +170,13 @@ data object LibraryTab : Tab {
         val onLibrarySelectionUpdateClicked: () -> Unit = {
             screenModel.updateSelectedManga { started ->
                 scope.launch {
-                    val msgRes = if (started) {
-                        KMR.strings.updating
-                    } else {
-                        MR.strings.update_already_running
-                    }
-                    if (started) {
-                        screenModel.clearSelection()
-                    }
-                    toasts.show(context.stringResource(msgRes))
+                    // Where one runs already, the gap above the page opens and shows it.
+                    if (started) screenModel.clearSelection()
                 }
             }
         }
         // KMK <--
+        val pull = dev.errnolink.tsuzuki.ui.shell.LocalPullPanel.current
         TsuzukiLibraryScreen(
             state = state,
             screenModel = screenModel,
@@ -224,36 +187,38 @@ data object LibraryTab : Tab {
                 navigator.push(MangaScreen(it))
             },
             onResume = { mangaId, chapterId ->
+                pull?.leave()
                 dev.errnolink.tsuzuki.reader.ReaderTransition.open(context, ReaderActivity.newIntent(context, mangaId, chapterId))
             },
             onBrowse = { scope.launch { HomeScreen.openTab(HomeScreen.Tab.Browse()) } },
             onOpenDownloadQueue = { navigator.push(DownloadQueueScreen) },
-            onSeeAllContinue = { navigator.push(ContinueReadingScreen()) },
             onOpenLibraryUpdateErrors = { navigator.push(LibraryUpdateErrorScreen()) },
             onOpenHelp = { uriHandler.openUri(Constants.URL_HELP) },
             onOpenSettings = { navigator.push(SettingsScreen()) },
             onOpenStats = { navigator.push(StatsScreen()) },
             onOpenAbout = { navigator.push(SettingsScreen(SettingsScreen.Destination.About)) },
-            selectionActions = {
-                ShellLibraryActions(
-                    visible = state.selectionMode,
-                    onChangeCategoryClicked = screenModel::openChangeCategoryDialog,
-                    onMarkAsReadClicked = { screenModel.markReadSelection(true) },
-                    onMarkAsUnreadClicked = { screenModel.markReadSelection(false) },
-                    onDownloadClicked = onLibraryDownloadClicked,
-                    onDeleteClicked = screenModel::openDeleteMangaDialog,
-                    onMigrateClicked = onLibraryMigrateClicked,
-                    // KMK -->
-                    onMergeClicked = onLibraryMergeClicked,
-                    onSelectionUpdateClicked = onLibrarySelectionUpdateClicked,
-                    // KMK <--
-                    // SY -->
-                    onClickCollectRecommendations = screenModel::showRecommendationSearchDialog.takeIf { state.selection.size > 1 },
-                    onClickAddToMangaDex = screenModel::syncMangaToDex.takeIf { state.showAddToMangadex },
-                    onClickResetInfo = screenModel::resetInfo.takeIf { state.showResetInfo },
-                    // SY <--
-                )
-            },
+            selection = librarySelectionView(
+                state = state,
+                onChangeCategoryClicked = screenModel::openChangeCategoryDialog,
+                onMarkAsReadClicked = { screenModel.markReadSelection(true) },
+                onMarkAsUnreadClicked = { screenModel.markReadSelection(false) },
+                onDownloadClicked = onLibraryDownloadClicked,
+                onDeleteClicked = screenModel::openDeleteMangaDialog,
+                onMigrateClicked = onLibraryMigrateClicked,
+                // KMK -->
+                onMergeClicked = onLibraryMergeClicked,
+                onSelectionUpdateClicked = onLibrarySelectionUpdateClicked,
+                // KMK <--
+                // SY -->
+                onClickCollectRecommendations = screenModel::showRecommendationSearchDialog.takeIf { state.selection.size > 1 },
+                onClickAddToMangaDex = screenModel::syncMangaToDex.takeIf { state.showAddToMangadex },
+                onClickResetInfo = screenModel::resetInfo.takeIf { state.showResetInfo },
+                onClickCleanTitles = screenModel::cleanTitles.takeIf { state.showCleanTitles },
+                // SY <--
+                onSelectAll = screenModel::selectAll,
+                onInvert = screenModel::invertSelection,
+                onEnd = screenModel::clearSelection,
+            ),
         )
 
         val onDismissRequest = screenModel::closeDialog

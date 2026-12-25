@@ -41,7 +41,6 @@ public sealed class FakeMangaDexServer : HttpMessageHandler
         ("/manga", _) => "search-yotsuba.json",
         ("/chapter", _) => "latest-en.json",
         (var p, _) when p.StartsWith("/at-home/server/") => "at-home.json",
-        (var p, _) when p.StartsWith("/statistics/manga/") => "yotsuba-statistics.json",
         _ => throw new InvalidOperationException($"No fixture route for {path}?{query}"),
     };
 

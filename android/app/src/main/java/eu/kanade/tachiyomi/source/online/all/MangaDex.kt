@@ -21,6 +21,7 @@ import exh.md.handlers.MangaUpHandler
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.HttpException
 import java.io.IOException
+import java.util.UUID
 import eu.kanade.tachiyomi.source.model.MangasPage
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
@@ -66,6 +67,7 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 import kotlin.reflect.KClass
+import tachiyomi.core.common.util.lang.withIOContext
 
 @Suppress("OverridingDeprecatedMember")
 class MangaDex(delegate: HttpSource, val context: Context) :
@@ -270,6 +272,14 @@ class MangaDex(delegate: HttpSource, val context: Context) :
     @Deprecated("Use the combined suspend API instead", replaceWith = ReplaceWith("getMangaUpdate"))
     override fun fetchChapterList(manga: SManga): Observable<List<SChapter>> {
         return runAsObservable { getChapterList(manga) }
+    }
+
+    /** Which of these chapter addresses MangaDex still offers to read, whatever the reader's filters say. */
+    suspend fun readableChapters(urls: List<String>): Set<String> = withIOContext {
+        val byId = urls.associateBy(MdUtil::getChapterId).filterKeys { runCatching { UUID.fromString(it) }.isSuccess }
+        byId.keys.chunked(100).flatMap { mangadexService.viewChaptersById(it).data }
+            .filterNot { it.attributes.isUnavailable }
+            .mapNotNullTo(hashSetOf()) { byId[it.id] }
     }
 
     private suspend fun getChapterList(manga: SManga): List<SChapter> {

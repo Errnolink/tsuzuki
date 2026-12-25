@@ -25,24 +25,21 @@ class ChipSelectionGeometryTest {
         assertEquals(0f, rest.checkDraw)
 
         val on = chipSelectionGeometry(1f, minHeight, basePad)
-        assertEquals(ChipSelectedRadius, on.corner)
+        assertEquals(chipRestRadius(minHeight), on.corner)
         assertEquals(ChipCheckSize, on.checkSlot)
         assertEquals(10.dp, on.padStart)
         assertEquals(1f, on.checkDraw)
     }
 
     @Test
-    fun `the chip widens monotonically - no steps`() {
-        var previousSlot = chipSelectionGeometry(0f, minHeight, basePad).checkSlot
-        var previousCorner = chipSelectionGeometry(0f, minHeight, basePad).corner.value
-        var f = 0.05f
-        while (f <= 1f) {
-            val g = chipSelectionGeometry(f, minHeight, basePad)
-            assertTrue(g.checkSlot.value >= previousSlot.value, "checkSlot never shrinks while selecting at f=$f")
-            assertTrue(g.corner.value <= previousCorner, "the corner only tightens at f=$f")
-            previousSlot = g.checkSlot
-            previousCorner = g.corner.value
-            f += 0.05f
+    fun `the selected chip keeps its capsule shape while widening`() {
+        val radius = chipRestRadius(minHeight)
+        var previousSlot = 0.dp
+        for (f in listOf(0f, 0.25f, 0.5f, 0.75f, 1f)) {
+            val geometry = chipSelectionGeometry(f, minHeight, basePad)
+            assertEquals(radius, geometry.corner)
+            assertTrue(geometry.checkSlot.value >= previousSlot.value)
+            previousSlot = geometry.checkSlot
         }
     }
 

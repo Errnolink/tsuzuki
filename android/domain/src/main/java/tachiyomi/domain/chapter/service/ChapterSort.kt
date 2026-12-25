@@ -4,6 +4,7 @@ import exh.source.MERGED_SOURCE_ID
 import tachiyomi.core.common.util.lang.compareToWithCollator
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.merge.MergeUseSwitch
 
 fun getChapterSort(
     manga: Manga,
@@ -15,6 +16,15 @@ fun getChapterSort(
     return when (manga.sorting) {
         Manga.CHAPTER_SORTING_SOURCE -> when {
             manga.source == MERGED_SOURCE_ID -> mergedSourceSort(sortDescending)
+            MergeUseSwitch.enabled -> { c1, c2 ->
+                if (c1.originId != null || c2.originId != null) {
+                    mergedSourceSort(sortDescending).invoke(c1, c2)
+                } else if (sortDescending) {
+                    c1.sourceOrder.compareTo(c2.sourceOrder)
+                } else {
+                    c2.sourceOrder.compareTo(c1.sourceOrder)
+                }
+            }
             sortDescending -> { c1, c2 -> c1.sourceOrder.compareTo(c2.sourceOrder) }
             else -> { c1, c2 -> c2.sourceOrder.compareTo(c1.sourceOrder) }
         }

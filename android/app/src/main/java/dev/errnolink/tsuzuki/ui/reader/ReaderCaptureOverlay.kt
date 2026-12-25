@@ -399,6 +399,7 @@ private fun CaptureStage(
         val selBottomPx = (sel.bottom - scrollDoc) * unitPx
         val selLeftPx = sel.left * unitPx
         val selRightPx = sel.right * unitPx
+        val mark = TsuzukiTheme.colors.accent
         Canvas(Modifier.fillMaxSize()) {
             val mask = Color.Black.copy(alpha = 0.58f)
             if (selTopPx > 0f) drawRect(mask, Offset.Zero, Size(size.width, selTopPx))
@@ -435,7 +436,7 @@ private fun CaptureStage(
                 Size(railW, (viewDoc / docHeight).coerceAtMost(1f) * size.height),
             )
             drawRect(
-                Color(0xFF5AA2FF),
+                mark,
                 Offset(railX, sel.top / docHeight * size.height),
                 Size(railW, sel.height / docHeight * size.height),
             )

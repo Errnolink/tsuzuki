@@ -83,17 +83,17 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
 
                 // check if the last sync was done by the same device if so overwrite the remote data with the local data
                 return if (lastSyncDeviceId == localDeviceId) {
-                    pushSyncData(syncData)
+                    pushSyncData(toFile(syncData))
                     SyncResult(requireNotNull(syncData.backup), changed = false)
                 } else {
                     // Merge the local and remote sync data
-                    val mergedSyncData = mergeSyncData(syncData, remoteSData)
+                    val mergedSyncData = mergeFile(syncData, remoteSData)
                     pushSyncData(mergedSyncData)
-                    SyncResult(requireNotNull(mergedSyncData.backup), changed = true)
+                    SyncResult(fromFile(requireNotNull(mergedSyncData.backup)), changed = true)
                 }
             }
 
-            pushSyncData(syncData)
+            pushSyncData(toFile(syncData))
             return SyncResult(requireNotNull(syncData.backup), changed = false)
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, "SyncService") { "Error syncing: ${e.message}" }
@@ -184,6 +184,7 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
                 }
             }
         }
+        lastSynced.rememberTitles(backup.backupManga)
     }
 
     private fun getAppDataFileList(drive: Drive): MutableList<File> {

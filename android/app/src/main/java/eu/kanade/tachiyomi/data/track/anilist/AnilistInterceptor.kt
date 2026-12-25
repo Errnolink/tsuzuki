@@ -1,61 +1,50 @@
 package eu.kanade.tachiyomi.data.track.anilist
 
-import eu.kanade.tachiyomi.BuildConfig
+import dev.errnolink.tsuzuki.data.track.TrackerApps
+import dev.errnolink.tsuzuki.data.track.TrackerOwner
+import dev.errnolink.tsuzuki.data.track.TrackerPerson
+import dev.errnolink.tsuzuki.data.track.TrackerTokens
 import eu.kanade.tachiyomi.data.track.anilist.dto.ALOAuth
-import eu.kanade.tachiyomi.data.track.anilist.dto.isExpired
 import okhttp3.Interceptor
 import okhttp3.Response
-import java.io.IOException
 
-class AnilistInterceptor(val anilist: Anilist, private var token: String?) : Interceptor {
+class AnilistInterceptor(anilist: Anilist) : Interceptor {
 
-    /**
-     * OAuth object used for authenticated requests.
-     *
-     * Anilist returns the date without milliseconds. We fix that and make the token expire 1 minute
-     * before its original expiration date.
-     */
-    private var oauth: ALOAuth? = null
-        set(value) {
-            field = value?.copy(expires = value.expires * 1000 - 60 * 1000)
-        }
+    // Tsuzuki: AniList has no refresh tokens. A login lasts a year, and only the site's own refusal ends it
+    private val tokens = TrackerTokens(anilist, TrackerOwner(anilist) { setOf(TrackerPerson.id(it)) }, { TrackerApps.current.aniList }, anilist::loadOAuth, anilist::saveOAuth)
 
     override fun intercept(chain: Interceptor.Chain): Response {
-        val originalRequest = chain.request()
-
-        if (token.isNullOrEmpty()) {
-            throw Exception("Not authenticated with Anilist")
-        }
-        if (oauth == null) {
-            oauth = anilist.loadOAuth()
-        }
-        // Refresh access token if null or expired.
-        if (oauth!!.isExpired()) {
-            anilist.logout()
-            throw IOException("Token expired")
-        }
-
-        // Throw on null auth.
-        if (oauth == null) {
-            throw IOException("No authentication token")
-        }
-
-        // Add the authorization header to the original request.
-        val authRequest = originalRequest.newBuilder()
-            .addHeader("Authorization", "Bearer ${oauth!!.accessToken}")
-            .header("User-Agent", "Komikku v${BuildConfig.VERSION_NAME} (${BuildConfig.APPLICATION_ID})")
+        val oauth = tokens.current(chain)
+        val request = chain.request().newBuilder()
+            .addHeader("Authorization", "Bearer ${oauth.accessToken}")
+            .header("User-Agent", tokens.userAgent(oauth))
             .build()
 
-        return chain.proceed(authRequest)
+        val response = chain.proceed(request)
+        if (!response.isTokenRefused()) return response
+        response.close()
+
+        // AniList is known to refuse a good token once and to take it a moment later
+        Thread.sleep(SECOND_TRY_MILLIS)
+        val second = chain.proceed(request)
+        if (!second.isTokenRefused()) return second
+        second.close()
+        tokens.refuse(oauth)
     }
 
-    /**
-     * Called when the user authenticates with Anilist for the first time. Sets the refresh token
-     * and the oauth object.
-     */
-    fun setAuth(oauth: ALOAuth?) {
-        token = oauth?.accessToken
-        this.oauth = oauth
-        anilist.saveOAuth(oauth)
+    private fun Response.isTokenRefused() =
+        code == 401 || code == 400 && peekBody(64 * 1024).string().contains("Invalid token")
+
+    suspend fun <P> signIn(
+        token: suspend () -> ALOAuth,
+        profile: suspend (ALOAuth) -> P,
+        person: (P) -> TrackerPerson,
+        keep: (ALOAuth, P) -> Unit,
+    ) = tokens.signIn(token, profile, person, keep)
+
+    fun signOut(clear: () -> Unit) = tokens.signOut(clear)
+
+    private companion object {
+        const val SECOND_TRY_MILLIS = 1_000L
     }
 }

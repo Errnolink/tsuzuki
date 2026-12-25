@@ -12,30 +12,29 @@ public sealed class SourceHttp
 {
     public const int MaxRetries = 3;
 
-    private static readonly TimeSpan MaxRetryWait = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan ReleaseMargin = TimeSpan.FromMilliseconds(250);
 
     private readonly HttpClient http;
     private readonly string sourceName;
     private readonly Func<int, TimeSpan> retryDelay;
+    private readonly TimeProvider time;
 
-    public SourceHttp(HttpClient http, string sourceName, Func<int, TimeSpan>? retryDelay = null)
+    public SourceHttp(HttpClient http, string sourceName, Func<int, TimeSpan>? retryDelay = null, TimeProvider? clock = null)
     {
         this.http = http;
         this.sourceName = sourceName;
         this.retryDelay = retryDelay ?? (attempt => TimeSpan.FromSeconds(1 << attempt));
+        time = clock ?? TimeProvider.System;
     }
 
-    public async Task<HttpResponseMessage> SendAsync(Func<HttpRequestMessage> create, TokenBucket? bucket, CancellationToken ct = default)
+    public async Task<HttpResponseMessage> SendAsync(Func<HttpRequestMessage> create, SitePace.Turn turn, TimeSpan? patience = null, CancellationToken ct = default)
     {
         for (var attempt = 0; ; attempt++)
         {
-            if (bucket is not null)
-            {
-                await bucket.AcquireAsync(ct).ConfigureAwait(false);
-            }
+            await turn.WaitAsync(ct).ConfigureAwait(false);
             using var request = create();
             var url = request.RequestUri!;
-            var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            var response = await AnswerAsync(request, patience, ct).ConfigureAwait(false);
             if (response.IsSuccessStatusCode)
             {
                 return response;
@@ -48,23 +47,40 @@ public sealed class SourceHttp
                 {
                     throw new SourceBlockedException(sourceName, url, status);
                 }
+                wait = retryDelay(attempt);
+                if (status == HttpStatusCode.TooManyRequests || AskedPause.ByServerError(response))
+                {
+                    turn.Pause(AskedPause.From(response, time.GetUtcNow()) is { } asked && asked > TimeSpan.Zero ? asked + ReleaseMargin : wait);
+                    wait = TimeSpan.Zero;
+                }
                 var retryable = status == HttpStatusCode.TooManyRequests || (int)status >= 500;
                 if (!retryable || attempt >= MaxRetries)
                 {
                     throw new HttpRequestException($"{sourceName} returned {(int)status} for {url}", null, status);
                 }
-                wait = status == HttpStatusCode.TooManyRequests
-                    ? RetryAfterFrom(response) ?? retryDelay(attempt)
-                    : retryDelay(attempt);
             }
-            await Task.Delay(wait, ct).ConfigureAwait(false);
+            await Task.Delay(wait, time, ct).ConfigureAwait(false);
         }
     }
 
-    public async Task<string> GetStringAsync(Func<HttpRequestMessage> create, TokenBucket? bucket, CancellationToken ct = default)
+    public async Task<string> GetStringAsync(Func<HttpRequestMessage> create, SitePace.Turn turn, CancellationToken ct = default)
     {
-        using var response = await SendAsync(create, bucket, ct).ConfigureAwait(false);
+        using var response = await SendAsync(create, turn, ct: ct).ConfigureAwait(false);
         return await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task<HttpResponseMessage> AnswerAsync(HttpRequestMessage request, TimeSpan? patience, CancellationToken ct)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(patience ?? Timeout.InfiniteTimeSpan);
+        try
+        {
+            return await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (limit.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            throw new HttpRequestException($"{sourceName} timed out for {request.RequestUri}", ex);
+        }
     }
 
     private static async Task<bool> IsChallengeAsync(HttpResponseMessage response, CancellationToken ct)
@@ -82,28 +98,4 @@ public sealed class SourceHttp
         return body.Contains("<title>Just a moment", StringComparison.OrdinalIgnoreCase)
             || body.Contains("challenge-platform/h/", StringComparison.Ordinal);
     }
-
-    private static TimeSpan? RetryAfterFrom(HttpResponseMessage response)
-    {
-        if (response.Headers.NonValidated.TryGetValues("X-RateLimit-Retry-After", out var unixValues)
-            && long.TryParse(unixValues.FirstOrDefault(), out var unixSeconds))
-        {
-            var unix = DateTimeOffset.FromUnixTimeSeconds(unixSeconds) - DateTimeOffset.UtcNow;
-            if (unix > TimeSpan.Zero)
-            {
-                return Clamp(unix + TimeSpan.FromMilliseconds(250));
-            }
-        }
-        if (response.Headers.RetryAfter is { } retry)
-        {
-            var wait = retry.Delta ?? (retry.Date is { } date ? date - DateTimeOffset.UtcNow : null);
-            if (wait > TimeSpan.Zero)
-            {
-                return Clamp(wait.Value + TimeSpan.FromMilliseconds(250));
-            }
-        }
-        return null;
-    }
-
-    private static TimeSpan Clamp(TimeSpan wait) => wait > MaxRetryWait ? MaxRetryWait : wait;
 }

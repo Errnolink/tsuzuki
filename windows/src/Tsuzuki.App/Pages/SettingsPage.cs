@@ -1,10 +1,13 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Tsuzuki.App.Controls;
 using Tsuzuki.App.Design;
 using Tsuzuki.App.Navigation;
 using Tsuzuki.Core;
 using Tsuzuki.Core.Backup;
+using Tsuzuki.Core.Tracking;
 using Tsuzuki.Core.Updates;
 using Tsuzuki.Presentation;
 using Windows.Storage.Pickers;
@@ -13,121 +16,38 @@ namespace Tsuzuki.App.Pages;
 
 public sealed partial class SettingsPage : TzPage, ITzPage
 {
-    private readonly StackPanel body = new() { Padding = new Thickness(36, 28, 36, 56), MaxWidth = 1080, Spacing = 32, HorizontalAlignment = HorizontalAlignment.Stretch };
-    private readonly SettingsCard syncCard = new() { Icon = Icons.MonitorSmartphone, Header = "Phone sync" };
-    private readonly SettingsCard folderCard = new() { Icon = Icons.HardDrive, Header = "Backup folder", DescriptionSelectable = true };
+    private readonly StackPanel body = new() { Spacing = Tz.Space.Block, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly SettingsCard syncCard = new() { Icon = Icons.MonitorSmartphone, Header = "Your phone" };
+    private readonly SettingsCard folderCard = new() { Icon = Icons.HardDrive, Header = "Backup folder", IsPath = true };
     private readonly SettingsCard backupNowCard = new() { Icon = Icons.Upload, Header = "Back up now" };
-    private readonly SettingsCard driveCard = new() { Icon = Icons.Cloud, Header = "Google Drive", Description = $"Back up into My Drive\\{Tsuzuki.Core.AppIdentity.DriveFolder}\\Backups. Off keeps backups on this PC." };
-    private readonly SettingsCard downloadFolderCard = new() { Icon = Icons.Folder, Header = "Download folder", DescriptionSelectable = true };
+    private readonly SettingsCard driveCard = new() { Icon = Icons.Cloud, Header = "Back up to Google Drive", Description = $"My Drive\\{Tsuzuki.Core.AppIdentity.DriveFolder}\\Backups" };
+    private readonly SettingsCard downloadFolderCard = new() { Icon = Icons.Folder, Header = "Download folder", IsPath = true };
     private readonly SettingsCard autoDownloadCard = new() { Icon = Icons.Download, Header = "Download new chapters automatically" };
-    private readonly SettingsCard dataFolderCard = new() { Header = "Data folder", DescriptionSelectable = true };
+    private readonly SettingsCard languagesCard = new() { Icon = Icons.Globe, Header = "Source languages" };
+    private readonly SettingsCard mergeCard = new() { Icon = Icons.Merge, Header = MergeUpdateViewModel.Header, Visibility = Visibility.Collapsed };
+    private readonly Button mergeButton;
+    private readonly SettingsCard dataFolderCard = new() { Icon = Icons.Folder, Header = "Data folder", IsPath = true };
+    private readonly ScrollView scroll = new() { HorizontalScrollMode = ScrollingScrollMode.Disabled, VerticalScrollBarVisibility = ScrollingScrollBarVisibility.Auto };
     private readonly ComboBox readerMode;
     private readonly ComboBox readerDirection;
 
+    public double ScrollOffset
+    {
+        get => scroll.VerticalOffset;
+        set
+        {
+            scroll.UpdateLayout();
+            scroll.ScrollTo(0, value, new ScrollingScrollOptions(ScrollingAnimationMode.Disabled));
+        }
+    }
+
     public SettingsPage()
     {
-        var scroll = new ScrollView { Content = body, HorizontalScrollMode = ScrollingScrollMode.Disabled, VerticalScrollBarVisibility = ScrollingScrollBarVisibility.Auto };
+        scroll.Content = body;
         Content = scroll;
-        var titleBlock = new StackPanel
-        {
-            Children =
-            {
-                new TextBlock { Text = "Settings", Style = Res<Style>("TzLargeTitle"), Margin = new Thickness(0, 2, 0, 0) },
-            },
-        };
-        body.Children.Add(titleBlock);
-
-        var theme = new RadioButtons { MaxColumns = 3, ItemsSource = new[] { "System", "Light", "Dark" }, SelectedIndex = (int)Services.Settings.Theme };
-        theme.SelectionChanged += (_, _) =>
-        {
-            if (theme.SelectedIndex < 0 || theme.SelectedIndex == (int)Services.Settings.Theme)
-            {
-                return;
-            }
-            Services.Settings.Theme = (ThemeChoice)theme.SelectedIndex;
-            Services.Settings.Save();
-            _ = AppHost.SwitchThemeAsync();
-        };
-        var header = Choice(["Centred cover", "Classic"], Services.Settings.DetailsHeader == DetailsHeaderStyle.Centred ? 0 : 1, i =>
-        {
-            Services.Settings.DetailsHeader = i == 0 ? DetailsHeaderStyle.Centred : DetailsHeaderStyle.Classic;
-            Services.Settings.Save();
-        });
-        AddGroup("Appearance",
-            new SettingsCard { Icon = Icons.Sun, Header = "Theme", Description = "Follows Windows when set to System. Tsuzuki restarts to switch.", Content = theme },
-            new SettingsCard { Icon = Icons.BookOpen, Header = "Details header", Description = "Centred cover puts the cover in the middle with the title and actions under it. Classic puts the cover on the left. Applies to the next title you open.", Content = header },
-            new SettingsCard { Icon = Icons.Sun, Header = "Cover colour behind the header", Description = "Fills the Details header with a darkened colour taken from the cover, like the Apple Books store. Applies to the next title you open.", Content = Toggle(Services.Settings.DetailsCoverColour, on =>
-            {
-                Services.Settings.DetailsCoverColour = on;
-                Services.Settings.Save();
-            }) });
-
-        AddGroup("Library",
-            new SettingsCard { Icon = Icons.Grid, Header = "Cover size", Description = "Size of covers in the library and browse grids.", Content = CoverSlider() });
-
-        AddGroup("Sources",
-            new SettingsCard { Icon = Icons.Layers, Header = "Extensions", Description = "Add Mihon extension stores and install extensions to read more sources.", Content = Action("Manage", false, () => _ = App.MainWindow.NavigateRootAsync("extensions")) });
-
-        downloadFolderCard.Content = Action("Change", false, () => _ = Log.Guard("settings-download-folder", ChangeDownloadFolderAsync));
-        autoDownloadCard.Content = Action("Choose", false, () => _ = Log.Guard("settings-auto-download", ChooseAutoDownloadAsync));
-        var deleteAfter = Choice(["Never", "Right after reading", "Keep the last 1 read", "Keep the last 3 read"],
-            Services.Settings.DownloadsDeleteAfterRead switch { null => 0, 0 => 1, 1 => 2, _ => 3 }, i =>
-            {
-                Services.Settings.DownloadsDeleteAfterRead = i switch { 0 => null, 1 => 0, 2 => 1, _ => 3 };
-                Services.Settings.Save();
-                AppHost.ApplySourceOptions();
-            });
-        var trackingCards = new List<UIElement>();
-        foreach (var tracker in Services.Engine?.Tracking.Trackers ?? [])
-        {
-            var card = new SettingsCard { Icon = Icons.Check, Header = tracker.Name };
-            void Bind()
-            {
-                card.Description = tracker.SignedIn ? "Signed in. Reading on this PC updates your list." : "Not signed in.";
-                card.Content = Action(tracker.SignedIn ? "Sign out" : "Sign in", !tracker.SignedIn, () => _ = Log.Guard("settings-tracker", async () =>
-                {
-                    if (tracker.SignedIn)
-                    {
-                        tracker.Logout();
-                    }
-                    else
-                    {
-                        await TrackingDialog.SignInAsync(XamlRoot, tracker);
-                    }
-                    Bind();
-                }));
-            }
-            Bind();
-            trackingCards.Add(card);
-        }
-        trackingCards.Add(new SettingsCard
-        {
-            Icon = Icons.Info,
-            Header = "AniList and MyAnimeList",
-            Description = "Titles tracked on your phone keep their progress current from the PC through sync. Signing in on the PC arrives once Tsuzuki's desktop app registration with AniList and MyAnimeList is done.",
-        });
-        trackingCards.Add(new SettingsCard
-        {
-            Icon = Icons.BookOpen,
-            Header = "Update progress after reading",
-            Description = "When you finish a chapter, tracked lists move forward. They never move back.",
-            Content = Toggle(Services.Settings.TrackingUpdateAfterReading, on =>
-            {
-                Services.Settings.TrackingUpdateAfterReading = on;
-                Services.Settings.Save();
-                if (Services.Engine is { } engine)
-                {
-                    engine.Tracking.UpdateAfterReading = on;
-                }
-            }),
-        });
-        AddGroup("Tracking", [.. trackingCards]);
-
-        AddGroup("Downloads",
-            downloadFolderCard,
-            new SettingsCard { Icon = Icons.Cloud, Header = "Only on unmetered connections", Description = "Pause downloads on metered Wi-Fi or mobile data.", Content = Toggle(Services.Settings.DownloadsUnmeteredOnly, on => { Services.Settings.DownloadsUnmeteredOnly = on; Services.Settings.Save(); AppHost.ApplySourceOptions(); }) },
-            new SettingsCard { Icon = Icons.Check, Header = "Delete after reading", Description = "Also applies when you finish a chapter on your phone and it syncs.", Content = deleteAfter },
-            autoDownloadCard);
+        App.MainWindow.Shell.ContentClassChanged += (_, _) => FitWidth();
+        Loaded += (_, _) => FitWidth();
+        scroll.SizeChanged += (_, _) => FitWidth();
 
         readerMode = Choice(["Single page", "Two pages", "Long strip"], (int)Services.Settings.ReaderMode, i =>
         {
@@ -147,101 +67,90 @@ public sealed partial class SettingsPage : TzPage, ITzPage
             Services.Settings.RightToLeft = i == 0;
             Services.Settings.Save();
         });
-        AddGroup("Reader defaults",
-            new SettingsCard { Icon = Icons.Columns, Header = "Default layout", Description = "Long Strip titles open as a strip automatically.", Content = readerMode },
-            new SettingsCard { Icon = Icons.ArrowLeft, Header = "Reading direction", Description = "Arrow keys and page clicks follow this.", Content = readerDirection },
-            new SettingsCard { Icon = Icons.BookOpen, Header = "Cover page alone", Description = "In two-page view, show the first page by itself so spreads line up.", Content = Toggle(Services.Settings.FirstPageAlone, on => { Services.Settings.FirstPageAlone = on; Services.Settings.Save(); }) },
-            new SettingsCard { Icon = Icons.Image, Header = "Data saver", Description = "Load smaller MangaDex images. Faster on slow connections.", Content = Toggle(Services.Settings.DataSaver, on => { Services.Settings.DataSaver = on; Services.Settings.Save(); AppHost.ApplySourceOptions(); }) },
-            new SettingsCard { Icon = Icons.Info, Header = "Shortcuts", Description = "← → or click the edges to turn pages · Space next · 1 2 3 layouts · D two pages · O offset · F fit · R direction · G go to page · Home End first/last · [ ] chapters · Ctrl+wheel zoom · F11 full screen · ? all shortcuts · Esc close. Layout, direction, fit and offset are remembered per series." });
 
-        syncCard.Content = Action("Pair a phone", primary: true, () => DevicesPanel.Show());
-        AddGroup("Sync",
-            syncCard,
-            new SettingsCard { Icon = Icons.Refresh, Header = "Keep syncing when closed", Description = "Closing the window leaves Tsuzuki in the tray so your phone can still sync.", Content = Toggle(Services.Settings.KeepSyncing, on => { Services.Settings.KeepSyncing = on; Services.Settings.Save(); }) },
-            new SettingsCard { Icon = Icons.Monitor, Header = "Start with Windows", Description = "Starts quietly in the tray, so your phone can sync whenever this PC is on.", Content = Toggle(Tray.StartsWithWindows, Tray.SetStartWithWindows) });
+        mergeButton = Action(MergeUpdateViewModel.Yes, () => _ = Log.Guard("settings-merge-update", MergeUpdates.AskAsync));
+        MergeUpdates.Changed += () => _ = Log.Guard("settings-merge-row", RefreshMergeRowAsync);
 
-        folderCard.Content = Action("Change…", primary: false, () => _ = ChangeBackupFolderAsync());
-        backupNowCard.Content = Action("Back up now", primary: false, () => _ = BackupNowAsync());
-        driveCard.Content = Toggle(Services.Settings.BackupDrive, on => { Services.Settings.BackupDrive = on; Services.Settings.Save(); _ = RefreshAsync(); });
-        var keepCount = new NumberBox { Value = Services.Settings.AutoBackupKeep, Minimum = 2, Maximum = 50, MinWidth = 130, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
-        keepCount.ValueChanged += (_, e) =>
+        body.Children.Add(new TextBlock { Text = "Settings", Style = Res<Style>("TzLargeTitle") });
+        foreach (var group in SettingsLayout.Groups)
         {
-            if (!double.IsNaN(e.NewValue))
+            var heading = new TextBlock { Text = group.Title, Style = Res<Style>("TzSubtitle"), Margin = new Thickness(0, 0, 0, Tz.Space.Small) };
+            AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
+            var rows = new StackPanel { Children = { heading } };
+            foreach (var row in group.Settings.SelectMany(Rows))
             {
-                Services.Settings.AutoBackupKeep = (int)Math.Clamp(e.NewValue, 2, 50);
-                Services.Settings.Save();
+                rows.Children.Add(row);
             }
-        };
-        var daily = new SettingsExpander
-        {
-            Icon = Icons.Clock,
-            Header = "Daily backup",
-            Description = "Runs once a day while Tsuzuki is open. Your phone can restore them too.",
-            Content = Toggle(Services.Settings.AutoBackup, on => { Services.Settings.AutoBackup = on; Services.Settings.Save(); }),
-        };
-        daily.Add(new SettingsCard { Header = "Keep backups", Description = "How many recent backups to keep in the backup folder.", Content = keepCount });
-        AddGroup("Backups",
-            folderCard,
-            backupNowCard,
-            driveCard,
-            daily,
-            new SettingsCard { Icon = Icons.RotateCcw, Header = "Restore a backup", Description = "Works with backups from this PC, Tsuzuki, Mihon, Komikku and Neko.", Content = Action("Restore…", primary: false, () => _ = RestoreAsync()) });
-
-        AddGroup("Layout lab",
-            new SettingsCard { Icon = Icons.Sparkles, Header = "Motion: Fluent timings", Description = "Fluent navigation rhythm: 250 ms drill-in, back always the fastest leg, an entrance rise instead of page zoom, springy chrome and sheets you can interrupt mid-flight.", Content = Toggle(Services.Settings.LabMotion, on => { Services.Settings.LabMotion = on; Services.Settings.Save(); }) },
-            new SettingsCard { Icon = Icons.List, Header = "Lists: animate changes", Description = "Library, browse and history lists animate items being added, removed and reordered.", Content = Toggle(Services.Settings.LabLists, on => { Services.Settings.LabLists = on; Services.Settings.Save(); }) },
-            new SettingsCard { Icon = Icons.Loader, Header = "Skeletons: pulse", Description = "Loading placeholders breathe with the same travelling shimmer as Android. New placeholders only.", Content = Toggle(Services.Settings.LabSkeletons, on => { Services.Settings.LabSkeletons = on; Services.Settings.Save(); }) });
-
-        Button? checkNow = null;
-        checkNow = Action("Check now", primary: false, async () =>
-        {
-            checkNow!.IsEnabled = false;
-            try
-            {
-                await AppUpdates.CheckNowAsync();
-            }
-            finally
-            {
-                checkNow.IsEnabled = true;
-            }
-        });
-        var version = typeof(SettingsPage).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
-        dataFolderCard.Content = Action("Open folder", primary: false, () =>
-        {
-            if (Services.Engine is { } engine)
-            {
-                _ = Windows.System.Launcher.LaunchFolderPathAsync(engine.Paths.Root);
-            }
-        });
-        var about = new SettingsExpander
-        {
-            Icon = Icons.Info,
-            Header = "Tsuzuki for Windows",
-            Description = "Reads MangaDex natively and keeps your phone in sync.",
-            Content = new TextBlock { Text = "Version " + version, Style = Res<Style>("TzCaption"), IsTextSelectionEnabled = true },
-        };
-        about.Add(dataFolderCard);
-        about.Add(new SettingsCard { Header = "Source code", Description = "Tsuzuki is open source. Releases and changelogs live on GitHub.", Content = Links(("GitHub", WindowsUpdateSource.RepoUrl), ("Releases", WindowsUpdateSource.RepoUrl + "/releases")) });
-        about.Add(new SettingsCard { Header = "MangaDex", Description = "Covers and pages come from MangaDex; Tsuzuki is not affiliated with it.", Content = Links(("mangadex.org", "https://mangadex.org")) });
-        about.Add(new SettingsCard { Header = "Open source", Description = "Icons by Lucide (ISC). Built with the Windows App SDK.", Content = Links(("Lucide", "https://lucide.dev")) });
-        AddGroup("About",
-            new SettingsCard { Icon = Icons.Download, Header = "Check for updates", Description = "Looks for new Windows builds on GitHub at startup and once a day. You decide when to restart.", Content = Toggle(Services.Settings.CheckForUpdates, on => { Services.Settings.CheckForUpdates = on; Services.Settings.Save(); }) },
-            new SettingsCard { Icon = Icons.Refresh, Header = "Update now", Description = "Looks for a newer build right away and downloads it.", Content = checkNow },
-            about);
+            body.Children.Add(rows);
+        }
     }
+
+    private void FitWidth()
+    {
+        var pad = Tz.Space.Page(App.MainWindow.Shell.ContentClass);
+        body.Width = Math.Min(scroll.ActualWidth, Tz.Measure.Settings + 2 * pad);
+        var underWindowButtons = body.Width - pad > scroll.ActualWidth - Tz.Size.CaptionButtons;
+        scroll.Margin = new Thickness(0, underWindowButtons ? Tz.Space.PageTop : 0, 0, 0);
+        body.Padding = new Thickness(pad, underWindowButtons ? 0 : Tz.Space.PageTop, pad, Tz.Space.ListEnd);
+    }
+
+#pragma warning disable CS8524
+    private IEnumerable<SettingsCard> Rows(SettingId setting) => setting switch
+    {
+        SettingId.TrackerAccounts => (Services.Engine?.Tracking.Trackers ?? []).Select(TrackerRow),
+        SettingId.Theme => [new() { Icon = Icons.Sun, Header = "Theme", Description = "Changing it restarts Tsuzuki", Content = ThemeChoices() }],
+        SettingId.DetailsHeader => [new() { Icon = Icons.BookOpen, Header = "Title page header", Content = DetailsHeaderChoices() }],
+        SettingId.CoverSize => [new() { Icon = Icons.Grid, Header = "Cover size", Content = CoverSlider() }],
+        SettingId.CheckForChapters => [new() { Icon = Icons.Clock, Header = "Look for new chapters", Description = "Not on metered connections", Content = CheckHoursChoices() }],
+        SettingId.PageLayout => [new() { Icon = Icons.Columns, Header = "Default layout", Description = "Long strips open as a strip until you change that title", Content = readerMode }],
+        SettingId.ReadingDirection => [new() { Icon = Icons.ArrowLeft, Header = "Default reading direction", Content = readerDirection }],
+        SettingId.CoverPageAlone => [new() { Icon = Icons.BookOpen, Header = "Cover page alone", Description = "In two-page layout", Content = Toggle(Services.Settings.FirstPageAlone, on => { Services.Settings.FirstPageAlone = on; Services.Settings.Save(); }) }],
+        SettingId.DataSaver => [new() { Icon = Icons.Image, Header = "Data saver", Description = "Smaller MangaDex images", Content = Toggle(Services.Settings.DataSaver, on => { Services.Settings.DataSaver = on; Services.Settings.Save(); AppHost.ApplySourceOptions(); }) }],
+        SettingId.ReaderShortcuts => [new() { Icon = Icons.Keyboard, Header = "Keyboard shortcuts", Description = "Press ? in the reader" }],
+        SettingId.DownloadFolder => [With(downloadFolderCard, Action("Change…", () => _ = Log.Guard("settings-download-folder", ChangeDownloadFolderAsync)))],
+        SettingId.AutoDownload => [With(autoDownloadCard, Action("Choose…", () => _ = Log.Guard("settings-auto-download", ChooseAutoDownloadAsync)))],
+        SettingId.DeleteAfterReading => [new() { Icon = Icons.Check, Header = "Delete after reading", Content = DeleteAfterChoices() }],
+        SettingId.UnmeteredOnly => [new() { Icon = Icons.Wifi, Header = "Only on unmetered connections", Content = Toggle(Services.Settings.DownloadsUnmeteredOnly, on => { Services.Settings.DownloadsUnmeteredOnly = on; Services.Settings.Save(); AppHost.ApplySourceOptions(); }) }],
+        SettingId.Extensions => [new() { Icon = Icons.Puzzle, Header = "Extensions", Content = Action("Manage", () => _ = App.MainWindow.NavigateRootAsync("extensions")) }],
+        SettingId.SourceLanguages => [With(languagesCard, Action("Choose…", () => _ = Log.Guard("settings-languages", ChooseLanguagesAsync)))],
+        SettingId.PhoneTrackers => !AppHost.PhonePaired ? [] : [new() { Icon = Icons.Account, Header = "Trackers on your phone", Description = "Each device signs in on its own. What you read reaches the other one through sync and is sent once." }],
+        SettingId.UpdateProgress => [new() { Icon = Icons.BookOpen, Header = "Update progress after reading", Content = Toggle(Services.Settings.TrackingUpdateAfterReading, SetUpdateAfterReading) }],
+        SettingId.LinkMangaDexTitles => [new() { Icon = Icons.Link, Header = "Link MangaDex titles automatically", Description = Services.AutoTrack?.Summary ?? string.Empty, Content = Toggle(Services.Settings.AutoTrackLinks, SetAutoTrackLinks) }],
+        SettingId.PairPhone => [With(syncCard, Action("Manage", DevicesPage.Open))],
+        SettingId.KeepSyncing => [new() { Icon = Icons.Refresh, Header = "Keep running in the tray", Description = AppHost.PhonePaired ? "For new chapters and phone sync" : "For new chapters", Content = Toggle(Services.Settings.KeepSyncing, on => { Services.Settings.KeepSyncing = on; Services.Settings.Save(); }) }],
+        SettingId.StartWithWindows => [new() { Icon = Icons.Monitor, Header = "Start with Windows", Description = "Starts in the tray", Content = Toggle(Tray.StartsWithWindows, Tray.SetStartWithWindows) }],
+        SettingId.BackUpNow => [With(backupNowCard, Action("Back up now", () => _ = BackupNowAsync()))],
+        SettingId.BackupFolder => [With(folderCard, Action("Change…", () => _ = ChangeBackupFolderAsync()))],
+        SettingId.BackupDrive => [With(driveCard, Toggle(Services.Settings.BackupDrive, on => { Services.Settings.BackupDrive = on; Services.Settings.Save(); _ = RefreshAsync(); }))],
+        SettingId.DailyBackup => [new() { Icon = Icons.Clock, Header = "Daily backup", Description = "Only while Tsuzuki is open", Content = Toggle(Services.Settings.AutoBackup, on => { Services.Settings.AutoBackup = on; Services.Settings.Save(); }) }],
+        SettingId.BackupsToKeep => [new() { Icon = Icons.Archive, Header = "Backups to keep", Description = "Older ones are deleted", Content = KeepCount() }],
+        SettingId.RestoreBackup => [new() { Icon = Icons.RotateCcw, Header = "Restore a backup", Description = "From Tsuzuki, Mihon, Komikku or Neko", Content = Action("Restore…", () => _ = RestoreAsync()) }],
+        SettingId.UpdateMergedTitles => [With(mergeCard, mergeButton)],
+        SettingId.CheckForUpdates => [new() { Icon = Icons.Download, Header = "Check for updates automatically", Content = Toggle(Services.Settings.CheckForUpdates, on => { Services.Settings.CheckForUpdates = on; Services.Settings.Save(); }) }],
+        SettingId.UpdateNow => [new() { Icon = Icons.Refresh, Header = "Update now", Description = "Downloads a newer version if there is one", Content = CheckNow() }],
+        SettingId.AppVersion => [new() { Icon = Icons.Info, Header = "Tsuzuki for Windows", Description = "Version " + (typeof(SettingsPage).Assembly.GetName().Version?.ToString(3) ?? "0.1.0"), DescriptionSelectable = true, Content = ControlSize.Row(new ButtonRow(Link("Releases", WindowsUpdateSource.RepoUrl + "/releases"), Link("GitHub", WindowsUpdateSource.RepoUrl))) }],
+        SettingId.DataFolder => [With(dataFolderCard, Action("Open folder", OpenDataFolder))],
+        SettingId.MangaDexNotice => [new() { Icon = Icons.Globe, Header = "MangaDex", Description = "Provides covers and pages. Not affiliated with Tsuzuki.", Content = Link("mangadex.org", "https://mangadex.org") }],
+        SettingId.IconNotice => [new() { Icon = Icons.Image, Header = "Icons", Description = "Lucide, ISC licence", Content = Link("lucide.dev", "https://lucide.dev") }],
+    };
+#pragma warning restore CS8524
 
     private static T Res<T>(string key) => (T)Application.Current.Resources[key];
 
-    private static Button Action(string label, bool primary, Action onClick)
+    private static SettingsCard With(SettingsCard card, FrameworkElement content)
     {
-        var button = new Button { Content = label, MinWidth = 96 };
-        if (primary)
-        {
-            button.Style = Res<Style>("AccentButtonStyle");
-        }
+        card.Content = content;
+        return card;
+    }
+
+    private static Button Action(string label, Action onClick)
+    {
+        var button = ControlSize.Row(new Button { Content = label });
         button.Click += (_, _) => onClick();
         return button;
     }
+
+    private static Button Link(string label, string url) => Action(label, () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri(url)));
 
     private static ToggleSwitch Toggle(bool isOn, Action<bool> onToggle)
     {
@@ -252,7 +161,7 @@ public sealed partial class SettingsPage : TzPage, ITzPage
 
     private static ComboBox Choice(string[] labels, int selected, Action<int> onSelect)
     {
-        var combo = new ComboBox { ItemsSource = labels, SelectedIndex = selected, MinWidth = 160 };
+        var combo = ControlSize.Row(new ComboBox { ItemsSource = labels, SelectedIndex = selected });
         combo.SelectionChanged += (_, _) =>
         {
             if (combo.SelectedIndex >= 0)
@@ -263,30 +172,44 @@ public sealed partial class SettingsPage : TzPage, ITzPage
         return combo;
     }
 
-    private static StackPanel Links(params (string Label, string Url)[] links)
+    private static ComboBox ThemeChoices() => Choice(["System", "Light", "Dark"], (int)Services.Settings.Theme, i =>
     {
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        foreach (var (label, url) in links)
+        if (i == (int)Services.Settings.Theme)
         {
-            panel.Children.Add(new HyperlinkButton { Content = label, NavigateUri = new Uri(url) });
+            return;
         }
-        return panel;
-    }
+        Services.Settings.Theme = (ThemeChoice)i;
+        Services.Settings.Save();
+        _ = AppHost.SwitchThemeAsync();
+    });
 
-    private void AddGroup(string title, params UIElement[] cards)
+    private static ComboBox DetailsHeaderChoices() => Choice(["Centred cover", "Cover beside title"], (Services.Settings.TitleHeader ?? Tz.Layout.TitleHeader) == DetailsHeaderStyle.Centred ? 0 : 1, i =>
     {
-        var group = new StackPanel { Spacing = 4 };
-        group.Children.Add(new TextBlock { Text = title, Style = Res<Style>("TzBodyStrong"), Margin = new Thickness(1, 0, 0, 4) });
-        foreach (var card in cards)
+        Services.Settings.TitleHeader = i == 0 ? DetailsHeaderStyle.Centred : DetailsHeaderStyle.Classic;
+        Services.Settings.Save();
+    });
+
+    private static ComboBox DeleteAfterChoices() => Choice(["Never", "Right after reading", "Keep the last 1 read", "Keep the last 3 read"],
+        Services.Settings.DownloadsDeleteAfterRead switch { null => 0, 0 => 1, 1 => 2, _ => 3 }, i =>
         {
-            group.Children.Add(card);
-        }
-        body.Children.Add(group);
+            Services.Settings.DownloadsDeleteAfterRead = i switch { 0 => null, 1 => 0, 2 => 1, _ => 3 };
+            Services.Settings.Save();
+            AppHost.ApplySourceOptions();
+        });
+
+    private static ComboBox CheckHoursChoices()
+    {
+        int[] hours = [0, 6, 12, 24];
+        return Choice(["Never", "Every 6 hours", "Every 12 hours", "Every day"], Math.Max(0, Array.IndexOf(hours, Services.Settings.LibraryCheckHours)), i =>
+        {
+            Services.Settings.LibraryCheckHours = hours[i];
+            Services.Settings.Save();
+        });
     }
 
     private static Slider CoverSlider()
     {
-        var slider = new Slider { Minimum = 130, Maximum = 230, StepFrequency = 10, Value = Services.Settings.TileWidth, Width = 220 };
+        var slider = ControlSize.Row(new Slider { Minimum = 130, Maximum = 230, StepFrequency = 10, Value = Services.Settings.TileWidth });
         slider.ValueChanged += (_, e) =>
         {
             Services.Settings.TileWidth = e.NewValue;
@@ -296,7 +219,110 @@ public sealed partial class SettingsPage : TzPage, ITzPage
         return slider;
     }
 
+    private static NumberBox KeepCount()
+    {
+        var count = ControlSize.Row(new NumberBox { Value = Services.Settings.AutoBackupKeep, Minimum = 2, Maximum = 50, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact });
+        count.ValueChanged += (_, e) =>
+        {
+            if (!double.IsNaN(e.NewValue))
+            {
+                Services.Settings.AutoBackupKeep = (int)Math.Clamp(e.NewValue, 2, 50);
+                Services.Settings.Save();
+            }
+        };
+        return count;
+    }
+
+    private static Button CheckNow()
+    {
+        Button? check = null;
+        check = Action("Check now", async () =>
+        {
+            check!.IsEnabled = false;
+            try
+            {
+                await AppUpdates.CheckNowAsync();
+            }
+            finally
+            {
+                check.IsEnabled = true;
+            }
+        });
+        return check;
+    }
+
+    private SettingsCard TrackerRow(ITracker tracker)
+    {
+        var card = new SettingsCard { Icon = Icons.Account, Header = tracker.Name };
+        Button? sign = null;
+        sign = Action(string.Empty, () => _ = Log.Guard("settings-tracker", async () =>
+        {
+            if (tracker.SignedIn)
+            {
+                tracker.Logout();
+            }
+            else
+            {
+                await TrackerSignIn.SignInAsync(XamlRoot, tracker);
+            }
+            Bind();
+        }));
+        void Bind()
+        {
+            sign.Content = tracker.SignedIn ? "Sign out" : "Sign in";
+            card.Description = TrackerAccount.State(tracker);
+        }
+        card.Content = sign;
+        Bind();
+        return card;
+    }
+
+    private static void SetUpdateAfterReading(bool on)
+    {
+        Services.Settings.TrackingUpdateAfterReading = on;
+        Services.Settings.Save();
+        if (Services.Engine is { } engine)
+        {
+            engine.Tracking.UpdateAfterReading = on;
+        }
+    }
+
+    private static void SetAutoTrackLinks(bool on)
+    {
+        Services.Settings.AutoTrackLinks = on;
+        Services.Settings.Save();
+        if (Services.AutoTrack is not { } linker)
+        {
+            return;
+        }
+        linker.Enabled = on;
+        if (on)
+        {
+            AppHost.StartAutoTrack();
+        }
+        else
+        {
+            AppHost.StopAutoTrack();
+        }
+    }
+
+    private static void OpenDataFolder()
+    {
+        if (Services.Engine is { } engine)
+        {
+            _ = Windows.System.Launcher.LaunchFolderPathAsync(engine.Paths.Root);
+        }
+    }
+
     public void OnShown() => _ = RefreshAsync();
+
+    private async Task RefreshMergeRowAsync()
+    {
+        var row = await MergeUpdates.RowAsync();
+        mergeCard.Description = row ?? string.Empty;
+        mergeCard.Visibility = row is null ? Visibility.Collapsed : Visibility.Visible;
+        mergeButton.IsEnabled = !MergeUpdates.Running;
+    }
 
     private async Task RefreshAsync()
     {
@@ -306,21 +332,23 @@ public sealed partial class SettingsPage : TzPage, ITzPage
         }
         var devices = await engine.Hub.GetDevicesAsync();
         var hub = engine.Hub.Status;
-        syncCard.Description = !hub.Running
-            ? "Sync is off: " + (hub.Error ?? "the hub isn't running.")
-            : devices.Count == 0
-                ? "No phone paired yet."
-                : string.Join(" · ", devices.OrderByDescending(d => d.LastSeenAt).Select(d => $"{d.Name}, synced {Format.Relative(d.LastSeenAt)}"));
+        syncCard.Description = devices.Count == 0
+            ? "No phone paired yet"
+            : !hub.Running
+                ? hub.Error is { } error ? "Sync is off: " + error : "Sync is off"
+                : string.Join("; ", devices.OrderByDescending(d => d.LastSeenAt).Select(d => $"{d.Name}, synced {Format.Relative(d.LastSeenAt)}"));
         var target = await AppHost.BackupTargetAsync();
         folderCard.Icon = target?.Id == "drive" ? Icons.Cloud : Icons.HardDrive;
-        folderCard.Description = target is null ? "No backup folder available." : $"{target.DisplayName} · {target.Location}";
-        backupNowCard.Description = Services.Settings.LastAutoBackup == default ? "No backup yet." : "Last backup " + Format.Relative(Services.Settings.LastAutoBackup.ToUnixTimeMilliseconds());
+        folderCard.Description = target is null ? "No backup folder available" : target.Location;
+        backupNowCard.Description = Services.Settings.LastAutoBackup == default ? "No backup yet" : "Last backup " + Format.Relative(Services.Settings.LastAutoBackup.ToUnixTimeMilliseconds());
         driveCard.Visibility = await AppHost.DriveBackupAvailableAsync() ? Visibility.Visible : Visibility.Collapsed;
+        await RefreshMergeRowAsync();
         dataFolderCard.Description = engine.Paths.Root;
-        downloadFolderCard.Description = engine.Downloads.Options.Root + " · Mihon-compatible: folders copied from a phone are picked up.";
+        downloadFolderCard.Description = engine.Downloads.Options.Root;
         var categories = await engine.Library.GetCategoriesAsync();
         var chosen = categories.Where(c => Services.Settings.DownloadsAutoCategories.Contains(c.Uid)).Select(c => c.Name).ToList();
-        autoDownloadCard.Description = chosen.Count == 0 ? "Off. Choose categories whose new chapters download on their own." : "For " + string.Join(", ", chosen);
+        autoDownloadCard.Description = chosen.Count == 0 ? "Off" : "In " + string.Join(", ", chosen);
+        languagesCard.Description = string.Join(", ", AppHost.SourceLanguages.Select(SourceLanguagesDialog.Label).Order(StringComparer.CurrentCulture));
         readerMode.SelectedIndex = (int)Services.Settings.ReaderMode;
         readerDirection.SelectedIndex = Services.Settings.RightToLeft ? 0 : 1;
     }
@@ -350,7 +378,7 @@ public sealed partial class SettingsPage : TzPage, ITzPage
             {
                 Toasts.Show("Old backups were not cleaned up", e.Message, Icons.Alert);
             }
-            Toasts.Show("Backed up", $"{result.MangaCount} titles · {target.DisplayName}", Icons.CircleCheck);
+            Toasts.Show("Backed up", $"{result.MangaCount} titles to {target.DisplayName}", Icons.CircleCheck);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -387,6 +415,14 @@ public sealed partial class SettingsPage : TzPage, ITzPage
         await RefreshAsync();
     }
 
+    private async Task ChooseLanguagesAsync()
+    {
+        if (await SourceLanguagesDialog.ShowAsync())
+        {
+            await RefreshAsync();
+        }
+    }
+
     private async Task ChooseAutoDownloadAsync()
     {
         if (Services.Engine is not { } engine)
@@ -396,10 +432,10 @@ public sealed partial class SettingsPage : TzPage, ITzPage
         var categories = await engine.Library.GetCategoriesAsync();
         if (categories.Count == 0)
         {
-            Toasts.Show("No categories yet", "Create categories on your phone or in the library first.", Icons.Info);
+            Toasts.Show("No categories yet", "Create one in the library first.", Icons.Info);
             return;
         }
-        var panel = new StackPanel { Spacing = 4 };
+        var panel = new StackPanel { Spacing = Tz.Space.XSmall };
         var boxes = categories.Select(c => new CheckBox { Content = c.Name, IsChecked = Services.Settings.DownloadsAutoCategories.Contains(c.Uid), Tag = c.Uid }).ToList();
         foreach (var box in boxes)
         {
@@ -408,13 +444,13 @@ public sealed partial class SettingsPage : TzPage, ITzPage
         var dialog = new ContentDialog
         {
             Title = "Download new chapters automatically",
-            Content = new ScrollViewer { Content = panel, MaxHeight = 360 },
+            Content = new ScrollViewer { Content = panel, MaxHeight = Tz.Measure.Panel },
             PrimaryButtonText = "Save",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = XamlRoot,
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        if (await Dialogs.ShowAsync(dialog) != ContentDialogResult.Primary)
         {
             return;
         }
@@ -466,7 +502,7 @@ public sealed partial class SettingsPage : TzPage, ITzPage
             var result = await engine.Backup.RestoreAsync(stream);
             AppInfoBars.Show("backup-restored", InfoBarSeverity.Success,
                 $"Backup restored. {result.MangaAdded + result.MangaUpdated:N0} titles",
-                $"{result.MangaAdded:N0} new · {result.ChaptersUpdated:N0} chapters updated from {file.Name}");
+                $"{result.MangaAdded:N0} new, {result.ChaptersUpdated:N0} chapters updated from {file.Name}");
             await App.MainWindow.NavigateRootAsync("library");
         }
         catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or Google.Protobuf.InvalidProtocolBufferException)

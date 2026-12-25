@@ -152,6 +152,9 @@ fun computeMorphPlacement(
 @Stable
 class MenuMorphSource(val borderless: Boolean = false) {
     internal var covered by mutableStateOf(false)
+
+    /** Whether the button is gone from its place because it became a menu or a card. */
+    val away: Boolean get() = covered
     internal var reformTick by mutableIntStateOf(0)
 
     /** The press swell (0 at rest, 1 held): the trigger grows and brightens, and the drop starts from it. */
@@ -214,6 +217,7 @@ fun Modifier.menuMorphSource(source: MenuMorphSource): Modifier = composed {
     val wobble = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val snapshot = rememberGraphicsLayer()
+    var hasSnapshot by remember(source) { mutableStateOf(false) }
     DisposableEffect(source, snapshot) {
         source.snapshot = snapshot
         onDispose { if (source.snapshot === snapshot) source.snapshot = null }
@@ -254,8 +258,15 @@ fun Modifier.menuMorphSource(source: MenuMorphSource): Modifier = composed {
             translationY = source.axis.y * b * size.minDimension * 0.25f
         }
         .drawWithContent {
-            snapshot.record { this@drawWithContent.drawContent() }
-            drawLayer(snapshot)
+            if (!hasSnapshot || (!source.covered && source.press.value < 0.01f)) {
+                snapshot.record { this@drawWithContent.drawContent() }
+                hasSnapshot = true
+                drawLayer(snapshot)
+            } else if (!source.covered) {
+                this@drawWithContent.drawContent()
+            } else {
+                drawLayer(snapshot)
+            }
             if (!source.borderless) {
                 val light = MenuLiquidMotion.PressBrighten * source.press.value
                 if (light > 0.005f) {

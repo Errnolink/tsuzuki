@@ -1,11 +1,8 @@
 package eu.kanade.tachiyomi.ui.browse.migration.search
 
-import androidx.activity.compose.BackHandler
+import dev.errnolink.tsuzuki.ui.shell.librarySelection
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FilterList
-import androidx.compose.material.icons.outlined.FlipToBack
-import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material3.SnackbarHostState
 import dev.errnolink.tsuzuki.designsystem.ToastHostState
 import androidx.compose.runtime.Composable
@@ -27,6 +24,7 @@ import dev.errnolink.tsuzuki.ui.shell.ShellTopAction
 import eu.kanade.core.util.ifSourcesLoaded
 import eu.kanade.presentation.browse.components.BulkFavoriteDialogs
 import eu.kanade.presentation.util.Screen
+import eu.kanade.tachiyomi.source.getHomeUrlOrNull
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.browse.BulkFavoriteScreenModel
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreenModel
@@ -89,61 +87,42 @@ data class MigrateSourceSearchScreen(
         val bulkFavoriteScreenModel = rememberScreenModel { BulkFavoriteScreenModel() }
         val bulkFavoriteState by bulkFavoriteScreenModel.state.collectAsState()
 
-        BackHandler(enabled = bulkFavoriteState.selectionMode) {
-            bulkFavoriteScreenModel.backHandler()
-        }
 
         val mangaList = screenModel.mangaPagerFlowFlow.collectAsLazyPagingItems()
         // KMK <--
 
         ShellContentScaffold(
-            title = if (bulkFavoriteState.selectionMode) {
-                "${bulkFavoriteState.selection.size} selected"
-            } else {
-                screenModel.source.name
-            },
+            title = screenModel.source.name,
             navigateUp = navigator::pop,
             capContent = false,
             toasts = toasts,
-            actions = if (bulkFavoriteState.selectionMode) {
-                listOf(
-                    ShellTopAction(
-                        "Select all",
-                        Icons.Outlined.SelectAll,
-                        { mangaList.itemSnapshotList.items.forEach { bulkFavoriteScreenModel.select(it.value.first) } },
-                    ),
-                    ShellTopAction(
-                        "Invert selection",
-                        Icons.Outlined.FlipToBack,
-                        { bulkFavoriteScreenModel.reverseSelection(mangaList.itemSnapshotList.items.map { it.value.first }) },
-                    ),
-                    ShellTopAction("Done", Icons.Outlined.Close, bulkFavoriteScreenModel::toggleSelectionMode),
-                )
-            } else {
-                buildList {
-                    if (state.filterable) {
-                        add(
-                            ShellTopAction(
-                                "Filters",
-                                Icons.Outlined.FilterList,
-                                screenModel::openFilterSheet,
-                                active = state.filters.isNotEmpty(),
-                            ),
-                        )
-                    }
+            selection = if (!bulkFavoriteState.selectionMode) null else librarySelection(
+                count = bulkFavoriteState.selection.size,
+                running = bulkFavoriteState.isRunning,
+                onAdd = bulkFavoriteScreenModel::addFavorite,
+                onSelectAll = { mangaList.itemSnapshotList.items.forEach { bulkFavoriteScreenModel.select(it.value.first) } },
+                onInvert = { bulkFavoriteScreenModel.reverseSelection(mangaList.itemSnapshotList.items.map { it.value.first }) },
+                onEnd = { bulkFavoriteScreenModel.toggleSelectionMode(false) },
+            ),
+            actions = buildList {
+                if (state.filterable) {
+                    add(
+                        ShellTopAction(
+                            "Filters",
+                            Icons.Outlined.FilterList,
+                            screenModel::openFilterSheet,
+                            active = state.filters.isNotEmpty(),
+                        ),
+                    )
                 }
             },
-            search = if (bulkFavoriteState.selectionMode) {
-                null
-            } else {
-                rememberTopBarSearch(
-                    query = state.toolbarQuery.orEmpty(),
-                    onQueryChange = screenModel::setToolbarQuery,
-                    placeholder = "Search ${screenModel.source.name}",
-                    onSearch = { screenModel.search() },
-                    onClose = { screenModel.setToolbarQuery(null) },
-                )
-            },
+            search = rememberTopBarSearch(
+                query = state.toolbarQuery.orEmpty(),
+                onQueryChange = screenModel::setToolbarQuery,
+                placeholder = "Search ${screenModel.source.name}",
+                onSearch = { screenModel.search() },
+                onClose = { screenModel.setToolbarQuery(null) },
+            ),
         ) { paddingValues ->
             val openMigrateDialog: (Manga) -> Unit = {
                 val migrateListScreen = navigator.items
@@ -167,9 +146,13 @@ data class MigrateSourceSearchScreen(
                 contentPadding = paddingValues,
                 onWebViewClick = {
                     val source = screenModel.source as? HttpSource ?: return@BrowseSourceContent
+                    // KMK -->
+                    // An extension that fails to give its URL would crash the app
+                    val url = source.getHomeUrlOrNull() ?: return@BrowseSourceContent
+                    // KMK <--
                     navigator.push(
                         WebViewScreen(
-                            url = source.getHomeUrl(),
+                            url = /* KMK --> */ url /* KMK <-- */,
                             initialTitle = source.name,
                             sourceId = source.id,
                         ),
@@ -189,6 +172,7 @@ data class MigrateSourceSearchScreen(
                 onMangaLongClick = { navigator.push(MangaScreen(it.id, true)) },
                 // KMK -->
                 selection = bulkFavoriteState.selection,
+                selecting = bulkFavoriteState.selectionMode,
                 // KMK <--
             )
         }

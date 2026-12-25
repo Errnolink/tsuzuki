@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,8 +20,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.errnolink.tsuzuki.designsystem.CircleAlert
+import dev.errnolink.tsuzuki.designsystem.M3Motion
 import dev.errnolink.tsuzuki.designsystem.ProgressRing
 import dev.errnolink.tsuzuki.designsystem.TsuzukiButton
+import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 
@@ -101,10 +102,11 @@ fun ReaderPageErrorOverlay(
     message: String? = null,
     tapClaim: TapNavigationClaim? = null,
 ) {
+    val reduced = TsuzukiTheme.motion.reduced
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(),
-        exit = fadeOut(),
+        enter = if (reduced) fadeIn(M3Motion.reducedFade()) else fadeIn(),
+        exit = if (reduced) fadeOut(M3Motion.reducedFade()) else fadeOut(),
         modifier = modifier,
     ) {
         Box(
@@ -116,7 +118,7 @@ fun ReaderPageErrorOverlay(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.ErrorOutline,
+                    imageVector = TsuzukiIcons.CircleAlert,
                     contentDescription = null,
                     tint = TsuzukiTheme.colors.destructive,
                     modifier = Modifier.size(32.dp),
@@ -141,6 +143,52 @@ fun ReaderPageErrorOverlay(
                     modifier = Modifier.claimTapNavigation(tapClaim),
                 )
             }
+        }
+    }
+}
+
+@Composable
+fun ReaderInitialErrorOverlay(
+    message: String,
+    onRetry: () -> Unit,
+    onOpenInWebView: (() -> Unit)?,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.fillMaxSize().padding(24.dp),
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = TsuzukiIcons.CircleAlert,
+                contentDescription = null,
+                tint = TsuzukiTheme.colors.destructive,
+                modifier = Modifier.size(36.dp),
+            )
+            TsuzukiText(
+                text = message,
+                style = TsuzukiTheme.typography.body,
+                color = TsuzukiTheme.colors.text,
+                maxLines = 4,
+            )
+            TsuzukiButton(
+                label = stringResource(MR.strings.action_retry),
+                onClick = onRetry,
+            )
+            if (onOpenInWebView != null) {
+                TsuzukiButton(
+                    label = stringResource(MR.strings.action_open_in_web_view),
+                    onClick = onOpenInWebView,
+                )
+            }
+            TsuzukiButton(
+                label = stringResource(MR.strings.action_cancel),
+                onClick = onBack,
+            )
         }
     }
 }

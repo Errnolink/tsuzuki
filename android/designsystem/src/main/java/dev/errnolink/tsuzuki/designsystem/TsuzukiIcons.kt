@@ -22,8 +22,8 @@ private fun p(
     d: String,
     fill: Boolean = false,
     stroke: Float = 0f,
-    cap: StrokeCap = StrokeCap.Butt,
-    join: StrokeJoin = StrokeJoin.Miter,
+    cap: StrokeCap = StrokeCap.Round,
+    join: StrokeJoin = StrokeJoin.Round,
     evenOdd: Boolean = false,
 ) = IconPath(d, fill, stroke, cap, join, evenOdd)
 
@@ -827,6 +827,13 @@ val TsuzukiIcons.LinesTight: ImageVector by lazy {
     )
 }
 
+val TsuzukiIcons.Equal: ImageVector by lazy {
+    icon(
+        "Equal",
+        p("M5 9.5h14M5 14.5h14", stroke = 2.0f, cap = StrokeCap.Round),
+    )
+}
+
 val TsuzukiIcons.Menu: ImageVector by lazy {
     icon(
         "Menu",
@@ -916,5 +923,56 @@ val TsuzukiIcons.Hash: ImageVector by lazy {
     icon(
         "Hash",
         p("M9.6 4.5 7.9 19.5M16.1 4.5 14.4 19.5M5 9h14.5M4.5 15h14.5", stroke = 1.9f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+    )
+}
+
+val TsuzukiIcons.Cloud: ImageVector by lazy {
+    icon(
+        "Cloud",
+        p("M6.5 18.5h11a4 4 0 0 0 .8-7.9A5.5 5.5 0 0 0 7.2 9.4a4.5 4.5 0 0 0-.7 9.1z", stroke = 1.9f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        dy = 0.6f,
+    )
+}
+
+val TsuzukiIcons.ScreenRotation: ImageVector by lazy {
+    icon(
+        "ScreenRotation",
+        p("M9.5 8.5h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1z", stroke = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        p("M4.5 11.5a7.5 7.5 0 0 1 12.8-5.3M17.3 3.8v2.8h-2.8", stroke = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        p("M19.5 12.5a7.5 7.5 0 0 1-12.8 5.3M6.7 20.2v-2.8h2.8", stroke = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+    )
+}
+
+val TsuzukiIcons.Portrait: ImageVector by lazy {
+    icon(
+        "Portrait",
+        p("M8 3.5h8a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1 -1.5 1.5h-8a1.5 1.5 0 0 1 -1.5 -1.5v-14a1.5 1.5 0 0 1 1.5 -1.5z", stroke = 1.9f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        p("M10.5 17.5h3", stroke = 1.9f, cap = StrokeCap.Round),
+    )
+}
+
+val TsuzukiIcons.Landscape: ImageVector by lazy {
+    icon(
+        "Landscape",
+        p("M5 6.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1 -1.5 1.5h-14a1.5 1.5 0 0 1 -1.5 -1.5v-8a1.5 1.5 0 0 1 1.5 -1.5z", stroke = 1.9f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        p("M17.5 10.5v3", stroke = 1.9f, cap = StrokeCap.Round),
+    )
+}
+
+val TsuzukiIcons.LockPortrait: ImageVector by lazy {
+    icon(
+        "LockPortrait",
+        p("M8 3.5h8a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1 -1.5 1.5h-8a1.5 1.5 0 0 1 -1.5 -1.5v-14a1.5 1.5 0 0 1 1.5 -1.5z", stroke = 1.9f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        p("M9.8 11.2h4.4v3.8h-4.4z", stroke = 1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        p("M10.5 11.2V9.8a1.5 1.5 0 0 1 3 0v1.4", stroke = 1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+    )
+}
+
+val TsuzukiIcons.LockLandscape: ImageVector by lazy {
+    icon(
+        "LockLandscape",
+        p("M5 6.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1 -1.5 1.5h-14a1.5 1.5 0 0 1 -1.5 -1.5v-8a1.5 1.5 0 0 1 1.5 -1.5z", stroke = 1.9f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        p("M9.8 11.4h4.4v3.4h-4.4z", stroke = 1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        p("M10.5 11.4v-1.2a1.5 1.5 0 0 1 3 0v1.2", stroke = 1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round),
     )
 }

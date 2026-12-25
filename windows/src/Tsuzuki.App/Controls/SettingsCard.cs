@@ -9,19 +9,18 @@ namespace Tsuzuki.App.Controls;
 
 public sealed partial class SettingsCard : Grid
 {
-    private readonly FontIcon icon = new() { FontSize = 20, Width = 20, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0), Visibility = Visibility.Collapsed };
+    private readonly FontIcon icon = new() { FontSize = Tz.Icon.Row, Width = Tz.Size.Badge, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, Tz.Space.Medium, 0), Visibility = Visibility.Collapsed };
     private readonly TextBlock header = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock description = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
     private FrameworkElement? content;
+    private bool path;
 
     public SettingsCard()
     {
-        MinHeight = 68;
-        Padding = new Thickness(16, 12, 16, 12);
-        CornerRadius = Res<CornerRadius>("TzCardRadius");
-        Background = Theme.Brush("TzCardBackground");
-        BorderBrush = Theme.Brush("TzCardStroke");
-        BorderThickness = new Thickness(1);
+        MinHeight = Tz.Size.SettingsRow;
+        Padding = new Thickness(0, Tz.Space.Compact, 0, Tz.Space.Compact);
+        BorderBrush = Theme.Brush("TzStroke");
+        BorderThickness = new Thickness(0, Tz.Space.Hairline, 0, 0);
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -29,7 +28,7 @@ public sealed partial class SettingsCard : Grid
         icon.Foreground = Theme.Brush("TzText");
         header.Style = Res<Style>("TzBody");
         description.Style = Res<Style>("TzCaption");
-        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2, Children = { header, description } };
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, Tz.Space.Tiny, 0, -Tz.Space.Tiny), Children = { header, description } };
         SetColumn(text, 1);
         Children.Add(icon);
         Children.Add(text);
@@ -53,6 +52,10 @@ public sealed partial class SettingsCard : Grid
         {
             description.Text = value;
             description.Visibility = string.IsNullOrEmpty(value) ? Visibility.Collapsed : Visibility.Visible;
+            if (path)
+            {
+                ToolTipService.SetToolTip(description, value);
+            }
             NameContent();
         }
     }
@@ -61,6 +64,18 @@ public sealed partial class SettingsCard : Grid
     {
         get => description.IsTextSelectionEnabled;
         set => description.IsTextSelectionEnabled = value;
+    }
+
+    public bool IsPath
+    {
+        get => path;
+        set
+        {
+            path = value;
+            description.IsTextSelectionEnabled = value;
+            description.TextWrapping = value ? TextWrapping.NoWrap : TextWrapping.Wrap;
+            description.TextTrimming = value ? TextTrimming.CharacterEllipsis : TextTrimming.None;
+        }
     }
 
     public string? Icon
@@ -89,29 +104,21 @@ public sealed partial class SettingsCard : Grid
             }
             content.VerticalAlignment = VerticalAlignment.Center;
             content.HorizontalAlignment = HorizontalAlignment.Right;
-            content.Margin = new Thickness(16, 0, 0, 0);
+            content.Margin = new Thickness(Tz.Space.Large, 0, content is ToggleSwitch ? -Tz.Space.Medium : 0, 0);
             SetColumn(content, 2);
             Children.Add(content);
             NameContent();
         }
     }
 
-    internal void Nest()
-    {
-        MinHeight = 52;
-        Padding = new Thickness(52, 10, 16, 10);
-        CornerRadius = new CornerRadius(0);
-        Background = null;
-        BorderThickness = new Thickness(0);
-    }
-
     private void NameContent()
     {
-        if (content is not Control control || control is ButtonBase || string.IsNullOrEmpty(header.Text))
+        if (content is not Control control || string.IsNullOrEmpty(header.Text))
         {
             return;
         }
-        AutomationProperties.SetName(control, header.Text);
+        var action = (control as ButtonBase)?.Content as string;
+        AutomationProperties.SetName(control, action is null || action == header.Text ? header.Text : $"{action}, {header.Text}");
         AutomationProperties.SetHelpText(control, description.Text);
     }
 

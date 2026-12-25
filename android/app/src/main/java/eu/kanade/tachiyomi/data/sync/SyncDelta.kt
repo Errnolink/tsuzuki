@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.data.sync
 
 import eu.kanade.tachiyomi.data.backup.models.Backup
+import eu.kanade.tachiyomi.data.backup.models.BackupManga
+import eu.kanade.tachiyomi.data.sync.service.SyncYomiSyncService
 import tachiyomi.domain.manga.model.Manga
 import kotlinx.serialization.protobuf.ProtoBuf
 import java.security.MessageDigest
@@ -19,6 +21,12 @@ internal data class PushedManga(
 
 internal fun pushedMangaKey(source: Long, url: String) = "$source|$url"
 
+internal fun pushedManga(manga: BackupManga) = pushedMangaKey(manga.source, manga.url) to PushedManga(
+    version = manga.version,
+    maxChapterVersion = manga.chapters.maxOfOrNull { it.version } ?: 0L,
+    chapterCount = manga.chapters.size,
+)
+
 internal fun encodePushedManga(states: Map<String, PushedManga>): String =
     states.entries.joinToString("\u001e") { (key, state) ->
         "$key\u001f${state.version}\u001f${state.maxChapterVersion}\u001f${state.chapterCount}"
@@ -36,6 +44,23 @@ internal fun decodePushedManga(encoded: String): Map<String, PushedManga> {
         states[fields[0]] = PushedManga(version, maxChapterVersion, chapterCount)
     }
     return states
+}
+
+/** What one sync uploads: everything, or what carries a stamp of [since] or later. [startedAt] and [since] are in seconds. */
+internal data class UploadPlan(val full: Boolean, val since: Long, val startedAt: Long)
+
+/**
+ * After the clock was set back, what changed since carries stamps from before the last push, so stamps can't say what
+ * is new: everything goes up.
+ */
+internal fun planUpload(now: Long, cursor: Long, fullRequested: Boolean, lastFull: Long, lastPushed: Long): UploadPlan {
+    val startedAt = now / 1000
+    val clockSetBack = lastPushed > startedAt || lastFull > now
+    return UploadPlan(
+        full = cursor == 0L || fullRequested || clockSetBack || now - lastFull > SyncYomiSyncService.FULL_SYNC_INTERVAL_MS,
+        since = if (clockSetBack) 0 else lastPushed,
+        startedAt = startedAt,
+    )
 }
 
 internal fun selectSyncDelta(backup: Backup, since: Long, pushed: Map<String, PushedManga> = emptyMap()): Backup = backup.copy(

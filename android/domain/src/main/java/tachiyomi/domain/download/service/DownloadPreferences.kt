@@ -1,5 +1,6 @@
 package tachiyomi.domain.download.service
 
+import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 
 class DownloadPreferences(
@@ -40,6 +41,10 @@ class DownloadPreferences(
     fun parallelSourceLimit() = preferenceStore.getInt("download_parallel_source_limit", 5)
 
     fun parallelPageLimit() = preferenceStore.getInt("download_parallel_page_limit", 4)
+
+    // Tsuzuki: whether a reader paused all downloads, and ids of the sources they paused. App state, so not in backups
+    fun pausedByReader() = preferenceStore.getBoolean(Preference.appStateKey("downloads_paused_by_reader"), false)
+    fun pausedSources() = preferenceStore.getStringSet(Preference.appStateKey("paused_download_sources"), emptySet())
 
     // SY -->
     fun includeChapterUrlHash() = preferenceStore.getBoolean("download_include_chapter_url_hash", false)

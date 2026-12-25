@@ -3,9 +3,11 @@ package mihon.feature.migration.list
 import androidx.annotation.FloatRange
 import cafe.adriel.voyager.core.model.StateScreenModel
 import cafe.adriel.voyager.core.model.screenModelScope
+import dev.errnolink.tsuzuki.data.merge.use.isMergeUseEnabled
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
+import exh.log.xLogE
 import exh.source.MERGED_SOURCE_ID
 import exh.util.ThrottleManager
 import kotlinx.collections.immutable.ImmutableList
@@ -35,9 +37,11 @@ import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
+import tachiyomi.domain.chapter.interactor.GetMergedChaptersByMangaId
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.interactor.NetworkToLocalManga
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.repository.MergeOriginRepository
 import tachiyomi.domain.source.service.SourceManager
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -55,7 +59,15 @@ class MigrationListScreenModel(
     private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get(),
     private val migrateManga: MigrateMangaUseCase = Injekt.get(),
     private val updateMangaFromRemote: UpdateMangaFromRemote = Injekt.get(),
+    private val mergeOriginRepository: MergeOriginRepository? = null,
+    private val getMergedChaptersByMangaId: GetMergedChaptersByMangaId? = null,
 ) : StateScreenModel<MigrationListScreenModel.State>(State()) {
+
+    private fun originRepoOrNull(): MergeOriginRepository? =
+        mergeOriginRepository ?: runCatching { Injekt.get<MergeOriginRepository>() }.getOrNull()
+
+    private fun mergedChaptersOrNull(): GetMergedChaptersByMangaId? =
+        getMergedChaptersByMangaId ?: runCatching { Injekt.get<GetMergedChaptersByMangaId>() }.getOrNull()
 
     private val smartSearchEngine = SmartSourceSearchEngine(extraSearchQuery)
 
@@ -85,17 +97,19 @@ class MigrationListScreenModel(
                     async {
                         val manga = getManga.await(it) ?: return@async null
                         val chapterInfo = getChapterInfo(it)
+                        val converted = if (isMergeUseEnabled()) originRepoOrNull()?.getConvertedInfo(manga.id) else null
+                        val mergedSources = when {
+                            converted != null -> converted.activeOrigins.map { origin -> sourceManager.getOrStub(origin.source) }
+                            manga.source == MERGED_SOURCE_ID -> sourceManager.getMergedSources(manga.id)
+                            else -> null
+                        }
                         MigratingManga(
                             manga = manga,
                             chapterCount = chapterInfo.chapterCount,
                             latestChapter = chapterInfo.latestChapter,
                             source = sourceManager.getOrStub(manga.source).getNameForMangaInfo(
                                 // KMK -->
-                                if (manga.source == MERGED_SOURCE_ID) {
-                                    sourceManager.getMergedSources(manga.id)
-                                } else {
-                                    null
-                                },
+                                mergedSources,
                                 // KMK <--
                             ),
                             parentContext = screenModelScope.coroutineContext,
@@ -116,8 +130,15 @@ class MigrationListScreenModel(
         }
     }
 
-    private suspend fun getChapterInfo(id: Long) = getChaptersByMangaId.await(id).let { chapters ->
-        ChapterInfo(
+    private suspend fun getChapterInfo(id: Long): ChapterInfo {
+        val originRepo = if (isMergeUseEnabled()) originRepoOrNull() else null
+        val chapters = if (originRepo != null && originRepo.isConverted(id)) {
+            mergedChaptersOrNull()?.await(id, dedupe = true, applyFilter = false)
+                ?: originRepo.getChaptersByConvertedMangaId(id, applyFilter = false)
+        } else {
+            getChaptersByMangaId.await(id)
+        }
+        return ChapterInfo(
             latestChapter = chapters.maxOfOrNull { it.chapterNumber },
             chapterCount = chapters.size,
         )
@@ -189,7 +210,11 @@ class MigrationListScreenModel(
                     updateMangaFromRemote(result.first, fetchDetails = true, manualFetch = true).getOrThrow().manga
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
+                    // KMK -->
+                    // Throwable, not Exception: getOrThrow() rethrows an Error from the extension (TODO(), a class
+                    // missing from the app), which would crash the app instead of leaving the cover out
+                } catch (_: Throwable) {
+                    // KMK <--
                 }
             }
 
@@ -232,13 +257,24 @@ class MigrationListScreenModel(
                     throttleFunc = throttleManager::throttle,
                     // SY <--
                 ).getOrThrow()
-            } catch (e: Exception) {
+                // KMK -->
+                // Throwable, not Exception: getOrThrow() rethrows an Error from the extension (TODO(), a class missing
+                // from the app), which would crash the app instead of keeping the title without its chapters
+            } catch (e: Throwable) {
+                // KMK <--
                 logcat(LogPriority.ERROR, e)
             }
             localManga to getChapterInfo(localManga.id)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+            // KMK -->
+            // Throwable, not Exception: an Error from the extension's search (TODO(), a class missing from the app)
+            // would crash the app. The source only counts as not found, so log the Error's stack trace.
+        } catch (e: Throwable) {
+            if (e is Error) {
+                xLogE("Migration search failed in ${source.name} (${source.lang}, ${source.id})", e)
+            }
+            // KMK <--
             null
         }
     }
@@ -280,7 +316,11 @@ class MigrationListScreenModel(
                         throttleFunc = throttleManager::throttle,
                         // SY <--
                     ).getOrThrow().manga
-                } catch (_: Exception) {
+                    // KMK -->
+                    // Throwable, not Exception: getOrThrow() rethrows an Error from the extension (TODO(), a class
+                    // missing from the app), which would crash the app instead of showing the title as not found
+                } catch (_: Throwable) {
+                    // KMK <--
                     null
                 }
             }

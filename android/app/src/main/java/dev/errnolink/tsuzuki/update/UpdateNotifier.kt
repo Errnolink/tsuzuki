@@ -4,7 +4,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -23,11 +22,7 @@ class UpdateNotifier(private val context: Context) {
 
     fun createDownloadForegroundInfo(progress: Int): ForegroundInfo {
         val notification = createDownloadNotification(progress).build()
-        val foregroundServiceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        } else {
-            0
-        }
+        val foregroundServiceType = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         return ForegroundInfo(ID_UPDATER_PROGRESS, notification, foregroundServiceType)
     }
 
@@ -82,6 +77,20 @@ class UpdateNotifier(private val context: Context) {
         notificationManager.notify(ID_UPDATER_PROMPT, builder.build())
     }
 
+    /** Says once per needed Android version that newer releases are not for this phone. */
+    fun sayNeedsNewerAndroid(update: CheckResult.NeedsNewerAndroid, preferences: UpdatePreferences) {
+        if (update.sdk <= preferences.saidNeedsSdk().get() || !notificationManager.areNotificationsEnabled()) return
+        preferences.saidNeedsSdk().set(update.sdk)
+        val text = needsNewerAndroidText(context, update)
+        val builder = context.notificationBuilder(Notifications.CHANNEL_COMMON) {
+            setSmallIcon(android.R.drawable.stat_sys_warning)
+            setContentTitle(context.stringResource(MR.strings.app_name))
+            setContentText(text)
+            setStyle(NotificationCompat.BigTextStyle().bigText(text))
+        }
+        notificationManager.notify(ID_UPDATER_PROMPT, builder.build())
+    }
+
     fun showDownloadError() {
         val builder = context.notificationBuilder(Notifications.CHANNEL_COMMON) {
             setSmallIcon(android.R.drawable.stat_notify_error)
@@ -117,5 +126,12 @@ class UpdateNotifier(private val context: Context) {
         const val ID_UPDATER_PROMPT = -602
         const val APK_MIME = "application/vnd.android.package-archive"
         private const val CHANNEL_APP_UPDATE = "app_update_channel"
+
+        fun needsNewerAndroidText(context: Context, update: CheckResult.NeedsNewerAndroid): String =
+            context.stringResource(
+                MR.strings.update_check_needs_newer_android,
+                update.versionName,
+                AndroidRequirement.versionOf(update.sdk),
+            )
     }
 }

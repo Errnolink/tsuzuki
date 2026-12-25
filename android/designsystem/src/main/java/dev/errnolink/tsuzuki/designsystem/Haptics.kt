@@ -180,7 +180,7 @@ internal fun interface HapticGate {
     fun enabled(): Boolean
 }
 
-internal class SystemHapticGate(context: Context) : HapticGate {
+internal class SystemHapticGate private constructor(context: Context) : HapticGate {
     private val resolver = context.contentResolver
     @Volatile
     private var cachedEnabled = readSetting()
@@ -208,6 +208,18 @@ internal class SystemHapticGate(context: Context) : HapticGate {
     }
 
     override fun enabled(): Boolean = cachedEnabled
+
+    companion object {
+        private var shared: Pair<Context, SystemHapticGate>? = null
+
+        /** One observer for the app: a gate for each window would stay registered after its window is gone. */
+        @Synchronized
+        fun of(context: Context): SystemHapticGate {
+            val app = context.applicationContext ?: context
+            shared?.let { (owner, gate) -> if (owner === app) return gate }
+            return SystemHapticGate(app).also { shared = app to it }
+        }
+    }
 }
 
 internal interface VibratorGateway {
@@ -330,7 +342,7 @@ class Haptics internal constructor(
 
     companion object {
         fun of(context: Context, view: View? = null): Haptics =
-            Haptics(AndroidVibratorGateway(context), SystemHapticGate(context), view)
+            Haptics(AndroidVibratorGateway(context), SystemHapticGate.of(context), view)
     }
 }
 

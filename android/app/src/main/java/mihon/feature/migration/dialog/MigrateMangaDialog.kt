@@ -39,6 +39,7 @@ import mihon.domain.migration.models.MigrationFlag
 import mihon.domain.migration.usecases.MigrateMangaUseCase
 import mihon.feature.common.utils.getLabel
 import tachiyomi.core.common.util.lang.launchIO
+import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.i18n.MR
@@ -129,26 +130,28 @@ private class MigrateDialogScreenModel(
     private val migrateManga: MigrateMangaUseCase = Injekt.get(),
 ) : StateScreenModel<MigrateDialogScreenModel.State>(State()) {
 
-    fun init(current: Manga, target: Manga) {
-        val applicableFlags = buildList {
-            MigrationFlag.entries.forEach {
-                val applicable = when (it) {
-                    MigrationFlag.CHAPTER -> true
-                    MigrationFlag.CATEGORY -> true
-                    // KMK -->
-                    MigrationFlag.TRACK -> true
-                    // KMK <--
-                    MigrationFlag.CUSTOM_COVER -> current.hasCustomCover(coverCache)
-                    MigrationFlag.NOTES -> current.notes.isNotBlank()
-                    MigrationFlag.REMOVE_DOWNLOAD -> downloadManager.getDownloadCount(current) > 0
-                    // KMK -->
-                    MigrationFlag.EXTRA -> true
-                    // KMK <--
+    suspend fun init(current: Manga, target: Manga) {
+        val (applicableFlags, selectedFlags) = withIOContext {
+            val flags = buildList {
+                MigrationFlag.entries.forEach {
+                    val applicable = when (it) {
+                        MigrationFlag.CHAPTER -> true
+                        MigrationFlag.CATEGORY -> true
+                        // KMK -->
+                        MigrationFlag.TRACK -> true
+                        // KMK <--
+                        MigrationFlag.CUSTOM_COVER -> current.hasCustomCover(coverCache)
+                        MigrationFlag.NOTES -> current.notes.isNotBlank()
+                        MigrationFlag.REMOVE_DOWNLOAD -> downloadManager.awaitDownloadCount(current) > 0
+                        // KMK -->
+                        MigrationFlag.EXTRA -> true
+                        // KMK <--
+                    }
+                    if (applicable) add(it)
                 }
-                if (applicable) add(it)
             }
+            flags to sourcePreference.migrationFlags().get()
         }
-        val selectedFlags = sourcePreference.migrationFlags().get()
         mutableState.update {
             State(
                 current = current,

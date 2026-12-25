@@ -135,8 +135,25 @@ public sealed class DriveForDesktopTarget : IBackupTarget
     }
 }
 
+internal sealed class KeptBackups(IBackupTarget folder) : IBackupTarget
+{
+    public string Id => folder.Id;
+    public string DisplayName => folder.DisplayName;
+    public string Location => folder.Location;
+
+    public Task<string> WriteAsync(string fileName, Stream data, CancellationToken ct = default) =>
+        folder.WriteAsync(BackupFiles.KeptPrefix + fileName[BackupFiles.Prefix.Length..], data, ct);
+
+    public Task<IReadOnlyList<BackupFileInfo>> ListAsync(CancellationToken ct = default) => folder.ListAsync(ct);
+
+    public Task<Stream> OpenReadAsync(string fileName, CancellationToken ct = default) => folder.OpenReadAsync(fileName, ct);
+
+    public Task PruneAsync(int keep, CancellationToken ct = default) => folder.PruneAsync(keep, ct);
+}
+
 internal static class BackupFiles
 {
+    public const string KeptPrefix = "tsuzuki-before-merge-update_";
     public const string Prefix = "tsuzuki-pc_";
     public const string Extension = ".tachibk";
 

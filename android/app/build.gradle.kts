@@ -26,19 +26,63 @@ val releaseSigningProperties = Properties().apply {
     }
 }
 
+// Tsuzuki's own app IDs at the trackers stay outside the repository, as the signing keys do. A tracker without one keeps
+// Komikku's ID and callback. See docs/engine/TRACKER-IDS.md.
+val trackersFile = providers.environmentVariable("TSUZUKI_TRACKERS")
+    .orElse(providers.environmentVariable("LOCALAPPDATA").map { "$it/Tsuzuki/trackers.properties" })
+    .orNull
+    ?.let(rootProject::file)
+val trackerApps = Properties().apply {
+    if (trackersFile?.isFile == true) trackersFile.inputStream().use { load(it) }
+}
+fun trackerApp(key: String): String = trackerApps.getProperty(key).orEmpty().trim().also {
+    // Never name the value: build output gets shared.
+    require(it.matches(Regex("[A-Za-z0-9._~-]*"))) { "trackers.properties: \"$key\" holds a character that no app ID or secret has" }
+}
+val ownTrackers = mapOf(
+    "anilist" to listOf("id"),
+    "myanimelist" to listOf("id"),
+    "shikimori" to listOf("id", "secret"),
+    "bangumi" to listOf("id", "secret"),
+    "mangabaka" to listOf("id"),
+).filter { (tracker, needs) ->
+    val missing = needs.filter { trackerApp("$tracker.$it").isEmpty() }
+    if (missing.size in 1 until needs.size) logger.warn("trackers.properties: $tracker has no ${missing.single()}, so it keeps Komikku's app ID")
+    missing.isEmpty()
+}.keys
+// Another build beside the release build would catch its callbacks: the sites know only one address.
+val testTrackerLogin = providers.gradleProperty("tsuzuki.trackerLogin").orNull.toBoolean()
+
 android {
     namespace = "eu.kanade.tachiyomi"
+
+    // Only to compile against the memory warning of Android 17 QPR2. The target stays where it is.
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         applicationId = "dev.errnolink.tsuzuki"
 
-        versionCode = 62
-        versionName = "0.3.1"
+        versionCode = 69
+        versionName = "0.4.0"
 
         buildConfigField("String", "COMMIT_COUNT", "\"${getCommitCount()}\"")
         buildConfigField("String", "COMMIT_SHA", "\"${getGitSha()}\"")
         buildConfigField("String", "BUILD_TIME", "\"${getBuildTime(useLastCommitTime = false)}\"")
         buildConfigField("boolean", "PERF_TRACING", "false")
+
+        listOf("anilist.id", "myanimelist.id", "shikimori.id", "shikimori.secret", "bangumi.id", "bangumi.secret", "mangabaka.id").forEach { key ->
+            val value = if (key.substringBefore('.') in ownTrackers) trackerApp(key) else ""
+            buildConfigField("String", "TRACKER_" + key.replace('.', '_').uppercase(), "\"$value\"")
+        }
+        listOf("anilist", "myanimelist", "shikimori", "bangumi").forEach { tracker ->
+            val own = tracker in ownTrackers
+            manifestPlaceholders["${tracker}Scheme"] = if (own) "tsuzuki" else "komikku"
+            manifestPlaceholders["${tracker}OtherScheme"] = if (own) "tsuzuki" else "mihon"
+        }
+        buildConfigField("boolean", "TRACKER_LOGIN", "$testTrackerLogin")
+        manifestPlaceholders["trackerLogin"] = "$testTrackerLogin"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -46,6 +90,8 @@ android {
     // The sync probe path logs via android.util.Log (logcat); stub it in JVM tests.
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // The polish renders and the style switch test run the real activity under Robolectric.
+        unitTests.isIncludeAndroidResources = true
     }
 
     val releaseSigning = if (signingPropertiesFile?.isFile == true) {
@@ -121,6 +167,9 @@ android {
 
             matchingFallbacks.addAll(commonMatchingFallbacks)
         }
+        // Last, because the builds above start as a copy of release.
+        release.buildConfigField("boolean", "TRACKER_LOGIN", "true")
+        release.manifestPlaceholders["trackerLogin"] = "true"
     }
 
     sourceSets {
@@ -138,6 +187,8 @@ android {
     }
 
     packaging {
+        // From a minimum of 28 on the default stores the code uncompressed: a debug APK of 88 MB becomes 178 MB to download.
+        dex.useLegacyPackaging = true
         jniLibs {
             keepDebugSymbols += listOf(
                 "libandroidx.graphics.path",
@@ -260,8 +311,8 @@ dependencies {
     implementation(androidx.constraintlayout)
     implementation(androidx.corektx)
     implementation(androidx.splashscreen)
+    implementation(androidx.window)
     implementation(androidx.recyclerview)
-    implementation(androidx.viewpager)
     implementation(androidx.profileinstaller)
 
     implementation(androidx.bundles.lifecycle)
@@ -302,11 +353,9 @@ dependencies {
 
     // UI libraries
     implementation(libs.material)
-    implementation(libs.flexible.adapter.core)
     implementation(libs.richeditor.compose)
     implementation(libs.aboutLibraries.compose)
     implementation(libs.bundles.voyager)
-    implementation(libs.compose.materialmotion)
     implementation(libs.swipe)
     implementation(libs.compose.webview)
     implementation(libs.compose.grid)
@@ -333,6 +382,10 @@ dependencies {
     testImplementation(libs.bundles.test)
     testImplementation(libs.sqldelight.sqlite.driver)
     testRuntimeOnly(libs.junit.platform.launcher)
+    testImplementation(libs.robolectric)
+    testImplementation(compose.glance)
+    testImplementation(libs.junit4)
+    testRuntimeOnly(libs.junit.vintage.engine)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
 
@@ -345,10 +398,6 @@ dependencies {
     // SY -->
     // Better logging (EH)
     implementation(sylibs.xlog)
-
-    // RatingBar (SY)
-    implementation(sylibs.ratingbar)
-    implementation(sylibs.composeRatingbar)
 
     // Google drive
     implementation(sylibs.google.api.services.drive)
@@ -392,3 +441,34 @@ val verifyDevInstall = tasks.register("verifyDevInstall") {
     }
 }
 tasks.matching { it.name == "installDebug" }.configureEach { finalizedBy(verifyDevInstall) }
+
+// Every screen to PNG: ./gradlew :app:testDebugUnitTest -Ppolish.render=<folder under docs/polish/renders>
+// Other window sizes: -Ppolish.sizes=landscape,tablet. Another place: -Ppolish.out=<folder>.
+tasks.withType<Test>().configureEach {
+    val renderFolder = providers.gradleProperty("polish.render").orNull
+    // All app tests share one process; with 1.5 GB it ran out before the last classes.
+    maxHeapSize = if (renderFolder != null) "2g" else "3g"
+    systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+    if (renderFolder != null) {
+        systemProperty("polish.render", renderFolder)
+        val out = rootProject.file(providers.gradleProperty("polish.out").orNull ?: "docs/polish/renders/$renderFolder")
+        systemProperty("polish.out", out.absolutePath)
+        providers.gradleProperty("polish.sizes").orNull?.let { systemProperty("polish.sizes", it) }
+        providers.gradleProperty("polish.only").orNull?.let { systemProperty("polish.only", it) }
+        providers.gradleProperty("polish.looks").orNull?.let { systemProperty("polish.looks", it) }
+        val tables = layout.buildDirectory.dir("polish/$renderFolder").get().asFile
+        systemProperty("polish.tables", tables.absolutePath)
+        // Only the render classes, one JVM each: the app's dependency graph is a process-wide singleton.
+        include("dev/errnolink/tsuzuki/polish/Render*")
+        maxParallelForks = 3
+        setForkEvery(1)
+        outputs.upToDateWhen { false }
+        doFirst { tables.deleteRecursively() }
+        doLast {
+            val rows = tables.listFiles().orEmpty().sorted().flatMap { it.readLines() }.filter(String::isNotBlank)
+            if (rows.isNotEmpty()) out.resolve("measurements.tsv").apply { parentFile.mkdirs() }.writeText(
+                "screen\tlook\tkind\tcovers%\treading%\tcontrols%\theaders+padding%\tcover w dp\tcover h dp\ttitles\n" + rows.joinToString("\n", postfix = "\n"),
+            )
+        }
+    }
+}

@@ -39,3 +39,8 @@ abstract class PageLoader {
      */
     open fun retryPage(page: ReaderPage) {}
 }
+
+/** Optional capability for loaders that distinguish current-page fetches from lookahead fetches. */
+interface PrioritizedPageLoader {
+    suspend fun loadPage(page: ReaderPage, isCurrentPage: Boolean)
+}

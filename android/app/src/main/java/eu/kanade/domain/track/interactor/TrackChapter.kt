@@ -47,11 +47,20 @@ class TrackChapter(
                 async {
                     runCatching {
                         try {
-                            val updatedTrack = service.refresh(track.toDbTrack())
+                            val refreshed = service.refresh(track.toDbTrack())
                                 .toDomainTrack(idRequired = true)!!
-                                .copy(lastChapterRead = chapterNumber)
-                            service.update(updatedTrack.toDbTrack(), true)
-                            insertTrack.await(updatedTrack)
+                            // Tsuzuki --> The site may be ahead of this device. Someone who reads the title again
+                            // has its status on "rereading", and starts over on purpose
+                            if (refreshed.lastChapterRead > chapterNumber &&
+                                refreshed.status != service.getRereadingStatus()
+                            ) {
+                                insertTrack.await(refreshed)
+                            } else {
+                                val updatedTrack = refreshed.copy(lastChapterRead = chapterNumber)
+                                service.update(updatedTrack.toDbTrack(), true)
+                                insertTrack.await(updatedTrack)
+                            }
+                            // Tsuzuki <--
                             delayedTrackingStore.remove(track.id)
                         } catch (e: Exception) {
                             delayedTrackingStore.add(track.id, chapterNumber)

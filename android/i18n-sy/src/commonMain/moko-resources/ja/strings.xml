@@ -1,12 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Actions -->
-    <string name="action_skip_entry">移行しない</string>
-    <string name="action_search_manually">マニュアル検索</string>
-    <string name="action_migrate_now">移行する</string>
-    <string name="action_copy_now">コピーする</string>
     <string name="action_clean_titles">タイトルを削除</string>
-    <string name="action_start_reading">読み始める</string>
     <string name="action_edit_info">情報を編集</string>
     <!-- Entry Type -->
     <string name="entry_type_manga">漫画</string>
@@ -18,12 +13,9 @@
     <!-- Subsections -->
     <string name="pref_category_all_sources">すべてのソース</string>
     <string name="pref_category_eh">E-Hentai</string>
-    <string name="pref_category_fork">フォークの設定</string>
     <string name="pref_category_mangadex">MangaDex</string>
     <string name="pref_ehentai_summary">E/EXHentai ログイン、ギャラリー同期</string>
-    <string name="pref_mangadex_summary">MangaDex ログイン、同期に従う</string>
     <!-- About -->
-    <string name="changelog_version">バージョン %1$s</string>
     <!-- EH Settings -->
     <string name="ehentai_prefs_account_settings">E-Hentai ウェブサイトのアカウント設定</string>
     <string name="enable_exhentai">ExHentai を有効化</string>
@@ -151,60 +143,34 @@
     <string name="log_extra_desc">すべてのログを記録</string>
     <string name="log_extreme_desc">ネットワーク検査モード</string>
     <!-- General Settings -->
-    <string name="toggle_expand_search_filters">デフォルトですべての検索フィルタを展開</string>
-    <string name="put_recommends_in_overflow">3点メニューからおすすめを見る</string>
-    <string name="put_recommends_in_overflow_summary">「おすすめを見る」ボタンを作品ページの代わりに3点メニューに配置</string>
-    <string name="put_merge_in_overflow">3点メニューから合併</string>
-    <string name="put_merge_in_overflow_summary">合併ボタンを作品ページの代わりに3点メニューに配置</string>
-    <string name="pref_previews_row_count">プレビューする行数</string>
     <!-- Appearance Settings -->
-    <string name="pref_category_navbar">ナビゲーションバー</string>
     <string name="pref_hide_updates_button">ナビゲーションバーに新着を表示</string>
     <string name="pref_hide_history_button">ナビゲーションバーに履歴を表示</string>
-    <string name="pref_show_bottom_bar_labels">常にナビゲーションバーのラベルを表示</string>
     <!-- Library settings -->
-    <string name="pref_sorting_settings">並べ替え設定</string>
-    <string name="pref_skip_pre_migration_summary">最後に使用した移行設定とソースを使用して、一括移行します</string>
-    <string name="library_group_updates">ライブラリーで動的なカテゴリー更新</string>
     <string name="library_group_updates_global">常にグローバル更新を開始</string>
     <string name="library_group_updates_all_but_ungrouped">グループ化されていないカテゴリの更新に対してのみグローバル更新を開始</string>
     <string name="library_group_updates_all">カテゴリーを常時更新</string>
-    <string name="pref_mark_read_dupe_chapters">重複する章に既読のマーク</string>
-    <string name="pref_mark_read_dupe_chapters_summary">既読後に重複した章に既読マークをつけます</string>
-    <string name="pref_library_mark_duplicate_chapters">重複した新しい章を既読</string>
-    <string name="pref_library_mark_duplicate_chapters_summary">以前に読んだことがある場合、自動的に新しい章を既読としてマークします</string>
     <string name="update_30min">30分毎</string>
     <string name="update_1hour">毎時間</string>
     <string name="update_3hour">3時間毎</string>
     <!-- Browse settings -->
-    <string name="pref_hide_feed">フィードタブを非表示</string>
-    <string name="pref_feed_position">フィードタブの位置</string>
-    <string name="pref_feed_position_summery">フィードタブをブラウズの最初のタブにしますか？ これは、ブラウズを開いたときのデフォルトのタブになります。データ通信や従量制のネットワークを使用している場合はお勧めしません。</string>
     <string name="pref_source_source_filtering">カテゴリー内のソースをフィルター</string>
-    <string name="pref_source_source_filtering_summery">カテゴリーに含まれるソースをフィルタリングし、カテゴリーに含まれるソースが言語の下に置かれないようにします</string>
     <string name="pref_source_navigation">ソースの表示形式を変更</string>
     <string name="pref_source_navigation_summery">ソースを、最近の更新とブラウズの両方を含むブラウズの表示形式に変更します</string>
     <string name="pref_local_source_hidden_folders">ローカルソースの隠しフォルダー</string>
     <string name="pref_local_source_hidden_folders_summery">ローカルソースに隠しフォルダの読み取りを許可します</string>
     <!-- Backup settings -->
     <string name="custom_entry_info">カスタムした作品の情報</string>
-    <string name="all_read_entries">全ての既読の作品</string>
-    <string name="label_sync">同期</string>
     <string name="label_triggers">トリガー</string>
     <!-- Sync settings -->
     <string name="sync_error">ライブラリの同期に失敗しました</string>
     <string name="sync_complete">ライブラリの同期が完了しました</string>
-    <string name="sync_in_progress">同期は既に実行中です</string>
-    <string name="pref_sync_host">ホスト</string>
     <string name="pref_sync_host_summ">ライブラリを同期するためのホストアドレスを入力してください</string>
-    <string name="pref_sync_api_key">API キー</string>
     <string name="pref_sync_api_key_summ">ライブラリを同期するための API キーを入力してください</string>
-    <string name="pref_sync_now_group_title">同期アクション</string>
     <string name="pref_sync_now">今すぐ同期</string>
     <string name="pref_sync_now_subtitle">データの即時同期を開始</string>
     <string name="pref_sync_service">サービス</string>
     <string name="pref_sync_service_category">同期</string>
-    <string name="pref_sync_automatic_category">自動同期</string>
     <string name="pref_sync_interval">同期の間隔</string>
     <string name="pref_choose_what_to_sync">同期する項目を選択</string>
     <string name="syncyomi">SyncYomi</string>
@@ -218,9 +184,6 @@
     <string name="google_drive_login_success">Google Driveにログインしました</string>
     <string name="google_drive_login_failed">Google ドライブにログインできませんでした: %s</string>
     <string name="google_drive_not_signed_in">Google ドライブにサインインしていません</string>
-    <string name="error_uploading_sync_data">Google ドライブに同期データのアップロード中にエラーが発生しました</string>
-    <string name="error_deleting_google_drive_lock_file">Google ドライブのロックファイルの削除エラー</string>
-    <string name="error_before_sync_gdrive">同期前にエラーが発生しました: %s</string>
     <string name="pref_purge_confirmation_title">削除の確認</string>
     <string name="pref_purge_confirmation_message">同期データを消去すると、Google ドライブからすべての同期データが削除されます。続行してもよろしいですか？</string>
     <string name="pref_sync_options">同期トリガーを作成</string>
@@ -256,20 +219,16 @@
     <string name="password_protect_downloads_summary">ダウンロードした CBZ アーカイブを指定したパスワードで暗号化します。\n注意: パスワードを忘れると、アーカイブ内のデータは永久的に失われます。</string>
     <string name="delete_cbz_archive_password">CBZ アーカイブのパスワードを削除</string>
     <string name="cbz_archive_password">CBZ アーカイブのパスワード</string>
-    <string name="wrong_cbz_archive_password">CBZ アーカイブのパスワードが間違っています</string>
     <string name="encryption_type">暗号化の種類</string>
     <string name="aes_256">AES 256</string>
     <string name="aes_128">AES 128</string>
     <string name="standard_zip_encryption">標準的な zip 暗号化 (高速ですが安全ではありません)</string>
     <!-- Reader Settings -->
-    <string name="page_downloading">ページをダウンロード中</string>
-    <string name="download_threads">ダウンロードスレッド</string>
     <string name="download_threads_summary">値が高いほど画像のダウンロードが大幅に速くなりますが、banされることがあります。 推奨値は 2 または 3 です。 現在の値は %s です。</string>
     <string name="aggressively_load_pages">積極的にページを読み込む</string>
     <string name="aggressively_load_pages_summary">閲覧中のページだけを読み込むのではなく、読書中に章全体をゆっくりとダウンロードします。</string>
     <string name="skip_queue_on_retry">再試行時にキューをスキップ</string>
     <string name="skip_queue_on_retry_summary">通常、失敗したダウンロードの再試行ボタンを押すと、失敗したページを再ダウンロードし始める前にダウンロードが終了するまで待機します。 これを有効にした場合、再試行ボタンを押した瞬間にダウンローダーが失敗したページの再ダウンロードを強制的に開始します。</string>
-    <string name="reader_preload_amount">プリロードするページ数</string>
     <string name="reader_preload_amount_4_pages">4ページ</string>
     <string name="reader_preload_amount_6_pages">6ページ</string>
     <string name="reader_preload_amount_8_pages">8ページ</string>
@@ -279,15 +238,10 @@
     <string name="reader_preload_amount_16_pages">16ページ</string>
     <string name="reader_preload_amount_20_pages">20ページ</string>
     <string name="reader_preload_amount_summary">読み込み時にプリロードするページ数です。 値が大きいほど、キャッシュの使用量が増え、読み込みがスムーズになります。 大きい値を使用する場合は、割り当てるキャッシュの量を増やすことをお勧めします</string>
-    <string name="reader_cache_size">リーダーのキャッシュサイズ</string>
     <string name="reader_cache_size_summary">読書中にデバイスに保存する画像の量です。 値が大きいほど、よりスムーズな読書体験が得られますが、ディスクの使用量が増えます。</string>
     <string name="preserve_reading_position">読んだ作品の読書位置を保持</string>
     <string name="auto_webtoon_mode">自動的にWebtoonモードを使用</string>
     <string name="auto_webtoon_mode_summary">長いストリップ形式の可能性のある作品を検出した場合、自動的にWebtoonモードを使用します</string>
-    <string name="enable_zoom_out">ズームアウトを有効化</string>
-    <string name="tap_scroll_page">ページごとにスクロールをタップ</string>
-    <string name="tap_scroll_page_summary">このオプションを有効にすると、画面サイズではなくページ単位でスクロールします</string>
-    <string name="reader_bottom_buttons">リーダーの下部にあるボタン</string>
     <string name="reader_bottom_buttons_summary">リーダーの下部に表示されるボタンをカスタマイズします</string>
     <string name="pref_smooth_scroll">スムーズな自動スクロール</string>
     <!-- Reader -->
@@ -325,14 +279,12 @@
     <string name="eh_auto_webtoon_snack">Webtoonのスタイルを読み込み中</string>
     <!-- Double page spread -->
     <string name="page_layout">ページレイアウト</string>
-    <string name="shift_double_pages">1ページずらす</string>
     <string name="double_pages">見開きページ</string>
     <string name="single_page">単ページ</string>
     <string name="automatic_orientation">自動 (向きに基づく)</string>
     <string name="automatic_can_still_switch">ページレイアウトで自動を使用している場合でも、この設定を上書きせずに、読書中にレイアウトを切り替えることができます</string>
     <string name="invert_double_pages">見開きページを反転</string>
     <!-- Center margin -->
-    <string name="center_margin">中央に余白</string>
     <string name="center_margin_none">なし</string>
     <string name="center_margin_double_page">見開きページに追加</string>
     <string name="center_margin_wide_page">幅広いページに追加</string>
@@ -343,21 +295,13 @@
     <string name="archive_mode_load_from_file">ファイルから読み込む</string>
     <string name="archive_mode_load_into_memory">メモリに読み込む</string>
     <string name="archive_mode_cache_to_disk">ディスクにコピー</string>
-    <string name="pref_archive_reader_mode">アーカイブリーダーモード</string>
     <string name="pref_archive_reader_mode_summary">CBZ や CBR などのアーカイブ内の画像の読み込み方法</string>
     <!-- Entry Page -->
     <!-- Entry Info -->
-    <string name="az_recommends">おすすめを見る</string>
-    <string name="merge">合併</string>
-    <string name="merge_with_another_source">もう一つと合併</string>
     <string name="entry_merged">作品が合併されました！</string>
     <string name="failed_merge">合併に失敗: %1$s</string>
-    <string name="merge_unknown_entry">不明な作品ID: %1$d</string>
-    <string name="merged_already">この作品は既に現在の作品と合併されています！</string>
-    <string name="merge_duplicate">合併する作品が重複しています！</string>
     <!-- Entry Info Edit -->
     <string name="reset_tags">タグをリセット</string>
-    <string name="add_tag">タグを追加</string>
     <string name="reset_info">情報をリセット</string>
     <string name="title_hint">タイトル: %1$s</string>
     <string name="description_hint">説明: %1$s</string>
@@ -377,8 +321,6 @@
     <string name="saved_searches">保存済みの検索</string>
     <string name="save_search">現在の検索条件を保存しますか？</string>
     <string name="save_search_hint">検索名</string>
-    <string name="save_search_failed_to_load">保存した検索の読み込みに失敗しました！</string>
-    <string name="save_search_failed_to_load_message">保存した検索の読み込み中にエラーが発生しました。</string>
     <string name="save_search_delete">保存した検索条件を削除しますか？</string>
     <string name="save_search_delete_message">保存した検索条件「%1$s」を削除してもよろしいですか？</string>
     <string name="save_search_invalid">保存された検索は無効です。フィルターが変更されました</string>
@@ -392,40 +334,16 @@
     <string name="feed_tab_empty">フィードにソースがありません。右上に移動して追加してください</string>
     <string name="feed_add">フィードに %1$s を追加しますか？</string>
     <!-- Sort by tags -->
-    <string name="pref_tag_sorting">タグの並べ替えタグ</string>
-    <string name="tag_sorting">タグの並べ替え</string>
-    <string name="action_add_tags_message">これを読んでください！タグは正確でなければならず、部分一致はありません。「female:netorare」などをフィルタリングするために「netorare」を使用することはできません！\nネームスペースタグの形式は、引用符なしで「female: sole female」となります。\n同じタグの複数のバリエーションを追加することがサポートされているので、NHentai用には「tag: netorare」、E-Hentai用には「female: netorare」を自由に使用してください！</string>
     <string name="action_edit_tags">タグを編集</string>
     <string name="information_empty_tags">タグがありません。プラスボタンをタップして、ライブラリをタグで並べ替えをするためのタグを作成してください。</string>
     <string name="error_tag_exists">このタグは既に存在します！</string>
     <string name="delete_tag">タグを削除</string>
     <string name="delete_tag_confirmation">タグ %s を削除しますか?</string>
     <!-- Extension section -->
-    <string name="ext_redundant">冗長</string>
     <string name="redundant_extension_message">この拡張機能は冗長であり、このバージョンのKomikkuでは使用されません。</string>
     <!-- Migration -->
     <string name="select_sources">ソースを選択</string>
-    <string name="select_none">選択なし</string>
-    <string name="migration">移行</string>
-    <string name="skip_pre_migration">移行設定をスキップ</string>
-    <string name="pre_migration_skip_toast">この画面を再度表示するには、設定 -&gt; ライブラリに移動してください。</string>
-    <string name="use_intelligent_search">検索タイトル + タイトルのキーワード</string>
-    <string name="data_to_include_in_migration">移行に含めるデータ</string>
-    <string name="include_extra_search_parameter">検索時に追加の検索パラメータを含める</string>
-    <string name="use_most_chapters">章が最も多いソースを使用する (低速)</string>
-    <string name="use_first_source">最初のソースを代わりに使用</string>
-    <string name="skip_this_step_next_time">次回はこのステップをスキップ</string>
-    <string name="hide_not_found_entries">見つからない作品を非表示</string>
-    <string name="search_parameter">検索パラメータ (言語:英語)</string>
-    <string name="latest_">最新: %1$s</string>
-    <string name="migrating_to">移行先</string>
-    <string name="match_pinned_sources">ピン留めしたソースを選択</string>
-    <string name="match_enabled_sources">有効化したソースを選択</string>
-    <string name="no_chapters_found_for_migration">章が見つかりませんでした。この作品は移行に使用できません。</string>
-    <string name="no_alternatives_found">代替が見つかりませんでした</string>
-    <string name="stop_migrating">移行を停止しますか？</string>
     <string name="action_stop">停止</string>
-    <string name="skipping_">(スキップ %1$d)</string>
     <!-- Library -->
     <!-- Library Actions -->
     <string name="no_valid_entry">有効な作品が選択されていません</string>
@@ -443,7 +361,6 @@
     <string name="favorites_syncing">お気に入りの同期中</string>
     <string name="favorites_sync_error_string">同期中にエラーが発生しました: %1$s</string>
     <string name="favorites_sync_done_errors">お気に入りの同期がエラー付きで完了しました。</string>
-    <string name="favorites_sync_done_errors_message">同期処理中に発生したエラーを無視しました:\n%1$s</string>
     <string name="favorites_sync_verifying_library">ローカルライブラリの確認</string>
     <string name="favorites_sync_gallery_multiple_categories_error">ギャラリー %1$d が複数のカテゴリに登録されています！</string>
     <string name="favorites_sync_downloading">リモートサーバーからお気に入りをダウンロード中です</string>
@@ -467,7 +384,6 @@
     <string name="favorites_sync_failed_to_add_to_local">ローカルデータベースにギャラリーを追加できませんでした: </string>
     <string name="favorites_sync_failed_to_add_to_local_error">\'%1$s\' %2$s</string>
     <string name="favorites_sync_failed_to_add_to_local_unknown_type">\'%1$s\' (%2$s) は有効なギャラリーではありません！</string>
-    <string name="favorites_sync_waiting_for_start">同期開始待ち</string>
     <string name="favorites_sync_gallery_in_multiple_categories">ギャラリー: %1$s は複数のカテゴリ (%2$s ) にあります!</string>
     <string name="favorites_sync_initializing">同期を初期化中</string>
     <string name="favorites_sync_processing_throttle">%1$s\n\n同期は現在(ExhentaiからのBANを避けるため)、完了までに時間がかかることがあります。</string>
@@ -501,19 +417,10 @@
     <string name="gallery_adder_uri_map_to_gallery_error">ソースURIのマップからギャラリーへのエラーが発生しました!</string>
     <string name="gallery_adder_uri_map_to_chapter_error">ソースURIのマップから章へのエラーが発生しました!</string>
     <string name="gallery_adder_uri_clean_error">ソースURIのクリーンアップエラーが発生しました!</string>
-    <string name="gallery_adder_chapter_fetch_error">ギャラリーの章を更新できませんでした: %1$s!</string>
     <string name="gallery_adder_could_not_add_gallery">ギャラリーを追加できませんでした (url: %1$s)!</string>
     <string name="gallery_adder_could_not_identify_chapter">章を識別できませんでした (url: %1$s)!</string>
     <!-- Intercept Activity -->
-    <string name="launching_app">アプリを起動しています…</string>
-    <string name="error_with_reason">エラー: %1$s</string>
-    <string name="could_not_open_entry">この作品を開けませんでした:\n\n%1$s</string>
-    <string name="loading_entry">作品をロード中…</string>
     <!-- Page previews -->
-    <string name="page_previews">ページプレビュー</string>
-    <string name="more_previews">もっと表示</string>
-    <string name="pref_clear_page_preview_cache">ページプレビューのキャッシュを消去</string>
-    <string name="page_preview_page_go_to">Go to</string>
     <!-- Rating 0-10 (0, 0.5, 1, 1.5 and so fourth) -->
     <string name="rating10">Masterpiece</string>
     <string name="rating9">Amazing</string>
@@ -540,7 +447,6 @@
     <string name="artbook">Artbook</string>
     <string name="video">Video</string>
     <!-- More Info Menu -->
-    <string name="more_info">More info</string>
     <string name="alt_title">Alt Title</string>
     <string name="id">Id</string>
     <string name="token">Token</string>
@@ -558,22 +464,9 @@
     <string name="average_rating">平均評価</string>
     <string name="aged">Aged</string>
     <string name="last_update_check">最新の更新を確認</string>
-    <string name="path">パス</string>
     <string name="artist">アーティスト</string>
-    <string name="characters">キャラクター</string>
-    <string name="group">グループ</string>
-    <string name="media_id">メディア ID</string>
-    <string name="japanese_title">日本語タイトル</string>
-    <string name="english_title">英語タイトル</string>
-    <string name="short_title">簡略タイトル</string>
-    <string name="cover_image_file_type">カバー画像ファイルの種類</string>
-    <string name="thumbnail_image_file_type">サムネイル画像ファイルの種類</string>
     <string name="url">Url</string>
-    <string name="uploader_capital">Uploader Capitalized</string>
     <string name="uploader">アップローダー</string>
-    <string name="rating_string">Rating string</string>
-    <string name="collection">コレクション</string>
-    <string name="parodies">パロディー</string>
     <string name="author">著者</string>
     <string name="last_chapter_number">最後の章番号</string>
     <string name="follow_status">フォロー状態</string>
@@ -584,11 +477,7 @@
     <string name="anime_planet_id">Anime planet id</string>
     <string name="translated">翻訳済み</string>
     <!-- Extra gallery info -->
-    <string name="is_visible">表示: %1$s</string>
-    <string name="language_translated">%1$s TR</string>
     <!-- Merged entry -->
-    <string name="merge_settings">合併設定</string>
-    <string name="fetch_chapter_updates">章の更新情報を取得</string>
     <string name="delete_merged_entry">本当によろしいですか？</string>
     <string name="delete_merged_entry_desc">これを使用すると、合併から作品が削除されます。また、合併した作品に適用された未保存の変更も失われます。</string>
     <string name="chapter_updates_merged_entry">章の更新を切り替え</string>
@@ -596,12 +485,9 @@
     <string name="download_merged_entry">新しい章のダウンロードの切り替え</string>
     <string name="download_merged_entry_desc">これを切り替えると、合併した作品の章のダウンロードが無効または有効になります</string>
     <string name="merged_references_invalid">合併する作品が無効です</string>
-    <string name="merged_chapter_updates_error">章の更新エラーの切り替え</string>
-    <string name="merged_toggle_download_chapters_error">章のダウンロードエラーの切り替え</string>
     <string name="allow_deduplication">重複除外を許可:</string>
     <string name="deduplication_mode">重複除外モード:</string>
     <string name="deduplication_entry_info">情報の入力:</string>
-    <string name="no_dedupe">重複除外なし</string>
     <string name="dedupe_priority">優先順位順に重複除外</string>
     <string name="dedupe_most_chapters">ほとんどの章でソースを表示</string>
     <string name="dedupe_highest_chapter">章番号が最も高いソースを表示</string>
@@ -611,14 +497,11 @@
     <string name="mangadex_sync_follows_to_library_summary">まだ追加されていない場合、MangaDexからエントリーをライブラリに取り込みます。</string>
     <string name="mangadex_preffered_source">優先するMangaDexソース</string>
     <string name="mangadex_preffered_source_summary">選択したMangaDexソースを設定します。これはアプリの周りに多くの機能を追加するために使用されます。</string>
-    <string name="mangadex_add_to_follows">フォローしているMangaDexに追加</string>
     <string name="mangadex_follows">MangaDexをフォローする</string>
-    <string name="random">ランダム</string>
     <string name="mangadex_push_favorites_to_mangadex">ライブラリエントリをMangaDexに同期</string>
     <string name="mangadex_push_favorites_to_mangadex_summary">MdList以外の項目をMangaDexに同期します。</string>
     <string name="community_recommendations">コミュニティのおすすめ</string>
     <!-- Scanlator filters -->
-    <string name="select_scanlators">スキャン対象のグループを表示</string>
     <!-- Similar -->
     <string name="similar">%1$s と類義</string>
     <!-- MangaDex relations-->
@@ -644,9 +527,6 @@
     <string name="ignore_non_library_entries">ライブラリ以外の作品を無視</string>
     <!-- Humanize time -->
     <string name="humanize_fallback">少し前</string>
-    <string name="action_copy_first_page">最初のページをコピーする</string>
-    <string name="action_copy_second_page">2ページ目をコピー</string>
-    <string name="action_copy_combined_page">コピー結合ページ</string>
     <string name="add_tags">タグを追加</string>
     <string name="multi_tags_comma_separated">タグをコンマで区切って入力してください。</string>
     <string name="alt_titles">代替タイトル</string>
@@ -656,7 +536,6 @@
     <string name="scan_qr_code">QRコードをスキャンしてください</string>
     <string name="entry_not_tracked">エントリーは追跡されていません。</string>
     <string name="fill_from_tracker">トラッカーから入力する</string>
-    <string name="only_show_updated_entries">新しい章を含むエントリーのみを表示する</string>
     <string name="rec_search">共通の推奨事項を見つける</string>
     <string name="rec_hide_library_entries">ライブラリに既に存在する結果を非表示にする</string>
     <string name="pref_include_chapter_url_hash">章のURLハッシュを含める</string>

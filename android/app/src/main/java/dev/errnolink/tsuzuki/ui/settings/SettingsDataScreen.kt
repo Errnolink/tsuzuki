@@ -1,8 +1,8 @@
 package dev.errnolink.tsuzuki.ui.settings
 import kotlinx.collections.immutable.toPersistentMap
+import dev.errnolink.tsuzuki.sync.SyncActivity
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.sync.PairDeepLink
-import dev.errnolink.tsuzuki.sync.PairingStore
 import dev.errnolink.tsuzuki.sync.parsePairLink
 
 import eu.kanade.presentation.more.settings.screen.SearchableSettings
@@ -34,7 +34,10 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import com.google.zxing.client.android.Intents
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import dev.errnolink.tsuzuki.sync.ExtensionSync
+import dev.errnolink.tsuzuki.sync.ExtensionSyncRules
 import eu.kanade.domain.sync.SyncPreferences
+import dev.errnolink.tsuzuki.sync.SyncTrouble
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.util.relativeTimeSpanString
 import eu.kanade.tachiyomi.data.backup.create.BackupCreateJob
@@ -64,6 +67,7 @@ import tachiyomi.i18n.kmk.KMR
 import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
+import androidx.compose.runtime.collectAsState as flowAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -329,6 +333,7 @@ val prefKeys: Set<String> = setOf(
             entries = serviceEntries.toPersistentMap(),
             title = stringResource(SYMR.strings.pref_sync_service),
             onValueChanged = {
+                syncPreferences.forgetTrouble()
                 if (it != SyncManager.SyncService.NONE.value) {
                     SyncDataJob.setupTask(context)
                 } else {
@@ -358,6 +363,7 @@ val prefKeys: Set<String> = setOf(
             emptyList()
         }
 
+        val syncing = SyncActivity.state.flowAsState().value is SyncActivity.Working
         val triggerRow = if (syncServiceType != SyncManager.SyncService.NONE) {
             listOf(
                 Preference.PreferenceItem.TextPreference(
@@ -370,8 +376,10 @@ val prefKeys: Set<String> = setOf(
             emptyList()
         }
 
+        val extensionSyncOn by syncPreferences.syncExtensions().collectAsState()
+        val extensionsNotInstalled by syncPreferences.extensionsNotInstalled().collectAsState()
         val automationRows = if (syncServiceType != SyncManager.SyncService.NONE) {
-            listOf(
+            listOfNotNull(
                 Preference.PreferenceItem.ListPreference(
                     preference = syncPreferences.syncInterval(),
                     entries = persistentMapOf(
@@ -394,14 +402,10 @@ val prefKeys: Set<String> = setOf(
                 ),
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(SYMR.strings.pref_sync_now),
-                    subtitle = stringResource(SYMR.strings.pref_sync_now_subtitle),
+                    subtitle = if (syncing) stringResource(MR.strings.syncing_library) else stringResource(SYMR.strings.pref_sync_now_subtitle),
                     onClick = {
                         scope.launchNonCancellable {
-                            if (!SyncDataJob.isRunning(context)) {
-                                SyncDataJob.startNow(context, manual = true)
-                            } else {
-                                context.toast(SYMR.strings.sync_in_progress)
-                            }
+                            if (!SyncDataJob.isRunning(context)) SyncDataJob.startNow(context, manual = true)
                         }
                     },
                 ),
@@ -409,11 +413,32 @@ val prefKeys: Set<String> = setOf(
                     preference = syncPreferences.syncExtensions(),
                     title = stringResource(KMR.strings.pref_sync_extensions),
                     subtitle = stringResource(KMR.strings.pref_sync_extensions_summ),
+                    onValueChanged = { enabled ->
+                        if (!enabled) {
+                            syncPreferences.syncExtensionInstallConsent().set(false)
+                        }
+                        true
+                    },
                 ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = syncPreferences.syncExtensionInstallConsent(),
+                    title = "Allow synced extension installs",
+                    subtitle = "Install synced extensions on this device from approved repositories",
+                    enabled = extensionSyncOn,
+                    onValueChanged = { enabled ->
+                        syncPreferences.syncExtensionInstallConsent().set(enabled)
+                        if (enabled) ExtensionSync.launchReconcile()
+                        true
+                    },
+                ),
+                ExtensionSyncRules.explainNotInstalled(extensionsNotInstalled)
+                    .takeIf { extensionSyncOn && it.isNotEmpty() }
+                    ?.let { Preference.PreferenceItem.InfoPreference(it.joinToString("\n")) },
                 Preference.PreferenceItem.SwitchPreference(
                     preference = syncPreferences.syncUninstalls(),
                     title = stringResource(KMR.strings.pref_sync_uninstalls),
                     subtitle = stringResource(KMR.strings.pref_sync_uninstalls_summ),
+                    enabled = extensionSyncOn,
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = syncPreferences.showSyncingProgressBanner(),
@@ -427,7 +452,20 @@ val prefKeys: Set<String> = setOf(
             emptyList()
         }
 
-        val connectionRows = listOf(serviceRow) + accountRows + chooseWhatRow
+        val trouble by syncPreferences.syncTrouble.collectAsState()
+        val titlesMissing by syncPreferences.titlesMissing.collectAsState()
+        val troubleRow = syncTroubleText(trouble, titlesMissing)
+            ?.takeIf { syncServiceType != SyncManager.SyncService.NONE }
+            ?.let { (title, reason) ->
+                listOf(
+                    Preference.PreferenceItem.TextPreference(
+                        title = stringResource(title),
+                        subtitle = stringResource(reason),
+                    ),
+                )
+            }.orEmpty()
+
+        val connectionRows = troubleRow + serviceRow + accountRows + chooseWhatRow
         val optionRows = triggerRow + automationRows
 
         return listOf(
@@ -445,6 +483,14 @@ val prefKeys: Set<String> = setOf(
         } else {
             emptyList()
         }
+    }
+
+    private fun syncTroubleText(trouble: String, titlesMissing: Boolean) = when (trouble) {
+        "" -> if (titlesMissing) KMR.strings.sync_titles_missing to KMR.strings.sync_titles_missing_summ else null
+        SyncTrouble.Refused.name -> KMR.strings.sync_trouble to KMR.strings.sync_trouble_refused
+        SyncTrouble.Dropped.name -> KMR.strings.sync_trouble to KMR.strings.sync_trouble_dropped
+        SyncTrouble.Restore.name -> KMR.strings.sync_trouble to KMR.strings.sync_trouble_restore
+        else -> KMR.strings.sync_trouble to KMR.strings.sync_trouble_other
     }
 
     @Composable
@@ -533,7 +579,7 @@ val prefKeys: Set<String> = setOf(
                 if (pairRequest != null) {
                     PairDeepLink.propose(pairRequest)
                 } else {
-                    syncPreferences.clientAPIKey().set(it.contents)
+                    syncPreferences.configureServer(key = it.contents)
                 }
                 // KMK <--
             }
@@ -549,7 +595,7 @@ val prefKeys: Set<String> = setOf(
         }
 
         // KMK -->
-        val pairedName by PairingStore.pairedPcName().collectAsState()
+        val pairedName by syncPreferences.pairedPcName.collectAsState()
         val hubHost by syncPreferences.clientHost().collectAsState()
         // KMK <--
 
@@ -559,11 +605,11 @@ val prefKeys: Set<String> = setOf(
                 subtitle = if (pairedName.isBlank()) {
                     stringResource(SYMR.strings.pref_sync_host_summ)
                 } else {
-                    "Paired with $pairedName · $hubHost"
+                    "Paired with $pairedName\n$hubHost"
                 },
                 value = hubHost,
                 sanitize = { it.trim().trimEnd { c -> c == '/' } },
-                onPersist = { syncPreferences.clientHost().set(it) },
+                onPersist = { syncPreferences.configureServer(address = it) },
             ),
             Preference.PreferenceItem.CustomPreference(
                 title = "Sync server key",
@@ -574,7 +620,7 @@ val prefKeys: Set<String> = setOf(
                     subtitle = stringResource(SYMR.strings.pref_sync_api_key_summ),
                     allowBlank = true,
                     onConfirm = {
-                        syncPreferences.clientAPIKey().set(it)
+                        syncPreferences.configureServer(key = it)
                         true
                     },
                     icon = null,

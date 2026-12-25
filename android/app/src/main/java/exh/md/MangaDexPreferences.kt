@@ -1,12 +1,14 @@
 // Adapted from Neko (https://github.com/nekomangaorg/Neko), Apache License 2.0. Modified for Tsuzuki.
 package exh.md
 
+import dev.errnolink.tsuzuki.mangadex.covers.CoverTrail
 import exh.md.utils.FollowStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.serialization.json.Json
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import uy.kohesive.injekt.Injekt
@@ -43,6 +45,29 @@ class MangaDexPreferences(private val store: PreferenceStore = Injekt.get()) {
 
     fun coverQuality() = store.getInt("mangadex_cover_quality", exh.md.utils.MangaDexCoverQuality.AUTOMATIC.value)
     fun dynamicCoverUrl(mangaId: String) = store.getString("mangadex_dynamic_cover_$mangaId", "")
+
+    /** The picture behind a cover chosen in the gallery, so that it can be marked there. */
+    fun chosenCover(mangaId: Long) = store.getString(Preference.appStateKey("mangadex_chosen_cover_$mangaId"), "")
+
+    /** App state, so not in backups. */
+    fun titlesWithCoverTrail() = store.getStringSet(Preference.appStateKey("mangadex_cover_trails"), emptySet())
+    private fun coverTrailText(mangaId: Long) = store.getString(Preference.appStateKey("mangadex_cover_trail_$mangaId"), "")
+
+    fun coverTrail(mangaId: Long): CoverTrail =
+        coverTrailText(mangaId).get().takeIf { it.isNotEmpty() }
+            ?.let { runCatching { Json.decodeFromString<CoverTrail>(it) }.getOrNull() } ?: CoverTrail()
+
+    fun setCoverTrail(mangaId: Long, trail: CoverTrail?) {
+        val titles = titlesWithCoverTrail()
+        if (trail == null) {
+            coverTrailText(mangaId).delete()
+            titles.set(titles.get() - mangaId.toString())
+        } else {
+            coverTrailText(mangaId).set(Json.encodeToString(trail))
+            titles.set(titles.get() + mangaId.toString())
+        }
+    }
+
     fun languages(sourceLanguage: String, mangaId: String? = null): List<String> {
         if (!multiLanguage().get()) return listOf(sourceLanguage)
         val enabled = chapterLanguages().get().ifEmpty { setOf(sourceLanguage) }

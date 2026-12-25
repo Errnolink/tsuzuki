@@ -25,7 +25,7 @@ import dev.errnolink.tsuzuki.designsystem.ArrowUp
 import dev.errnolink.tsuzuki.designsystem.DetentSheet
 import dev.errnolink.tsuzuki.designsystem.GroupedRow
 import dev.errnolink.tsuzuki.designsystem.LocalSubmenuHolder
-import dev.errnolink.tsuzuki.designsystem.PillButton
+import dev.errnolink.tsuzuki.designsystem.ConfirmButtons
 import dev.errnolink.tsuzuki.designsystem.PullDownMenu
 import dev.errnolink.tsuzuki.designsystem.PullDownMenuItem
 import dev.errnolink.tsuzuki.designsystem.PullDownSectionDivider
@@ -72,7 +72,7 @@ fun ChapterSettingsMenu(
     val downloadedOnly by downloadedOnlyPreference.collectAsState()
     val sortOptions = listOf(
         stringResource(MR.strings.sort_by_source) to Manga.CHAPTER_SORTING_SOURCE,
-        stringResource(MR.strings.sort_by_number) to Manga.CHAPTER_SORTING_NUMBER,
+        stringResource(MR.strings.tsuzuki_chapter_number) to Manga.CHAPTER_SORTING_NUMBER,
         stringResource(MR.strings.sort_by_upload_date) to Manga.CHAPTER_SORTING_UPLOAD_DATE,
         stringResource(MR.strings.action_sort_alpha) to Manga.CHAPTER_SORTING_ALPHABET,
     )
@@ -86,11 +86,11 @@ fun ChapterSettingsMenu(
         width = 280.dp,
     ) {
         val submenuHolder = LocalSubmenuHolder.current
-        val sortByTitle = stringResource(MR.strings.tsuzuki_sort_by)
+        val sortByTitle = stringResource(MR.strings.action_sort)
         val showTitle = stringResource(MR.strings.tsuzuki_show)
         val languagesTitle = stringResource(MR.strings.tsuzuki_languages)
         PullDownSubmenuItem(
-            title = stringResource(MR.strings.tsuzuki_sort_by),
+            title = sortByTitle,
             value = sortOptions.firstOrNull { it.second == manga?.sorting }?.first,
             trailing = onSortOrderChanged?.let { onOrder ->
                 {
@@ -224,7 +224,7 @@ fun ChapterSettingsMenu(
         )
         PullDownMenuItem(
             text = stringResource(MR.strings.tsuzuki_reset_to_defaults),
-            destructive = true,
+            destructive = false,
             onClick = {
                 onResetToDefault()
                 onDismissRequest()
@@ -241,11 +241,14 @@ fun ChapterSettingsMenu(
                 checked = applyExisting,
                 onCheckedChange = { applyExisting = it },
             )
-            PillButton(stringResource(MR.strings.tsuzuki_save_defaults), {
-                onSetAsDefault(applyExisting)
-                confirmDefaults = false
-            })
-            PillButton(stringResource(MR.strings.action_cancel), { confirmDefaults = false }, prominent = false)
+            ConfirmButtons(
+                confirmLabel = stringResource(MR.strings.tsuzuki_save_defaults),
+                onConfirm = {
+                    onSetAsDefault(applyExisting)
+                    confirmDefaults = false
+                },
+                onCancel = { confirmDefaults = false },
+            )
         }
     }
 }

@@ -23,25 +23,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import dev.errnolink.tsuzuki.designsystem.ArrowDown
-import dev.errnolink.tsuzuki.designsystem.ArrowUp
-import dev.errnolink.tsuzuki.designsystem.Bell
 import dev.errnolink.tsuzuki.designsystem.DetentSheet
-import dev.errnolink.tsuzuki.designsystem.Download
 import dev.errnolink.tsuzuki.designsystem.Ellipsis
 import dev.errnolink.tsuzuki.designsystem.GroupedRow
-import dev.errnolink.tsuzuki.designsystem.Info
 import dev.errnolink.tsuzuki.designsystem.InsetGroupedList
+import dev.errnolink.tsuzuki.designsystem.MaterialSymbols
+import dev.errnolink.tsuzuki.designsystem.MenuSymbols
 import dev.errnolink.tsuzuki.designsystem.PillButton
+import dev.errnolink.tsuzuki.designsystem.ConfirmButtons
 import dev.errnolink.tsuzuki.designsystem.PopUpItem
 import dev.errnolink.tsuzuki.designsystem.PopUpRow
 import dev.errnolink.tsuzuki.designsystem.PullDownAction
 import dev.errnolink.tsuzuki.designsystem.PullDownMenu
 import dev.errnolink.tsuzuki.designsystem.SheetKind
-import dev.errnolink.tsuzuki.designsystem.Trash2
 import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
 import dev.errnolink.tsuzuki.designsystem.TsuzukiSpacing
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
@@ -51,7 +47,9 @@ import dev.errnolink.tsuzuki.designsystem.menuMorphSource
 import dev.errnolink.tsuzuki.designsystem.rememberMenuMorphSource
 import dev.errnolink.tsuzuki.designsystem.TsuzukiSize
 import dev.icerock.moko.resources.StringResource
-import dev.errnolink.tsuzuki.ui.settings.GroupDivider
+import dev.errnolink.tsuzuki.data.merge.edit.buildSavedMergedReferences
+import dev.errnolink.tsuzuki.data.merge.edit.initialMergedSortMode
+import dev.errnolink.tsuzuki.data.merge.edit.resolveMergedChildManga
 import dev.errnolink.tsuzuki.ui.shell.ShellCover
 import eu.kanade.tachiyomi.ui.manga.MergedMangaData
 import eu.kanade.tachiyomi.util.system.toast
@@ -79,6 +77,7 @@ fun EditMergedSettingsSheet(
     onDeleteClick: (MergedMangaReference) -> Unit,
     onPositiveClick: (List<MergedMangaReference>) -> Unit,
     onOpenEntryClick: (MergedMangaReference) -> Unit,
+    onMakeMainClick: ((MergedMangaReference) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val sourceManager = remember { Injekt.get<SourceManager>() }
@@ -96,20 +95,25 @@ fun EditMergedSettingsSheet(
         mutableStateOf(
             mergedData.references
                 .filter { it.mangaSourceId != MERGED_SOURCE_ID }
-                .map { reference -> mergedData.manga.values.firstOrNull { it.id == reference.mangaId } to reference }
+                .map { reference -> resolveMergedChildManga(mergedData, reference) to reference }
                 .sortedBy { it.second.chapterPriority },
         )
     }
     var mergeReference by remember(mergedData) {
         mutableStateOf(mergedData.references.firstOrNull { it.mangaSourceId == MERGED_SOURCE_ID })
     }
+    var sortMode by remember(mergedData) {
+        mutableStateOf(initialMergedSortMode(mergedData))
+    }
     var pendingToggle by remember { mutableStateOf<Pair<MergedMangaReference, MergedToggle>?>(null) }
     var pendingDelete by remember { mutableStateOf<MergedMangaReference?>(null) }
 
-    val dedupeOn = mergeReference?.let { it.chapterSortMode != MergedMangaReference.CHAPTER_SORT_NONE } ?: false
-    val priorityOrder = mergeReference?.let { it.chapterSortMode == MergedMangaReference.CHAPTER_SORT_PRIORITY } ?: false
+    val converted = mergedData.converted
+    val dedupeOn = sortMode != MergedMangaReference.CHAPTER_SORT_NONE
+    val priorityOrder = sortMode == MergedMangaReference.CHAPTER_SORT_PRIORITY
 
     fun setSortMode(mode: Int) {
+        sortMode = mode
         mergeReference = mergeReference?.copy(chapterSortMode = mode)
     }
 
@@ -128,11 +132,10 @@ fun EditMergedSettingsSheet(
                         if (on) MergedMangaReference.CHAPTER_SORT_PRIORITY else MergedMangaReference.CHAPTER_SORT_NONE,
                     )
                 },
-                divider = false,
             )
             PopUpRow(
                 title = stringResource(SYMR.strings.deduplication_mode),
-                selected = mergeReference?.chapterSortMode ?: MergedMangaReference.CHAPTER_SORT_NONE,
+                selected = sortMode,
                 enabled = dedupeOn,
                 options = listOf(
                     PopUpItem(MergedMangaReference.CHAPTER_SORT_PRIORITY, stringResource(SYMR.strings.dedupe_priority)),
@@ -143,8 +146,23 @@ fun EditMergedSettingsSheet(
                     ),
                 ),
                 onSelect = { setSortMode(it) },
-                divider = false,
             )
+            if (converted != null && onMakeMainClick != null) {
+                PopUpRow(
+                    title = stringResource(MR.strings.tsuzuki_merge_main),
+                    selected = children.firstOrNull { converted.originById(it.second.id)?.isPrimary == true }?.second?.id
+                        ?: children.firstOrNull()?.second?.id,
+                    options = children.map { (manga, reference) ->
+                        PopUpItem(
+                            reference.id,
+                            sourceManager.getOrStub(reference.mangaSourceId).name + " " + (manga?.title ?: ""),
+                        )
+                    },
+                    onSelect = { id ->
+                        children.firstOrNull { it.second.id == id }?.second?.let(onMakeMainClick)
+                    },
+                )
+            }
             PopUpRow(
                 title = stringResource(SYMR.strings.deduplication_entry_info),
                 selected = children.firstOrNull { it.second.isInfoManga }?.second?.id
@@ -160,13 +178,11 @@ fun EditMergedSettingsSheet(
                         manga to reference.copy(isInfoManga = reference.id == id)
                     }
                 },
-                divider = false,
             )
         }
 
         InsetGroupedList(title = stringResource(MR.strings.tsuzuki_merged_sources)) {
             children.forEachIndexed { index, (manga, reference) ->
-                if (index > 0) GroupDivider()
                 MergedEditSourceRow(
                     manga = manga,
                     reference = reference,
@@ -205,7 +221,14 @@ fun EditMergedSettingsSheet(
                 PillButton(
                     label = stringResource(MR.strings.action_save),
                     onClick = {
-                        onPositiveClick(listOfNotNull(mergeReference) + children.map { it.second })
+                        onPositiveClick(
+                            buildSavedMergedReferences(
+                                mergedData = mergedData,
+                                mergeReference = mergeReference,
+                                children = children.map { it.second },
+                                sortMode = sortMode,
+                            ),
+                        )
                         onDismissRequest()
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -298,27 +321,7 @@ private fun MergedToggleConfirmSheet(
             TsuzukiTheme.typography.body,
             TsuzukiTheme.colors.text,
         )
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(TsuzukiSpacing.medium),
-        ) {
-            Box(Modifier.weight(1f)) {
-                PillButton(
-                    label = stringResource(MR.strings.action_cancel),
-                    onClick = onDismissRequest,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            Box(Modifier.weight(1f)) {
-                PillButton(
-                    label = stringResource(MR.strings.action_ok),
-                    onClick = {
-                        onConfirm()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
+        ConfirmButtons(stringResource(MR.strings.action_ok), onConfirm, onDismissRequest)
     }
 }
 
@@ -403,14 +406,14 @@ private fun MergedEditSourceRow(
                         add(
                             PullDownAction(
                                 label = stringResource(MR.strings.tsuzuki_open_entry),
-                                icon = TsuzukiIcons.Info,
+                                icon = MenuSymbols.Info,
                                 onClick = { menuOpen = false; onOpenEntry() },
                             ),
                         )
                         add(
                             PullDownAction(
                                 label = stringResource(MR.strings.tsuzuki_move_up),
-                                icon = TsuzukiIcons.ArrowUp,
+                                icon = MenuSymbols.ArrowUp,
                                 enabled = canMoveUp,
                                 onClick = { menuOpen = false; onMove(MergePriorityMove.Up) },
                             ),
@@ -418,7 +421,7 @@ private fun MergedEditSourceRow(
                         add(
                             PullDownAction(
                                 label = stringResource(MR.strings.tsuzuki_move_down),
-                                icon = TsuzukiIcons.ArrowDown,
+                                icon = MaterialSymbols.ArrowDown,
                                 enabled = canMoveDown,
                                 onClick = { menuOpen = false; onMove(MergePriorityMove.Down) },
                             ),
@@ -426,7 +429,7 @@ private fun MergedEditSourceRow(
                         add(
                             PullDownAction(
                                 label = stringResource(MR.strings.tsuzuki_chapter_updates),
-                                icon = TsuzukiIcons.Bell,
+                                icon = MenuSymbols.Bell,
                                 group = 1,
                                 onClick = { menuOpen = false; onToggle(MergedToggle.ChapterUpdates) },
                             ),
@@ -434,7 +437,7 @@ private fun MergedEditSourceRow(
                         add(
                             PullDownAction(
                                 label = stringResource(MR.strings.tsuzuki_download_new_chapters),
-                                icon = TsuzukiIcons.Download,
+                                icon = MenuSymbols.Download,
                                 group = 1,
                                 onClick = { menuOpen = false; onToggle(MergedToggle.ChapterDownloads) },
                             ),
@@ -442,7 +445,7 @@ private fun MergedEditSourceRow(
                         add(
                             PullDownAction(
                                 label = stringResource(MR.strings.action_remove),
-                                icon = TsuzukiIcons.Trash2,
+                                icon = MenuSymbols.Delete,
                                 group = 2,
                                 destructive = true,
                                 onClick = { menuOpen = false; onRemove() },

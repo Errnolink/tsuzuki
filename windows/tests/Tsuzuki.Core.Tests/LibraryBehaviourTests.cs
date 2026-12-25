@@ -21,6 +21,70 @@ public class LibraryBehaviourTests
     private static int _ids;
 
     [Fact]
+    public void Chapter_state_uses_the_progressing_copys_page_count_unless_any_copy_is_read()
+    {
+        var primary = Row("/a", 1) with { PageCount = 8 };
+        var start = new ChapterGroup(primary, []);
+        Assert.False(start.Read);
+        Assert.False(start.InProgress);
+
+        var alternate = Row("/b", 1, page: 11) with { PageCount = 16 };
+        var partial = new ChapterGroup(primary, [alternate]);
+        Assert.True(partial.InProgress);
+        Assert.Equal(11, partial.Resume!.LastPageRead);
+        Assert.Equal(16, partial.Resume.PageCount);
+
+        var complete = new ChapterGroup(alternate, [primary with { Read = true }]);
+        Assert.True(complete.Read);
+        Assert.False(complete.InProgress);
+    }
+
+    [Fact]
+    public void Continue_goes_back_to_the_copy_left_half_read_after_another_groups_copy_was_finished()
+    {
+        var groups = ChapterGrouping.Group(new[]
+        {
+            Row("/a/2", 2, "A", read: true, lastReadAt: 100),
+            Row("/b/2", 2, "B", page: 6, lastReadAt: 200),
+            Row("/a/3", 3, "A"),
+        });
+
+        var start = ChapterGrouping.NextToRead(groups)!.Start(_ => true)!;
+
+        Assert.Equal(("/b/2", 6), (start.Copy.Url, start.Page));
+        Assert.Null(start.LeftBehind);
+    }
+
+    [Fact]
+    public void Finishing_a_later_copy_moves_on_to_the_next_chapter()
+    {
+        var groups = ChapterGrouping.Group(new[]
+        {
+            Row("/b/2", 2, "B", page: 6, lastReadAt: 100),
+            Row("/a/2", 2, "A", read: true, lastReadAt: 200),
+            Row("/a/3", 3, "A"),
+        });
+
+        Assert.Equal(3, ChapterGrouping.NextToRead(groups)!.Number);
+    }
+
+    [Fact]
+    public void A_copy_that_stands_in_for_one_that_cannot_open_names_the_page_left_behind()
+    {
+        var group = Assert.Single(ChapterGrouping.Group(new[]
+        {
+            Row("/missing/2", 2, "A", page: 11, lastReadAt: 200) with { Readable = false },
+            Row("/b/2", 2, "B"),
+        }));
+
+        var start = group.Start(c => c.Readable)!;
+
+        Assert.Equal(("/b/2", 0), (start.Copy.Url, start.Page));
+        Assert.Equal(11, start.LeftBehind!.LastPageRead);
+        Assert.Null(group.Start(_ => false));
+    }
+
+    [Fact]
     public void GroupPrefersInProgressThenLastReadScanlatorThenMostChapters()
     {
         var rows = new[]
@@ -169,13 +233,43 @@ public class LibraryBehaviourTests
 
             var result = await refresher.RefreshLibraryAsync(ct: TestContext.Current.CancellationToken);
 
-            Assert.Equal(new UpdateRunResult(4, 3, 1), result);
+            Assert.Equal((4, 3, 1), (result.Checked, result.NewChapters, result.Failed));
+            Assert.Equal(["/manga/a", "/manga/b", "/manga/c"], result.Titles);
             foreach (var id in ids.Skip(1)) Assert.Single(await store.GetChaptersAsync(id));
         }
         finally
         {
             db.Dispose();
         }
+    }
+
+    [Fact]
+    public async Task AskingWhileACheckRunsWaitsForItsResult()
+    {
+        var (db, store) = TestLib.NewLibrary();
+        using var database = db;
+        var hold = new TaskCompletionSource();
+        var source = new FakeSource([new SChapter("/c/1", "1") { ChapterNumber = 1 }]) { Hold = hold.Task };
+        var refresher = new LibraryRefresher(store, new SourceRegistry([source], _ => null));
+        await store.SetFavoriteAsync(await store.UpsertFromSourceAsync(ChildSource, new SManga("/manga/a", "a")), true);
+
+        var timer = refresher.RefreshLibraryAsync(ct: TestContext.Current.CancellationToken);
+        var button = refresher.RefreshLibraryAsync(ct: TestContext.Current.CancellationToken);
+        hold.SetResult();
+
+        Assert.Equal(1, (await timer).Checked);
+        Assert.Equal(1, (await button).Checked);
+    }
+
+    [Fact]
+    public void AChapterFinishedInOneCopyAndLaterOpenedInAnotherIsNotFinished()
+    {
+        var done = Row("/h/5", 5, "Hachi", read: true, page: 20, lastReadAt: 100);
+        var again = ChapterGrouping.Group([done, Row("/d/5", 5, "Doe", page: 4, lastReadAt: 900)]).Single();
+        Assert.True(again.Read);
+        Assert.False(again.Finished);
+        Assert.Equal(4, again.Start(_ => true)!.Page);
+        Assert.True(ChapterGrouping.Group([done, Row("/d/5", 5, "Doe")]).Single().Finished);
     }
 
     private sealed class FakeSource(SChapter[] chapters) : ISource
@@ -202,10 +296,13 @@ public class LibraryBehaviourTests
         public Task<SManga> GetMangaDetailsAsync(string mangaUrl, CancellationToken ct = default) =>
             throw new NotSupportedException();
 
-        public Task<IReadOnlyList<SChapter>> GetChapterListAsync(string mangaUrl, CancellationToken ct = default) =>
-            mangaUrl == FailingUrl
-                ? throw new FormatException("unparseable publish date")
-                : Task.FromResult<IReadOnlyList<SChapter>>(Chapters);
+        public Task Hold = Task.CompletedTask;
+
+        public async Task<IReadOnlyList<SChapter>> GetChapterListAsync(string mangaUrl, CancellationToken ct = default)
+        {
+            await Hold;
+            return mangaUrl == FailingUrl ? throw new FormatException("unparseable publish date") : Chapters;
+        }
 
         public string? FailingUrl;
 

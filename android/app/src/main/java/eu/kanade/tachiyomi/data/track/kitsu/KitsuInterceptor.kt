@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.track.kitsu
 
+import dev.errnolink.tsuzuki.data.track.readingToken
 import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.data.track.kitsu.dto.KitsuOAuth
 import eu.kanade.tachiyomi.data.track.kitsu.dto.isExpired
@@ -28,7 +29,7 @@ class KitsuInterceptor(private val kitsu: Kitsu) : Interceptor {
         if (currAuth.isExpired()) {
             val response = chain.proceed(KitsuApi.refreshTokenRequest(refreshToken))
             if (response.isSuccessful) {
-                newAuth(json.decodeFromString(response.body.string()))
+                newAuth(readingToken { json.decodeFromString<KitsuOAuth>(response.body.string()) })
             } else {
                 response.close()
             }

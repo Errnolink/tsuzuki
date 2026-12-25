@@ -6,6 +6,8 @@ import tachiyomi.domain.manga.model.Manga
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Class used to create cover cache.
@@ -15,19 +17,38 @@ import java.io.InputStream
  * @param context the application context.
  * @constructor creates an instance of the cover cache.
  */
-class CoverCache(private val context: Context) {
+class CoverCache internal constructor(
+    private val cacheDir: File,
+    private val customCoverCacheDir: File,
+) {
+
+    constructor(context: Context) : this(
+        cacheDir = getCacheDir(context, COVERS_DIR),
+        customCoverCacheDir = getCacheDir(context, CUSTOM_COVERS_DIR),
+    )
 
     companion object {
         private const val COVERS_DIR = "covers"
         private const val CUSTOM_COVERS_DIR = "covers/custom"
+
+        private fun getCacheDir(context: Context, dir: String): File {
+            return context.getExternalFilesDir(dir)
+                ?: File(context.filesDir, dir).also { it.mkdirs() }
+        }
     }
 
-    /**
-     * Cache directory used for cache management.
-     */
-    private val cacheDir = getCacheDir(COVERS_DIR)
+    private val customCoverVersions = ConcurrentHashMap<Long, Long>()
+    private val nextCustomCoverVersion = AtomicLong(1L)
 
-    private val customCoverCacheDir = getCacheDir(CUSTOM_COVERS_DIR)
+    /**
+     * In-memory revision counter for [mangaId]'s custom cover, safe to read on the main thread
+     * with no hashing or disk I/O. Incremented whenever a custom cover is set, replaced, or deleted.
+     */
+    fun customCoverVersion(mangaId: Long): Long = customCoverVersions[mangaId] ?: 0L
+
+    private fun bumpCustomCoverVersion(mangaId: Long) {
+        customCoverVersions[mangaId] = nextCustomCoverVersion.getAndIncrement()
+    }
 
     /**
      * Returns the cover from cache.
@@ -60,9 +81,12 @@ class CoverCache(private val context: Context) {
      */
     @Throws(IOException::class)
     fun setCustomCoverToCache(manga: Manga, inputStream: InputStream) {
-        getCustomCoverFile(manga.id).outputStream().use {
+        val file = getCustomCoverFile(manga.id)
+        file.parentFile?.mkdirs()
+        file.outputStream().use {
             inputStream.copyTo(it)
         }
+        bumpCustomCoverVersion(manga.id)
     }
 
     /**
@@ -103,13 +127,12 @@ class CoverCache(private val context: Context) {
      * @return whether the cover was deleted.
      */
     fun deleteCustomCover(mangaId: Long?): Boolean {
-        return getCustomCoverFile(mangaId).let {
+        val deleted = getCustomCoverFile(mangaId).let {
             it.exists() && it.delete()
         }
-    }
-
-    private fun getCacheDir(dir: String): File {
-        return context.getExternalFilesDir(dir)
-            ?: File(context.filesDir, dir).also { it.mkdirs() }
+        if (deleted && mangaId != null) {
+            bumpCustomCoverVersion(mangaId)
+        }
+        return deleted
     }
 }

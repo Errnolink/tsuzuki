@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.data.track.mangaupdates
 
+import dev.errnolink.tsuzuki.data.track.TrackerTrouble
+import dev.errnolink.tsuzuki.data.track.nullIfNotFound
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.database.models.Track
@@ -12,7 +14,6 @@ import eu.kanade.tachiyomi.data.track.mangaupdates.dto.toTrackSearch
 import eu.kanade.tachiyomi.data.track.model.TrackMangaMetadata
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.util.lang.htmlDecode
-import exh.log.xLogW
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
 import tachiyomi.i18n.MR
@@ -90,6 +91,9 @@ class MangaUpdates(id: Long) : BaseTracker(id, "MangaUpdates"), DeletableTracker
             val (series, rating) = api.getSeriesListItem(track)
             track.copyFrom(series, rating)
         } catch (e: Exception) {
+            // Tsuzuki: only when the site answered. During an outage the title may well be on the reader's list, and a new
+            // entry would replace it and take its progress back to chapter 1
+            if (TrackerTrouble.of(e) != TrackerTrouble.Title) throw e
             track.score = 0.0
             api.addSeriesToList(track, hasReadChapters)
             track
@@ -157,20 +161,11 @@ class MangaUpdates(id: Long) : BaseTracker(id, "MangaUpdates"), DeletableTracker
          * (ex. https://www.mangaupdates.com/series.html?id=15), which is a permanent redirect (HTTP 308) to the new one.
          */
 
-        val base36Id = if (id.matches(Regex("""^\d+$"""))) {
-            api.convertToNewId(id.toInt()) ?: return null
-        } else {
-            id
-        }
-
-        return try {
-            base36Id.toLong(36).let { longId ->
-                api.getSeries(longId).toTrackSearch(this.id)
-            }
-        } catch (e: Exception) {
-            xLogW("Error during searchById '$id': ${e.message}", e)
-            null
-        }
+        // Tsuzuki: only the site's own "not found" is null, an outage throws
+        val oldId = id.toIntOrNull()
+        val base36Id = if (oldId != null) api.convertToNewId(oldId) ?: return null else id
+        val longId = base36Id.toLongOrNull(36) ?: return null
+        return nullIfNotFound { api.getSeries(longId).toTrackSearch(this.id) }
     }
     // SY <--
 

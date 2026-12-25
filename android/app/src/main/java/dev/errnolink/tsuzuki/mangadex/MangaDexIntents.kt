@@ -58,7 +58,9 @@ object MangaDexIntents {
                 } else {
                     null
                 }
-            "mangabaka.org" -> TrackerLink("mb", "MangaBaka", id)
+            "mangabaka.org" -> (if (path == "title") id else segments[0])
+                .takeIf { number -> number.all { it in '0'..'9' } }
+                ?.let { TrackerLink("mb", "MangaBaka", it) }
             else -> null
         }
     }

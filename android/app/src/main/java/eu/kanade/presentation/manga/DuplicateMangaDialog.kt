@@ -16,7 +16,6 @@ import dev.errnolink.tsuzuki.designsystem.TsuzukiCorners
 import dev.errnolink.tsuzuki.designsystem.TsuzukiSpacing
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
-import dev.errnolink.tsuzuki.ui.settings.GroupDivider
 import eu.kanade.presentation.manga.components.MangaCover
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaWithChapterCount
@@ -69,7 +68,6 @@ fun DuplicateMangaDialog(
             duplicates.forEachIndexed { index, duplicate ->
                 val manga = duplicate.manga
                 val source = sourceManager.getOrStub(manga.source)
-                if (index > 0) GroupDivider()
                 GroupedRow(
                     title = manga.title,
                     subtitle = buildString {

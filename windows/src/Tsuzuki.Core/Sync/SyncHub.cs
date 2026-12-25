@@ -30,6 +30,7 @@ public sealed class SyncHub : ISyncHub, IDisposable
     private const string HeaderChanged = "X-Sync-Changed";
     private const string HeaderDeletedCategories = "X-Sync-Deleted-Categories";
     private const string HeaderSyncCaps = "X-Sync-Caps";
+    private const string HeaderSyncSince = "X-Sync-Since";
     private const string CapChapterDelta = "chapter-delta";
     private const string CapVersionWait = "version-wait";
     private const int MaxDeviceIdLength = 128;
@@ -51,6 +52,11 @@ public sealed class SyncHub : ISyncHub, IDisposable
     private readonly object _keyGate = new();
     private string? _apiKey;
     private string? _pcName;
+    private string _hubId = "";
+    private HubDiscovery? _discovery;
+    private readonly SemaphoreSlim _followGate = new(1, 1);
+    private readonly bool _thisPcOnly;
+    private readonly bool _merge;
     private readonly object _debounceGate = new();
     private Timer? _progressDebounceTimer;
     private long _debounceGeneration;
@@ -60,6 +66,7 @@ public sealed class SyncHub : ISyncHub, IDisposable
 
     private void SignalSeq()
     {
+        _discovery?.Schedule();
         lock (_debounceGate)
         {
             _debounceGeneration++;
@@ -92,22 +99,27 @@ public sealed class SyncHub : ISyncHub, IDisposable
                     _progressDebounceTimer?.Dispose();
                     _progressDebounceTimer = null;
                 }
+                _discovery?.Schedule();
                 Interlocked.Exchange(ref _seqSignal, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
             }, null, TimeSpan.FromSeconds(3), Timeout.InfiniteTimeSpan);
         }
     }
 
-    public SyncHub(LibraryDatabase db, SqliteLibraryStore store, int preferredPort = 7351, long maxBodyBytes = DefaultMaxBodyBytes)
+    public SyncHub(LibraryDatabase db, SqliteLibraryStore store, int preferredPort = 7351, long maxBodyBytes = DefaultMaxBodyBytes, bool thisPcOnly = false,
+        bool mergeExchange = MergeSync.Enabled)
     {
+        _thisPcOnly = thisPcOnly;
+        _merge = mergeExchange;
         _db = db;
         _store = store;
-        _store.Changed += (_, e) =>
-        {
-            if (e.IsProgressOnly) DebounceSignalSeq();
-            else SignalSeq();
-        };
         PreferredPort = preferredPort;
         _maxBodyBytes = maxBodyBytes;
+    }
+
+    private void OnLibraryChanged(object? sender, LibraryChangedEventArgs e)
+    {
+        if (e.IsProgressOnly) DebounceSignalSeq();
+        else SignalSeq();
     }
 
     public int PreferredPort { get; }
@@ -122,11 +134,42 @@ public sealed class SyncHub : ISyncHub, IDisposable
 
     public Task StartAsync(CancellationToken ct = default) => Task.Run(() => StartCoreAsync(ct), ct);
 
+    public async Task FollowPhoneAsync(bool pairing, CancellationToken ct = default)
+    {
+        await _followGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (pairing || (await GetDevicesAsync(ct).ConfigureAwait(false)).Count > 0)
+            {
+                await StartAsync(ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await StopAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _followGate.Release();
+        }
+    }
+
     private async Task StartCoreAsync(CancellationToken ct)
     {
         if (_app != null) return;
         EnsureApiKey();
         PcName();
+        _hubId = await _db.WriteAsync(db =>
+        {
+            var id = _db.GetMeta(db, "hub_discovery_id");
+            if (id.Length == 0)
+            {
+                id = Guid.NewGuid().ToString("N");
+                _db.SetMeta(db, "hub_discovery_id", id);
+            }
+            if (_merge) MergeState.Ensure(db);
+            return id;
+        }).ConfigureAwait(false);
         Exception? failure = null;
         for (var offset = 0; offset <= 20; offset++)
         {
@@ -139,6 +182,12 @@ public sealed class SyncHub : ISyncHub, IDisposable
                 var boundPort = ActualPort(app, port);
                 _app = app;
                 _status = new HubStatus(true, boundPort, LanAddresses(boundPort), null);
+                _store.Changed += OnLibraryChanged;
+                _discovery = _thisPcOnly ? null : new HubDiscovery(_hubId, boundPort, () =>
+                {
+                    using var db = _db.Open();
+                    return _db.GetSeq(db);
+                }, () => LanAddresses(boundPort, localOnly: true).Select(url => IPAddress.Parse(new Uri(url).Host)));
                 StatusChanged?.Invoke(this, EventArgs.Empty);
                 ScheduleWarmSnapshot();
                 return;
@@ -166,7 +215,7 @@ public sealed class SyncHub : ISyncHub, IDisposable
     {
         if (Interlocked.Exchange(ref _warmStarted, 1) != 0) return;
         Interlocked.Exchange(ref _warmTimer, null)?.Dispose();
-        _ = new SyncEngine(_db, _store).BeginWarmSnapshot();
+        _ = new SyncEngine(_db, _store, _merge).BeginWarmSnapshot();
     }
 
     public async Task StopAsync()
@@ -174,6 +223,9 @@ public sealed class SyncHub : ISyncHub, IDisposable
         if (_app == null) return;
         var app = _app;
         _app = null;
+        _store.Changed -= OnLibraryChanged;
+        Interlocked.Exchange(ref _discovery, null)?.Dispose();
+        SignalSeq();
         Interlocked.Exchange(ref _warmTimer, null)?.Dispose();
         using (var stop = new CancellationTokenSource(StopGrace))
         {
@@ -208,22 +260,34 @@ public sealed class SyncHub : ISyncHub, IDisposable
         _db.ReadAsync(db => (IReadOnlyList<SyncDevice>)db.Query(
                 "SELECT id, name, last_seen, cursor FROM device ORDER BY last_seen DESC")
             .Select(r => new SyncDevice(r.Text("id"), r.Text("name"), r.Long("last_seen"), r.Long("cursor")))
-            .ToList());
+            .ToList(), ct);
     public Task RemoveDeviceAsync(string deviceId, CancellationToken ct = default) =>
-        _db.WriteAsync(db => db.ExecuteNonQuery("DELETE FROM device WHERE id = $id", ("$id", deviceId)));
+        _db.WriteAsync(db =>
+        {
+            db.ExecuteNonQuery("DELETE FROM device WHERE id = $id", ("$id", deviceId));
+            if (_merge)
+            {
+                MergeState.Ensure(db);
+                MergeState.ForgetDevice(db, deviceId);
+            }
+            return 0;
+        });
 
     internal string PcName()
     {
         lock (_keyGate)
         {
             if (_pcName != null) return _pcName;
-            using var db = _db.Open();
-            var stored = _db.GetMeta(db, "pc_name");
-            if (stored.Length == 0)
+            var stored = _db.WriteAsync(db =>
             {
-                stored = Environment.MachineName;
-                _db.SetMeta(db, "pc_name", stored);
-            }
+                var value = _db.GetMeta(db, "pc_name");
+                if (value.Length == 0)
+                {
+                    value = Environment.MachineName;
+                    _db.SetMeta(db, "pc_name", value);
+                }
+                return value;
+            }).GetAwaiter().GetResult();
             _pcName = stored;
             return stored;
         }
@@ -234,13 +298,16 @@ public sealed class SyncHub : ISyncHub, IDisposable
         lock (_keyGate)
         {
             if (_apiKey != null) return _apiKey;
-            using var db = _db.Open();
-            var existing = _db.GetMeta(db, "api_key");
-            if (existing.Length == 0)
+            var existing = _db.WriteAsync(db =>
             {
-                existing = NewApiKey();
-                _db.SetMeta(db, "api_key", existing);
-            }
+                var value = _db.GetMeta(db, "api_key");
+                if (value.Length == 0)
+                {
+                    value = NewApiKey();
+                    _db.SetMeta(db, "api_key", value);
+                }
+                return value;
+            }).GetAwaiter().GetResult();
             _apiKey = existing;
             return existing;
         }
@@ -276,7 +343,7 @@ public sealed class SyncHub : ISyncHub, IDisposable
         builder.WebHost.ConfigureKestrel(options =>
         {
             options.Limits.MaxRequestBodySize = _maxBodyBytes + 1;
-            options.Listen(IPAddress.Any, port);
+            options.Listen(_thisPcOnly ? IPAddress.Loopback : IPAddress.Any, port);
         });
 
         var app = builder.Build();
@@ -287,18 +354,40 @@ public sealed class SyncHub : ISyncHub, IDisposable
 
     private void MapEndpoints(WebApplication app)
     {
+        // A DNS-SD answer is not authority to send a bearer token to a new address.
+        // Return only a challenge response, never the cursor or any library data.
+        // Binding to the accepted socket prevents relaying a challenge to another IP.
+        app.MapGet("/.well-known/tsuzuki", async ctx =>
+        {
+            var nonce = ctx.Request.Query["nonce"].ToString();
+            if (nonce.Length != 32 || !nonce.All(Uri.IsHexDigit))
+            {
+                ctx.Response.StatusCode = 400;
+                return;
+            }
+            var binding = $"tsuzuki-v1:{_hubId}:{ctx.Connection.LocalIpAddress}:{ctx.Connection.LocalPort}:{nonce}";
+            var key = Encoding.UTF8.GetBytes(EnsureApiKey());
+            string Sign(string input) => Convert.ToBase64String(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(input)));
+            var seq = await _db.ReadAsync(db => _db.GetSeq(db)).ConfigureAwait(false);
+            ctx.Response.Headers.CacheControl = "no-store";
+            await ctx.Response.WriteAsJsonAsync(new { proof = Sign(binding), cursor = Sign($"{binding}:{seq}") }).ConfigureAwait(false);
+        });
+
         app.MapGet("/api/sync/v2/capabilities", async ctx =>
         {
             BeginWarmSnapshot();
             var seq = await _db.ReadAsync(db => _db.GetSeq(db)).ConfigureAwait(false);
-            ctx.Response.Headers[HeaderSyncCaps] = CapChapterDelta + "," + CapVersionWait;
+            var caps = _merge
+                ? new[] { CapChapterDelta, CapVersionWait, MergeSync.Capability }
+                : new[] { CapChapterDelta, CapVersionWait };
+            ctx.Response.Headers[HeaderSyncCaps] = string.Join(',', caps);
             await ctx.Response.WriteAsJsonAsync(new
             {
                 version = 2,
                 merge = "/api/sync/v2/merge",
                 snapshot = "/api/sync/v2/snapshot",
                 seq,
-                caps = new[] { CapChapterDelta, CapVersionWait },
+                caps,
             }).ConfigureAwait(false);
         });
 
@@ -344,6 +433,7 @@ public sealed class SyncHub : ISyncHub, IDisposable
                 await BadRequest(ctx, "invalid " + HeaderDeletedCategories).ConfigureAwait(false);
                 return;
             }
+            long? changedSince = long.TryParse(Header(ctx, HeaderSyncSince), out var since) && since >= 0 ? since : null;
             var (body, bodyError) = await ReadBody(ctx).ConfigureAwait(false);
             if (bodyError != null)
             {
@@ -351,6 +441,7 @@ public sealed class SyncHub : ISyncHub, IDisposable
                 return;
             }
 
+            using var busy = _db.Activity.Enter();
             BackupMessage incoming;
             try
             {
@@ -366,12 +457,14 @@ public sealed class SyncHub : ISyncHub, IDisposable
             var chapterDelta = Header(ctx, HeaderSyncCaps)
                 .Split(',')
                 .Any(cap => cap.Trim().Equals(CapChapterDelta, StringComparison.OrdinalIgnoreCase));
-            var engine = new SyncEngine(_db, _store);
+            var requestId = Header(ctx, MergeSync.HeaderRequestId);
+            var engine = new SyncEngine(_db, _store, _merge);
             EngineResult result;
             try
             {
                 result = await engine.Merge(deviceId, deviceName, incoming, cursor,
-                    string.Equals(Header(ctx, HeaderFull), "true", StringComparison.OrdinalIgnoreCase), deleted, body.Buffer.AsMemory(0, body.Length), chapterDelta).ConfigureAwait(false);
+                    string.Equals(Header(ctx, HeaderFull), "true", StringComparison.OrdinalIgnoreCase), deleted, body.Buffer.AsMemory(0, body.Length), chapterDelta, changedSince,
+                    _merge ? new SyncExchange(MergeSync.Announced(Header(ctx, HeaderSyncCaps)), requestId) : null).ConfigureAwait(false);
             }
             catch (InvalidDataException)
             {
@@ -384,7 +477,14 @@ public sealed class SyncHub : ISyncHub, IDisposable
             ctx.Response.Headers[HeaderChanged] = result.Changed ? "true" : "false";
             if (result.FullRequested) ctx.Response.Headers[HeaderFullRequested] = "true";
             ctx.Response.Headers.ETag = "seq=" + result.Cursor;
-            OnMerged(deviceId, deviceName, result);
+            if (_merge)
+            {
+                // A partner drops an answer by these: not its request, or not the cursor it asked from.
+                ctx.Response.Headers[MergeSync.HeaderForm] = MergeSync.Announced(Header(ctx, HeaderSyncCaps)) ? MergeSync.NativeForm : MergeSync.LegacyForm;
+                ctx.Response.Headers[MergeSync.HeaderBase] = cursor.ToString();
+                if (requestId.Length > 0) ctx.Response.Headers[MergeSync.HeaderRequestId] = requestId;
+            }
+            if (!result.Replayed) OnMerged(deviceId, deviceName, result);
             SignalSeq();
             await WriteBackup(ctx, data, result.WireGzip).ConfigureAwait(false);
         });
@@ -396,13 +496,15 @@ public sealed class SyncHub : ISyncHub, IDisposable
                 await BadRequest(ctx, "invalid " + HeaderCursor).ConfigureAwait(false);
                 return;
             }
-            var engine = new SyncEngine(_db, _store);
-            var (snapshot, wire, wireGzip, seq) = engine.Snapshot();
+            var form = _merge ? (MergeSync.Announced(Header(ctx, HeaderSyncCaps)) ? MergeSync.NativeForm : MergeSync.LegacyForm) : null;
+            var engine = new SyncEngine(_db, _store, _merge);
+            var (snapshot, wire, wireGzip, seq) = engine.Snapshot(form);
             if (snapshot == null && wire == null)
             {
                 ctx.Response.StatusCode = 404;
                 return;
             }
+            if (form is not null) ctx.Response.Headers[MergeSync.HeaderForm] = form;
             ctx.Response.Headers[HeaderCursor] = seq.ToString();
             ctx.Response.Headers.ETag = "seq=" + seq;
             if (cursor != 0 && cursor == seq)
@@ -467,6 +569,7 @@ public sealed class SyncHub : ISyncHub, IDisposable
             return;
         }
         lock (_authGate) _authFailures.Remove(remote);
+        ctx.Response.Headers["X-Tsuzuki-Hub"] = _hubId;
         await next().ConfigureAwait(false);
     }
 
@@ -628,7 +731,7 @@ public sealed class SyncHub : ISyncHub, IDisposable
     private static bool IsValidEvent(string name) =>
         name is "SYNC_STARTED" or "SYNC_SUCCESS" or "SYNC_FAILED" or "SYNC_ERROR" or "SYNC_CANCELLED";
 
-    private static IReadOnlyList<string> LanAddresses(int port)
+    private static IReadOnlyList<string> LanAddresses(int port, bool localOnly = false)
     {
         var candidates = new List<(string Ip, int Score)>();
         try
@@ -636,6 +739,8 @@ public sealed class SyncHub : ISyncHub, IDisposable
             foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (adapter.OperationalStatus != OperationalStatus.Up) continue;
+                if (localOnly && (!adapter.SupportsMulticast ||
+                    adapter.NetworkInterfaceType is not (NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.Ethernet))) continue;
                 var label = adapter.Name + " " + adapter.Description;
                 if (VirtualAdapter.IsMatch(label)) continue;
                 var properties = adapter.GetIPProperties();
@@ -643,7 +748,11 @@ public sealed class SyncHub : ISyncHub, IDisposable
                 if (properties.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(System.Net.IPAddress.Any))) score += 100;
                 if (adapter.NetworkInterfaceType is NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.Ethernet) score += 50;
                 if (adapter.NetworkInterfaceType == NetworkInterfaceType.Wireless80211) score += 5;
-                if (label.Contains("Tailscale", StringComparison.OrdinalIgnoreCase)) score = 10;
+                if (label.Contains("Tailscale", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (localOnly) continue;
+                    score = 10;
+                }
                 foreach (var address in properties.UnicastAddresses)
                 {
                     if (address.Address.AddressFamily != AddressFamily.InterNetwork) continue;
@@ -672,6 +781,6 @@ public sealed class SyncHub : ISyncHub, IDisposable
 
     public void Dispose()
     {
-        if (_app != null) _ = StopAsync();
+        StopAsync().GetAwaiter().GetResult();
     }
 }

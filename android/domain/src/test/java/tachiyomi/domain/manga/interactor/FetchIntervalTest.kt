@@ -133,7 +133,7 @@ class FetchIntervalTest {
     }
 
     @Test
-    fun `a series that stopped updating months ago is predicted in the future, not the past`() = kotlinx.coroutines.runBlocking {
+    fun `a series dormant for months has no guessed release`() = kotlinx.coroutines.runBlocking<Unit> {
         val now = testTime.plusDays(200)
         val dailyChapters = (1..20).map { chapterWithTime(chapter, it.days) }
         val getChapters = mockk<tachiyomi.domain.chapter.interactor.GetChaptersByMangaId>()
@@ -144,9 +144,60 @@ class FetchIntervalTest {
             nextUpdate = 0,
         )
 
-        val update = FetchInterval(getChapters).toMangaUpdate(stale, now, FetchInterval(getChapters).getWindow(now))
+        val update = FetchInterval(getChapters) { true }.toMangaUpdate(stale, now, FetchInterval(getChapters).getWindow(now))
 
-        (update.nextUpdate!! >= now.toLocalDate().atStartOfDay(now.zone).toEpochSecond() * 1000) shouldBe true
+        update.nextUpdate shouldBe 0L
+    }
+
+    @Test
+    fun `the persisted prediction survives a miss and manual schedules override it`() = kotlinx.coroutines.runBlocking<Unit> {
+        val getChapters = mockk<tachiyomi.domain.chapter.interactor.GetChaptersByMangaId>()
+        io.mockk.coEvery { getChapters.await(any(), any()) } returns (0..3).map {
+            chapter.copy(dateUpload = testTime.plusWeeks(it.toLong()).withHour(21).toInstant().toEpochMilli())
+        }
+        val fetch = FetchInterval(getChapters) { true }
+        val manga = tachiyomi.domain.manga.model.Manga.create().copy(id = 1, lastUpdate = testTime.toInstant().toEpochMilli())
+        val expected = testTime.plusWeeks(4).withHour(21)
+        for (now in listOf(expected.minusHours(4), expected.plusHours(4))) {
+            fetch.toMangaUpdate(manga, now, fetch.getWindow(now)).nextUpdate shouldBe expected.toInstant().toEpochMilli()
+        }
+        val manual = fetch.toMangaUpdate(manga.copy(fetchInterval = -3), testTime, fetch.getWindow(testTime))
+        manual.nextUpdate shouldBe testTime.plusDays(3).toInstant().toEpochMilli()
+        val disabled = manga.copy(fetchInterval = -FetchInterval.MANUAL_DISABLE)
+        val never = testTime.plusDays(FetchInterval.MANUAL_DISABLE.toLong()).toInstant().toEpochMilli()
+        fetch.toMangaUpdate(disabled, testTime, fetch.getWindow(testTime)).nextUpdate shouldBe never
+    }
+
+    @Test
+    fun `recalculating a fixed interval does not move the next check away`() = kotlinx.coroutines.runBlocking<Unit> {
+        val fetch = FetchInterval(mockk())
+        val manga = tachiyomi.domain.manga.model.Manga.create().copy(
+            id = 1, fetchInterval = -7, lastUpdate = testTime.toInstant().toEpochMilli(),
+        )
+        val expected = testTime.plusDays(7).toInstant().toEpochMilli()
+        for (days in 0L..6L) {
+            val now = testTime.plusDays(days).plusHours(9)
+            fetch.toMangaUpdate(manga, now, fetch.getWindow(now)).nextUpdate shouldBe expected
+            fetch.toMangaUpdate(manga, now, Pair(0, 0)).nextUpdate shouldBe expected
+        }
+    }
+
+    @Test
+    fun `turning smart updates off does not skip a title the ordinary schedule would check today`() = kotlinx.coroutines.runBlocking<Unit> {
+        val getChapters = mockk<tachiyomi.domain.chapter.interactor.GetChaptersByMangaId>()
+        io.mockk.coEvery { getChapters.await(any(), any()) } returns (0..5).map {
+            chapterWithTime(chapter, (-7 * it).days)
+        }
+        val fetch = FetchInterval(getChapters)
+        val manga = tachiyomi.domain.manga.model.Manga.create().copy(
+            id = 1, fetchInterval = 7, lastUpdate = testTime.toInstant().toEpochMilli(),
+            nextUpdate = testTime.plusDays(7).plusHours(21).toInstant().toEpochMilli(),
+        )
+        fun day(days: Long) = testTime.plusDays(days).toInstant().toEpochMilli()
+        fetch.afterSwitch(manga, testTime.plusDays(6).plusHours(9)).nextUpdate shouldBe day(7)
+        fetch.afterSwitch(manga, testTime.plusDays(7).plusHours(9)).nextUpdate shouldBe day(7)
+        fetch.afterSwitch(manga, testTime.plusDays(8).plusHours(9)).nextUpdate shouldBe day(7)
+        fetch.afterSwitch(manga, testTime.plusDays(9).plusHours(9)).nextUpdate shouldBe day(14)
     }
 
     private fun chapterWithTime(chapter: Chapter, duration: Duration): Chapter {

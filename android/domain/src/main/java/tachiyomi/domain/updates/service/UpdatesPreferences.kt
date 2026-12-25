@@ -1,5 +1,6 @@
 package tachiyomi.domain.updates.service
 
+import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.TriState
 import tachiyomi.core.common.preference.getEnum
@@ -34,6 +35,17 @@ class UpdatesPreferences(
     )
 
     // KMK -->
+    // Category ids mean nothing on another device, so these stay out of backups and sync
+    fun filterCategoriesInclude() = preferenceStore.getStringSet(
+        Preference.appStateKey("pref_filter_updates_categories_include"),
+        emptySet(),
+    )
+
+    fun filterCategoriesExclude() = preferenceStore.getStringSet(
+        Preference.appStateKey("pref_filter_updates_categories_exclude"),
+        emptySet(),
+    )
+
     fun usePanoramaCover() = preferenceStore.getBoolean(
         USE_PANORAMA_COVER_PREF,
         false,

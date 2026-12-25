@@ -37,6 +37,8 @@ class ChapterImpl : Chapter {
 
     override var memo: JsonObject = JsonObject.EMPTY
 
+    override var origin_id: Long? = null
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other == null || javaClass != other.javaClass) return false

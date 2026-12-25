@@ -198,7 +198,7 @@ public class ChapterDeltaTests : IDisposable
     }
 
     [Fact]
-    public async Task CappedDeltaDropsQuietCategoriesButShipsThemOnActivity()
+    public async Task CappedDeltaShipsCategoriesWithTitlesAndOnActivityButNotWhenIdle()
     {
         await SeedAsync();
         var register = await _client.SendAsync(Merge(new BackupMessage(), "B", 0));
@@ -210,12 +210,16 @@ public class ChapterDeltaTests : IDisposable
         manga.Chapters.Add(TestLib.Chapter("/chapter/2", number: 2, version: 6, modified: 5000));
         await _client.SendAsync(Merge(changed, "A", 1));
 
-        var quiet = await _client.SendAsync(Merge(new BackupMessage(), "B", cursorB, caps: "chapter-delta"));
-        Assert.Equal("true", quiet.Headers.GetValues("X-Sync-Changed").Single());
-        var quietBody = BackupMessage.Parser.ParseFrom(await quiet.Content.ReadAsByteArrayAsync());
-        Assert.Empty(quietBody.BackupCategories);
-        Assert.Equal("2", quiet.Headers.GetValues("X-Sync-Cursor").Single());
+        var titled = await _client.SendAsync(Merge(new BackupMessage(), "B", cursorB, caps: "chapter-delta"));
+        Assert.Equal("true", titled.Headers.GetValues("X-Sync-Changed").Single());
+        var titledBody = BackupMessage.Parser.ParseFrom(await titled.Content.ReadAsByteArrayAsync());
+        Assert.Equal("Reading", Assert.Single(titledBody.BackupCategories).Name);
+        Assert.Equal("2", titled.Headers.GetValues("X-Sync-Cursor").Single());
         cursorB = 2;
+
+        var idle = await _client.SendAsync(Merge(new BackupMessage(), "B", cursorB, caps: "chapter-delta"));
+        Assert.Equal("false", idle.Headers.GetValues("X-Sync-Changed").Single());
+        Assert.Empty(await idle.Content.ReadAsByteArrayAsync());
 
         var renamed = TestLib.Category("Reading renamed", 3, 0, version: 3, modified: 6000);
         await _client.SendAsync(Merge(TestLib.Backup().WithCategories(renamed), "A", 2));

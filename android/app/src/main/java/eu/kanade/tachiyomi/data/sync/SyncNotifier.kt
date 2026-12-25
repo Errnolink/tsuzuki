@@ -16,7 +16,7 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 
-class SyncNotifier(private val context: Context) {
+class SyncNotifier(private val context: Context, private val visible: Boolean = true) {
 
     private val preferences: SecurityPreferences by injectLazy()
 
@@ -24,7 +24,7 @@ class SyncNotifier(private val context: Context) {
     private val syncStatus: SyncStatus = Injekt.get()
     // KMK <--
 
-    private val progressNotificationBuilder = context.notificationBuilder(
+    private fun progressNotificationBuilder() = context.notificationBuilder(
         Notifications.CHANNEL_SYNC_LIBRARY,
     ) {
         setSmallIcon(R.drawable.ic_tsuzuki)
@@ -35,7 +35,7 @@ class SyncNotifier(private val context: Context) {
         setOnlyAlertOnce(true)
     }
 
-    private val completeNotificationBuilder = context.notificationBuilder(
+    private fun completeNotificationBuilder() = context.notificationBuilder(
         Notifications.CHANNEL_SYNC_LIBRARY,
     ) {
         setSmallIcon(R.drawable.ic_tsuzuki)
@@ -57,7 +57,7 @@ class SyncNotifier(private val context: Context) {
         // KMK <--
         maxAmount: Int = 100,
     ): NotificationCompat.Builder {
-        val builder = with(progressNotificationBuilder) {
+        val builder = with(progressNotificationBuilder()) {
             setContentTitle(context.getString(R.string.syncing_library))
 
             if (!preferences.hideNotificationContent().get()) {
@@ -90,9 +90,10 @@ class SyncNotifier(private val context: Context) {
     }
 
     fun showSyncError(error: String?) {
+        if (!visible) return
         context.cancelNotification(Notifications.ID_SYNC_PROGRESS)
 
-        with(completeNotificationBuilder) {
+        with(completeNotificationBuilder()) {
             setContentTitle(context.getString(R.string.sync_error))
             setContentText(error)
 
@@ -101,9 +102,10 @@ class SyncNotifier(private val context: Context) {
     }
 
     fun showSyncSuccess(message: String?) {
+        if (!visible) return
         context.cancelNotification(Notifications.ID_SYNC_PROGRESS)
 
-        with(completeNotificationBuilder) {
+        with(completeNotificationBuilder()) {
             setContentTitle(context.getString(R.string.sync_complete))
             setContentText(message)
 

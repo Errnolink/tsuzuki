@@ -1,5 +1,6 @@
 package dev.errnolink.tsuzuki.data.backup
 
+import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -18,7 +19,7 @@ class RestoredMangaMergeTest {
         private val injektRegistered = run {
             Injekt.importModule(object : InjektModule {
                 override fun InjektRegistrar.registerInjectables() {
-                    addSingleton(mockk<GetCustomMangaInfo>(relaxed = true))
+                    addSingleton(mockk<GetCustomMangaInfo> { every { this@mockk.get(any()) } returns null })
                 }
             })
             true

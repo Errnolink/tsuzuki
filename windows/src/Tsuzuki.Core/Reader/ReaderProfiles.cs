@@ -17,7 +17,7 @@ public enum PageFit
     Original,
 }
 
-public sealed record ReaderProfile(ReaderLayout Layout, bool RightToLeft, PageFit Fit, bool SpreadOffset);
+public sealed record ReaderProfile(ReaderLayout Layout, bool RightToLeft, PageFit Fit, bool SpreadOffset, double StripZoom = 1);
 
 public sealed class ReaderProfiles
 {
@@ -32,6 +32,8 @@ public sealed class ReaderProfiles
         this.profiles = profiles;
     }
 
+    public bool Unreadable { get; private init; }
+
     public static ReaderProfiles Load(string path)
     {
         try
@@ -41,8 +43,12 @@ public sealed class ReaderProfiles
                 return new ReaderProfiles(path, loaded);
             }
         }
-        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
+        catch (JsonException)
         {
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return new ReaderProfiles(path, []) { Unreadable = true };
         }
         return new ReaderProfiles(path, []);
     }
@@ -60,6 +66,14 @@ public sealed class ReaderProfiles
         lock (gate)
         {
             profiles[mangaId] = profile;
+        }
+    }
+
+    public void Remove(long mangaId)
+    {
+        lock (gate)
+        {
+            profiles.Remove(mangaId);
         }
     }
 

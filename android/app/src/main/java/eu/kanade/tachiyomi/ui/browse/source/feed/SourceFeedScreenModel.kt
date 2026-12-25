@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.browse.source.feed
 
+import android.app.Application
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.State
@@ -16,14 +17,19 @@ import eu.kanade.domain.source.interactor.ToggleIncognito
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.browse.SourceFeedUI
+import eu.kanade.presentation.util.formattedMessage
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.getFilterListOrEmpty
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.online.all.MangaDex
 import eu.kanade.tachiyomi.ui.browse.feed.MaxFeedItems
+import eu.kanade.tachiyomi.util.system.toast
+import exh.log.xLogE
 import exh.source.LOCAL_SOURCE_PACKAGE
+import exh.source.EH_PACKAGE
+import exh.source.isEhBasedSource
 import exh.source.getMainSource
-import exh.source.mangaDexSourceIds
 import exh.util.nullIfBlank
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -31,6 +37,7 @@ import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -89,7 +96,10 @@ open class SourceFeedScreenModel(
 
     var source = sourceManager.getOrStub(sourceId)
 
-    val sourceIsMangaDex = sourceId in mangaDexSourceIds
+    // KMK -->
+    // Komikku's MangaDex, which the follows need, not the extension's own source kept when building it failed
+    val sourceIsMangaDex get() = source.getMainSource<MangaDex>() != null
+    // KMK <--
 
     private val coroutineDispatcher = Executors.newFixedThreadPool(5).asCoroutineDispatcher()
 
@@ -100,7 +110,7 @@ open class SourceFeedScreenModel(
     // KMK <--
 
     init {
-        setFilters(source.getFilterList())
+        setFilters(/* KMK --> */ source.getFilterListOrEmpty() /* KMK <-- */)
 
         // KMK -->
         reloadSavedSearches()
@@ -131,6 +141,9 @@ open class SourceFeedScreenModel(
         val packageName = when {
             source is StubSource -> null
             source.isLocal() -> LOCAL_SOURCE_PACKAGE
+            // SY -->
+            source.isEhBasedSource() -> EH_PACKAGE
+            // SY <--
             else -> extensionManager.getExtensionPackage(sourceId)
         }
         packageName?.let {
@@ -139,7 +152,7 @@ open class SourceFeedScreenModel(
     }
 
     fun resetFilters() {
-        setFilters(source.getFilterList())
+        setFilters(source.getFilterListOrEmpty())
         reloadSavedSearches()
     }
     // KMK <--
@@ -221,7 +234,17 @@ open class SourceFeedScreenModel(
                                 )
                             }
                         }.mangas
-                    } catch (_: Exception) {
+                        // KMK -->
+                        // Throwable, not Exception: an Error from an extension (TODO(), a class missing from the app)
+                        // would crash the app. The feed only shows empty, so log the Error's stack trace.
+                    } catch (e: Throwable) {
+                        if (e is Error) {
+                            this@SourceFeedScreenModel.xLogE(
+                                "Feed failed in ${source.name} (${source.lang}, ${source.id})",
+                                e,
+                            )
+                        }
+                        // KMK <--
                         emptyList()
                     }
 
@@ -229,6 +252,7 @@ open class SourceFeedScreenModel(
                         page.map { it.toDomainManga(source.id) }
                             .distinctBy { it.url }
                             .let { networkToLocalManga(it) }
+                            .distinctBy { it.id.takeIf { id -> id > 0L } ?: (it.source to it.url) }
                             // KMK -->
                             .filter { !hideInLibraryFeedItems || !it.favorite }
                         // KMK <--
@@ -281,13 +305,13 @@ open class SourceFeedScreenModel(
     // KMK <--
 
     private suspend fun loadSearches() =
-        getExhSavedSearch.await(source.id, source::getFilterList)
+        getExhSavedSearch.await(source.id, /* KMK --> */ source::getFilterListOrEmpty /* KMK <-- */)
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, EXHSavedSearch::name))
             .toImmutableList()
 
     fun onFilter(onBrowseClick: (query: String?, filters: String?) -> Unit) {
         screenModelScope.launchIO {
-            val allDefault = state.value.filters == source.getFilterList()
+            val allDefault = state.value.filters == /* KMK --> */ source.getFilterListOrEmpty() /* KMK <-- */
             dismissDialog()
             if (allDefault) {
                 onBrowseClick(
@@ -313,7 +337,7 @@ open class SourceFeedScreenModel(
     ) {
         screenModelScope.launchIO {
             // KMK -->
-            val search = getExhSavedSearch.awaitOne(loadedSearch.id, source::getFilterList) ?: loadedSearch
+            val search = getExhSavedSearch.awaitOne(loadedSearch.id, source::getFilterListOrEmpty) ?: loadedSearch
             // KMK <--
 
             if (search.filterList == null && state.value.filters.isNotEmpty()) {
@@ -323,7 +347,8 @@ open class SourceFeedScreenModel(
                 return@launchIO
             }
 
-            val allDefault = search.filterList != null && search.filterList == source.getFilterList()
+            val allDefault = search.filterList != null &&
+                search.filterList == /* KMK --> */ source.getFilterListOrEmpty() /* KMK <-- */
             dismissDialog()
 
             if (!allDefault) {
@@ -352,8 +377,21 @@ open class SourceFeedScreenModel(
 
     fun onMangaDexRandom(onRandomFound: (String) -> Unit) {
         screenModelScope.launchIO {
-            val random = source.getMainSource<MangaDex>()?.fetchRandomMangaUrl()
-                ?: return@launchIO
+            // KMK -->
+            // Nothing caught a failure here (offline, an error from MangaDex, an Error from the extension), which
+            // crashed the app
+            val random = try {
+                source.getMainSource<MangaDex>()?.fetchRandomMangaUrl()
+            } catch (e: Throwable) {
+                // Rethrows only this coroutine's own cancellation: a CancellationException from the extension (its
+                // own timeout) is a failure like any other
+                ensureActive()
+                this@SourceFeedScreenModel.xLogE("Failed to get a random title from ${source.name}", e)
+                val context = Injekt.get<Application>()
+                withUIContext { context.toast(with(context) { e.formattedMessage }) }
+                null
+            } ?: return@launchIO
+            // KMK <--
             onRandomFound(random)
         }
     }

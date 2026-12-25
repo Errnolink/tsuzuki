@@ -1,10 +1,20 @@
 package dev.errnolink.tsuzuki.mangadex
 
+import dev.errnolink.tsuzuki.data.track.TrackerTrouble
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
+import eu.kanade.tachiyomi.network.HttpException
+import eu.kanade.tachiyomi.source.online.all.MangaDex
 import exh.md.handlers.AutoTrackBinder
 import exh.md.handlers.AutoTrackResult
 import exh.md.handlers.AutoTrackTitle
 import exh.md.handlers.AutoTrackTitleInfo
+import exh.md.handlers.mangaDex
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -12,7 +22,9 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import tachiyomi.domain.source.service.SourceManager
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class AutoTrackBinderTest {
 
     private val trackerIds = mapOf("al" to 2L, "mal" to 1L, "kt" to 3L, "mu" to 7L)
@@ -123,7 +135,7 @@ class AutoTrackBinderTest {
     }
 
     @Test
-    fun `dead tracker link reports a permanent failure`() = runTest {
+    fun `dead tracker link counts as no link`() = runTest {
         val harness = Harness(
             title = title,
             info = AutoTrackTitleInfo("safe", links("al" to "https://anilist.co/manga/30005")),
@@ -131,12 +143,12 @@ class AutoTrackBinderTest {
         )
         harness.searchResults["al"] = null
         val result = harness.binder().bind(1L, setOf("al"))
-        assertEquals(AutoTrackResult.Failed(retryable = false), result)
+        assertEquals(AutoTrackResult.NoLink(setOf("al")), result)
         assertTrue(harness.bound.isEmpty())
     }
 
     @Test
-    fun `thrown search failure reports a retryable failure`() = runTest {
+    fun `thrown search failure names the service and why`() = runTest {
         val binder = AutoTrackBinder(
             resolveTitle = { _ -> title },
             viewManga = { AutoTrackTitleInfo("safe", links("al" to "https://anilist.co/manga/30005")) },
@@ -146,6 +158,59 @@ class AutoTrackBinderTest {
             ratings = { setOf("safe", "suggestive") },
             bind = { _, _, _ -> },
         )
-        assertEquals(AutoTrackResult.Failed(retryable = true), binder.bind(1L, setOf("al")))
+        assertEquals(AutoTrackResult.Failed(mapOf("al" to TrackerTrouble.Title)), binder.bind(1L, setOf("al")))
+    }
+
+    @Test
+    fun `a failure is named beside a link and a dead link`() = runTest {
+        val binder = AutoTrackBinder(
+            resolveTitle = { _ -> title },
+            viewManga = { AutoTrackTitleInfo("safe", links("al" to "1", "mal" to "2", "kt" to "3")) },
+            searchById = { key, _ ->
+                when (key) {
+                    "al" -> searchResult(1)
+                    "mal" -> null
+                    else -> throw HttpException(503)
+                }
+            },
+            tracksOf = { emptySet() },
+            trackerIds = trackerIds,
+            ratings = { setOf("safe") },
+            bind = { _, _, _ -> },
+        )
+        assertEquals(
+            AutoTrackResult.Linked(setOf("al"), setOf("mal"), mapOf("kt" to TrackerTrouble.Site)),
+            binder.bind(1L, setOf("al", "mal", "kt")),
+        )
+    }
+
+    @Test
+    fun `a title that MangaDex no longer has is settled and an outage is not`() = runTest {
+        suspend fun answer(code: Int) = AutoTrackBinder(
+            resolveTitle = { _ -> title },
+            viewManga = { throw HttpException(code) },
+            searchById = { _, _ -> null },
+            tracksOf = { emptySet() },
+            trackerIds = trackerIds,
+            ratings = { setOf("safe") },
+            bind = { _, _, _ -> },
+        ).bind(1L, setOf("al"))
+        assertEquals(AutoTrackResult.NoLink(setOf("al")), answer(404))
+        assertEquals(AutoTrackResult.Failed(mapOf("al" to TrackerTrouble.Site), mangaDex = true), answer(503))
+    }
+
+    /** Android starts the jobs in a fresh process, and until the sources are there no title belongs to MangaDex. */
+    @Test
+    fun `a job that starts before the sources waits for them`() = runTest {
+        val mangaDex = mockk<MangaDex>()
+        val ready = MutableStateFlow(false)
+        val sources = mockk<SourceManager> {
+            every { this@mockk.isInitialized } returns ready
+            every { this@mockk.get(any()) } answers { if (ready.value) mangaDex else null }
+        }
+        val found = async { sources.mangaDex(1L) }
+        runCurrent()
+        ready.value = true
+        assertEquals(mangaDex, found.await())
     }
 }

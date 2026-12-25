@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -34,15 +35,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.layout.onSizeChanged
-import tachiyomi.presentation.core.util.collectAsState
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.decode.DataSource
-import coil3.network.NetworkHeaders
-import coil3.network.httpHeaders
 import dev.errnolink.tsuzuki.designsystem.Banner
 import dev.errnolink.tsuzuki.designsystem.CoverArrivalState
 import dev.errnolink.tsuzuki.designsystem.CoverImage
@@ -132,9 +130,7 @@ internal fun MangaDexRemoteCover(
 ) {
     var heroImage by remember(url) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     val canonicalUrl = remember(url) { url?.let { exh.md.utils.MdCoverVariantUtil.normalizeCoverUrl(it) } }
-    val qualityPref = remember { exh.md.MangaDexPreferences().coverQuality() }
-    val quality by qualityPref.collectAsState()
-    val coverQuality = remember(quality) { exh.md.utils.MangaDexCoverQuality.fromValue(quality) }
+    val coverQuality by remember { eu.kanade.tachiyomi.data.coil.MangaCoverFetcher.observeCoverQuality() }.collectAsState()
     var displaySizePx by remember { mutableStateOf<android.util.Size?>(null) }
     val effectiveUrl = remember(canonicalUrl, coverQuality, displaySizePx) {
         canonicalUrl?.let { base ->
@@ -152,11 +148,6 @@ internal fun MangaDexRemoteCover(
         effectiveUrl?.let { target ->
             coil3.request.ImageRequest.Builder(context)
                 .data(target)
-                .apply {
-                    dev.errnolink.tsuzuki.network.MangaDexCoverAgent.userAgentFor(target)?.let { agent ->
-                        httpHeaders(NetworkHeaders.Builder().set("User-Agent", agent).build())
-                    }
-                }
                 .build()
         }
     }

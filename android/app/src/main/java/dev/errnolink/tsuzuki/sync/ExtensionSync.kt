@@ -40,35 +40,91 @@ import uy.kohesive.injekt.api.get
 import java.io.File
 
 object ExtensionSync {
-    private val app: Application by lazy { Injekt.get<Application>() }
-    private val extensionManager: ExtensionManager by lazy { Injekt.get<ExtensionManager>() }
-    private val getExtensionStores: GetExtensionStores by lazy { Injekt.get<GetExtensionStores>() }
-    private val syncPreferences: SyncPreferences by lazy { Injekt.get<SyncPreferences>() }
+    private val app: Application get() = Injekt.get<Application>()
+    private val extensionManager: ExtensionManager get() = Injekt.get<ExtensionManager>()
+    private val getExtensionStores: GetExtensionStores get() = Injekt.get<GetExtensionStores>()
+    private val syncPreferences: SyncPreferences get() = Injekt.get<SyncPreferences>()
     private val httpClient: OkHttpClient by lazy { Injekt.get<NetworkHelper>().client }
     private val api: ExtensionApi by lazy { ExtensionApi() }
 
-    private val preferences: SharedPreferences by lazy {
-        app.getSharedPreferences("extension_sync", Context.MODE_PRIVATE)
-    }
+    private val preferences: SharedPreferences
+        get() = app.getSharedPreferences("extension_sync", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     private val storeLock = Any()
 
     @Serializable
-    private data class StoreState(
+    internal data class StoreState(
         val wantedAt: Map<String, Long> = emptyMap(),
         val tombstones: Map<String, Long> = emptyMap(),
         val fleetWanted: Map<String, BackupWantedExtension> = emptyMap(),
-    )
+    ) {
+        fun afterInstall(pkgName: String, now: Long) = copy(
+            wantedAt = wantedAt + (pkgName to now),
+            tombstones = tombstones - pkgName,
+            fleetWanted = fleetWanted - pkgName,
+        )
+
+        /** An update is not a decision to keep an extension that another device removed. */
+        fun afterUpdate(pkgName: String, now: Long) =
+            if (pkgName in tombstones) this else afterInstall(pkgName, now)
+
+        /** Stamps extensions seen for the first time; one that was removed meanwhile stays removed. */
+        fun withFirstSeen(firstSeen: Map<String, Long>) =
+            copy(wantedAt = firstSeen.filterKeys { it !in tombstones } + wantedAt)
+
+        /**
+         * Takes over what a reconcile resolved. Installs and uninstalls recorded while it ran are
+         * newer than its result and win over it.
+         */
+        fun afterReconcile(
+            resolved: Map<String, ExtensionSyncRules.PkgResolution>,
+            installedBySync: Set<String>,
+            installedBefore: Set<String>,
+        ): StoreState {
+            val wantedAt = wantedAt.toMutableMap()
+            val tombstones = tombstones.toMutableMap()
+            val fleetWanted = fleetWanted.toMutableMap()
+            resolved.forEach { (pkg, resolution) ->
+                when (resolution) {
+                    is ExtensionSyncRules.PkgResolution.Wanted -> {
+                        if ((tombstones[pkg] ?: 0L) > resolution.entry.updatedAt) return@forEach
+                        fleetWanted[pkg] = resolution.entry
+                        tombstones.remove(pkg)
+                        if (pkg in installedBySync) {
+                            wantedAt[pkg] = resolution.entry.updatedAt
+                        } else if (pkg in installedBefore) {
+                            wantedAt[pkg] = maxOf(wantedAt[pkg] ?: 0L, resolution.entry.updatedAt)
+                        }
+                    }
+
+                    is ExtensionSyncRules.PkgResolution.Tombstoned -> {
+                        if ((wantedAt[pkg] ?: 0L) > resolution.deletedAt) return@forEach
+                        tombstones[pkg] = maxOf(tombstones[pkg] ?: 0L, resolution.deletedAt)
+                        fleetWanted.remove(pkg)
+                        wantedAt.remove(pkg)
+                    }
+                }
+            }
+            return StoreState(wantedAt, tombstones, fleetWanted)
+        }
+    }
 
     fun isEnabled(): Boolean = syncPreferences.syncExtensions().get()
 
-    fun launchOnAppStart() {
+    fun hasLocalInstallConsent(prefs: SyncPreferences = syncPreferences): Boolean =
+        prefs.syncExtensions().get() && prefs.syncExtensionInstallConsent().get()
+
+    fun setLocalInstallConsent(granted: Boolean, prefs: SyncPreferences = syncPreferences) {
+        prefs.syncExtensionInstallConsent().set(granted)
+    }
+
+    fun launchReconcile() {
         if (!isEnabled()) return
         scope.launch {
             runCatching { reconcile(null) }
-                .onFailure { logcat(LogPriority.WARN, it) { "App-start wanted-extension reconcile failed" } }
+                .onFailure { logcat(LogPriority.WARN, it) { "Wanted-extension reconcile failed" } }
         }
     }
 
@@ -81,25 +137,64 @@ object ExtensionSync {
         preferences.edit().putString("state", json.encodeToString(StoreState.serializer(), state)).apply()
     }
 
-    suspend fun trustedRepos(): Map<String, String> =
-        getExtensionStores.get().associate { it.indexUrl.lowercase() to it.signingKey }
+    internal fun trustedReposFrom(stores: List<ExtensionStore>): Map<String, String> =
+        stores
+            .filter { it.isTrustedForExtensions }
+            .associate { it.indexUrl.lowercase() to it.signingKey }
 
-    suspend fun buildSection(): BackupWantedExtensions? {
-        val state = synchronized(storeLock) { readStore() }
-        val stores = getExtensionStores.get()
-        val installed = extensionManager.installedExtensionsFlow.value
+    suspend fun trustedRepos(): Map<String, String> = trustedReposFrom(getExtensionStores.get())
+
+    /** The section for a sync. */
+    suspend fun buildSection(): BackupWantedExtensions? = buildSection(forFile = false)
+
+    /**
+     * The section for a backup file: every installed extension, whether or not extensions sync. It only
+     * names them; what a restore does with it is still up to the device that restores.
+     */
+    suspend fun buildFileSection(): BackupWantedExtensions? = buildSection(forFile = true)
+
+    private suspend fun buildSection(forFile: Boolean): BackupWantedExtensions? {
+        val (section, firstSeen) = sectionFrom(
+            state = synchronized(storeLock) { readStore() },
+            installed = extensionManager.installedExtensionsFlow.value,
+            stores = getExtensionStores.get(),
+            syncUninstalls = syncPreferences.syncUninstalls().get(),
+            now = System.currentTimeMillis(),
+            forFile = forFile,
+        )
+        if (firstSeen.isNotEmpty()) {
+            synchronized(storeLock) { writeStore(readStore().withFirstSeen(firstSeen)) }
+        }
+        return section
+    }
+
+    /**
+     * The section to publish, and the time stamps of extensions it lists for the first time.
+     *
+     * With [forFile] it also lists an installed extension that another device removed, or whose store
+     * still waits for approval here.
+     */
+    internal fun sectionFrom(
+        state: StoreState,
+        installed: List<Extension.Installed>,
+        stores: List<ExtensionStore>,
+        syncUninstalls: Boolean,
+        now: Long,
+        forFile: Boolean = false,
+    ): Pair<BackupWantedExtensions?, Map<String, Long>> {
         val installedPkgs = installed.map { it.pkgName }.toSet()
-        val now = System.currentTimeMillis()
-
-        val newWantedAt = state.wantedAt.toMutableMap()
+        val firstSeen = mutableMapOf<String, Long>()
         val wanted =
             installed
                 .asSequence()
                 .filterNot { ExtensionSyncRules.isBuiltIn(it.pkgName) }
+                // Another device removed it and it is still here only because this device keeps
+                // its extensions. Publishing it would undo that removal everywhere.
+                .filterNot { !forFile && it.pkgName in state.tombstones }
                 .mapNotNull { ext ->
-                    val store = storeFor(ext, stores) ?: return@mapNotNull null
+                    val store = storeFor(ext, stores, forFile) ?: return@mapNotNull null
                     val pkg = ext.pkgName
-                    val at = state.wantedAt[pkg] ?: now.also { newWantedAt[pkg] = it }
+                    val at = state.wantedAt[pkg] ?: now.also { firstSeen[pkg] = it }
                     BackupWantedExtension(
                         pkgName = pkg,
                         repoIndexUrl = store.indexUrl,
@@ -116,34 +211,38 @@ object ExtensionSync {
             }
         val allWanted = (wanted + fleetOnly).values.toList()
 
-        if (newWantedAt != state.wantedAt) {
-            synchronized(storeLock) { writeStore(state.copy(wantedAt = newWantedAt)) }
-        }
+        val tombstones = state.tombstones - wanted.keys
 
-        if (allWanted.isEmpty() && state.tombstones.isEmpty()) return null
+        if (allWanted.isEmpty() && tombstones.isEmpty()) return null to firstSeen
         return BackupWantedExtensions(
             wanted = allWanted,
-            tombstones = state.tombstones.map { BackupExtensionTombstone(it.key, it.value) },
-            syncUninstalls = syncPreferences.syncUninstalls().get(),
-        )
+            tombstones = tombstones.map { BackupExtensionTombstone(it.key, it.value) },
+            syncUninstalls = syncUninstalls,
+        ) to firstSeen
     }
 
-    private fun storeFor(extension: Extension.Installed, stores: List<ExtensionStore>): ExtensionStore? {
-        extension.store?.let { return it }
-        return stores.firstOrNull { it.signingKey.equals(extension.signatureHash, ignoreCase = true) }
+    private fun storeFor(
+        extension: Extension.Installed,
+        stores: List<ExtensionStore>,
+        orWaiting: Boolean,
+    ): ExtensionStore? {
+        extension.store?.takeIf { it.isTrustedForExtensions }?.let { return it }
+        val signedBy = stores.filter { it.signingKey.equals(extension.signatureHash, ignoreCase = true) }
+        return signedBy.firstOrNull { it.isTrustedForExtensions }
+            ?: signedBy.firstOrNull { orWaiting && it.hasValidSigningKey }
     }
 
     fun recordInstall(pkgName: String) {
         if (ExtensionSyncRules.isBuiltIn(pkgName)) return
         synchronized(storeLock) {
-            val state = readStore()
-            writeStore(
-                state.copy(
-                    wantedAt = state.wantedAt + (pkgName to System.currentTimeMillis()),
-                    tombstones = state.tombstones - pkgName,
-                    fleetWanted = state.fleetWanted - pkgName,
-                ),
-            )
+            writeStore(readStore().afterInstall(pkgName, System.currentTimeMillis()))
+        }
+    }
+
+    fun recordUpdate(pkgName: String) {
+        if (ExtensionSyncRules.isBuiltIn(pkgName)) return
+        synchronized(storeLock) {
+            writeStore(readStore().afterUpdate(pkgName, System.currentTimeMillis()))
         }
     }
 
@@ -165,101 +264,36 @@ object ExtensionSync {
         if (!isEnabled()) return emptyList()
         return mutex.withLock {
             val local = buildSection() ?: BackupWantedExtensions()
-            val resolved = ExtensionSyncRules.mergeSections(local, remote)
-
             val installed = extensionManager.installedExtensionsFlow.value.associateBy { it.pkgName }
-            val installedForRules = installed.values.associate {
-                it.pkgName to ExtensionSyncRules.InstalledExtension(it.pkgName, it.versionCode)
-            }
-            val trusted = trustedRepos()
-
-            val needsCatalog = resolved.any { (pkg, state) ->
-                state is ExtensionSyncRules.PkgResolution.Wanted &&
-                    pkg !in installed &&
-                    !ExtensionSyncRules.isBuiltIn(pkg)
-            }
-            val available =
-                if (needsCatalog) {
+            val stores = getExtensionStores.get()
+            val (resolved, changes) = reconcileWith(
+                local = local,
+                remote = remote,
+                installed = installed,
+                stores = stores,
+                syncPrefs = syncPreferences,
+                fetchCatalog = {
                     runCatching { api.findExtensions() }.getOrElse {
                         logcat(LogPriority.WARN, it) { "Extension catalog refresh failed" }
                         extensionManager.availableExtensionsFlow.value
                     }
-                } else {
-                    extensionManager.availableExtensionsFlow.value
-                }
-            val catalog = available.associate {
-                it.pkgName to ExtensionSyncRules.CatalogEntry(
-                    storeIndexUrl = it.store.indexUrl,
-                    hasDownloadUrl = it.apkUrl.isNotBlank(),
-                )
-            }
-
-            val planned =
-                ExtensionSyncRules.planChanges(
-                    resolved,
-                    installedForRules,
-                    catalog,
-                    trusted,
-                    remote?.syncUninstalls ?: syncPreferences.syncUninstalls().get(),
-                ).associateBy { it.pkgName }
-
-            val changes = mutableListOf<Change>()
-            val installCandidates = mutableListOf<Extension.Available>()
-
-            resolved.forEach { (pkg, state) ->
-                when (state) {
-                    is ExtensionSyncRules.PkgResolution.Wanted -> {
-                        if (!installed.containsKey(pkg) && !ExtensionSyncRules.isBuiltIn(pkg)) {
-                            val plan = planned[pkg]
-                            if (plan != null) {
-                                changes.add(plan)
-                            } else {
-                                val candidate = available.firstOrNull {
-                                    it.pkgName == pkg &&
-                                        it.store.indexUrl.equals(state.entry.repoIndexUrl, ignoreCase = true)
-                                }
-                                if (candidate != null) {
-                                    installCandidates.add(candidate)
-                                } else {
-                                    changes.add(Change(pkg, Action.SKIPPED, ExtensionSyncRules.REASON_NOT_IN_REPO))
-                                }
-                            }
-                        }
+                },
+                cachedCatalog = { extensionManager.availableExtensionsFlow.value },
+                uninstall = { ext -> extensionManager.uninstallExtension(ext) },
+                installBatch = { candidates ->
+                    val batchChanges = mutableListOf<Change>()
+                    showInstallProgress(candidates.size, 0)
+                    candidates.forEachIndexed { index, availableExt ->
+                        batchChanges.add(installPrivately(availableExt, stores))
+                        showInstallProgress(candidates.size, index + 1)
                     }
-
-                    is ExtensionSyncRules.PkgResolution.Tombstoned -> {
-                        val ext = installed[pkg]
-                        if (ext != null && !ExtensionSyncRules.isBuiltIn(pkg)) {
-                            val plan = planned[pkg]
-                            if (plan != null) {
-                                changes.add(plan)
-                            } else {
-                                changes.add(
-                                    runCatching { extensionManager.uninstallExtension(ext) }
-                                        .fold(
-                                            { Change(pkg, Action.UNINSTALLED) },
-                                            { e ->
-                                                logcat(LogPriority.WARN, e) { "Failed to uninstall tombstoned extension $pkg" }
-                                                Change(pkg, Action.FAILED, e.message)
-                                            },
-                                        ),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (installCandidates.isNotEmpty()) {
-                showInstallProgress(installCandidates.size, 0)
-                installCandidates.forEachIndexed { index, availableExt ->
-                    changes.add(installPrivately(availableExt))
-                    showInstallProgress(installCandidates.size, index + 1)
-                }
-                app.cancelNotification(Notifications.ID_EXTENSION_SYNC)
-            }
+                    app.cancelNotification(Notifications.ID_EXTENSION_SYNC)
+                    batchChanges
+                },
+            )
 
             updateStoreFromResolution(resolved, changes, installed.keys)
+            syncPreferences.extensionsNotInstalled().set(ExtensionSyncRules.notInstalled(resolved, changes))
 
             logcat(LogPriority.INFO) {
                 "Wanted-extension reconcile: " +
@@ -270,46 +304,147 @@ object ExtensionSync {
         }
     }
 
+    internal suspend fun reconcileWith(
+        local: BackupWantedExtensions,
+        remote: BackupWantedExtensions?,
+        installed: Map<String, Extension.Installed>,
+        stores: List<ExtensionStore>,
+        syncPrefs: SyncPreferences,
+        fetchCatalog: suspend () -> List<Extension.Available>,
+        cachedCatalog: () -> List<Extension.Available>,
+        uninstall: suspend (Extension.Installed) -> Unit,
+        installBatch: suspend (List<Extension.Available>) -> List<Change>,
+    ): Pair<Map<String, ExtensionSyncRules.PkgResolution>, List<Change>> {
+        if (!syncPrefs.syncExtensions().get()) {
+            return emptyMap<String, ExtensionSyncRules.PkgResolution>() to emptyList()
+        }
+        val resolved = ExtensionSyncRules.mergeSections(local, remote)
+        val installedForRules = installed.values.associate {
+            it.pkgName to ExtensionSyncRules.InstalledExtension(it.pkgName, it.versionCode)
+        }
+        val trusted = trustedReposFrom(stores)
+        val allowInstalls = hasLocalInstallConsent(syncPrefs)
+        // Always honor this device's explicit local preference; never let remote payload force uninstalls.
+        val allowUninstalls = syncPrefs.syncUninstalls().get()
+
+        val needsCatalog = allowInstalls && resolved.any { (pkg, state) ->
+            state is ExtensionSyncRules.PkgResolution.Wanted &&
+                pkg !in installed &&
+                !ExtensionSyncRules.isBuiltIn(pkg)
+        }
+        val available = if (needsCatalog) fetchCatalog() else cachedCatalog()
+        val catalog = available.associate {
+            it.pkgName to ExtensionSyncRules.CatalogEntry(
+                storeIndexUrl = it.store.indexUrl,
+                hasDownloadUrl = it.apkUrl.isNotBlank(),
+            )
+        }
+
+        val planned =
+            ExtensionSyncRules.planChanges(
+                resolved = resolved,
+                installed = installedForRules,
+                catalog = catalog,
+                trustedRepos = trusted,
+                syncUninstalls = allowUninstalls,
+                allowInstalls = allowInstalls,
+            ).associateBy { it.pkgName }
+
+        val heldTombstones = local.tombstones.associate { it.pkgName to it.deletedAt }
+        val changes = mutableListOf<Change>()
+        val installCandidates = mutableListOf<Extension.Available>()
+
+        resolved.forEach { (pkg, state) ->
+            when (state) {
+                is ExtensionSyncRules.PkgResolution.Wanted -> {
+                    if (!installed.containsKey(pkg) && !ExtensionSyncRules.isBuiltIn(pkg)) {
+                        val plan = planned[pkg]
+                        if (plan != null) {
+                            changes.add(plan)
+                        } else if (!allowInstalls) {
+                            changes.add(Change(pkg, Action.SKIPPED, ExtensionSyncRules.REASON_CONSENT_REQUIRED))
+                        } else {
+                            val candidate = available.firstOrNull {
+                                it.pkgName == pkg &&
+                                    it.store.isTrustedForExtensions &&
+                                    it.store.indexUrl.equals(state.entry.repoIndexUrl, ignoreCase = true)
+                            }
+                            if (candidate != null) {
+                                installCandidates.add(candidate)
+                            } else {
+                                changes.add(Change(pkg, Action.SKIPPED, ExtensionSyncRules.REASON_NOT_IN_REPO))
+                            }
+                        }
+                    }
+                }
+
+                is ExtensionSyncRules.PkgResolution.Tombstoned -> {
+                    val ext = installed[pkg]
+                    if (ext != null && !ExtensionSyncRules.isBuiltIn(pkg)) {
+                        val plan = planned[pkg]
+                        if (plan != null) {
+                            changes.add(plan)
+                        } else if (!allowUninstalls) {
+                            changes.add(Change(pkg, Action.SKIPPED, ExtensionSyncRules.REASON_UNINSTALLS_DISABLED))
+                        } else if (ext.isShared && (heldTombstones[pkg] ?: 0L) >= state.deletedAt) {
+                            // Android asks the user about a shared extension. This removal is already
+                            // known here, so asking again would repeat a dialog the user cancelled.
+                            changes.add(Change(pkg, Action.SKIPPED, ExtensionSyncRules.REASON_UNINSTALL_ALREADY_ASKED))
+                        } else {
+                            changes.add(
+                                runCatching { uninstall(ext) }
+                                    .fold(
+                                        { Change(pkg, Action.UNINSTALLED) },
+                                        { e ->
+                                            logcat(LogPriority.WARN, e) { "Failed to uninstall tombstoned extension $pkg" }
+                                            Change(pkg, Action.FAILED, e.message)
+                                        },
+                                    ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (allowInstalls && installCandidates.isNotEmpty()) {
+            changes.addAll(installBatch(installCandidates))
+        }
+
+        return resolved to changes
+    }
+
     private fun updateStoreFromResolution(
         resolved: Map<String, ExtensionSyncRules.PkgResolution>,
         changes: List<Change>,
         installedBefore: Set<String>,
     ) {
+        val installedBySync = changes.filter { it.action == Action.INSTALLED }.map { it.pkgName }.toSet()
         synchronized(storeLock) {
-            val state = readStore()
-            val wantedAt = state.wantedAt.toMutableMap()
-            val tombstones = state.tombstones.toMutableMap()
-            val fleetWanted = state.fleetWanted.toMutableMap()
-            resolved.forEach { (pkg, resolution) ->
-                when (resolution) {
-                    is ExtensionSyncRules.PkgResolution.Wanted -> {
-                        fleetWanted[pkg] = resolution.entry
-                        tombstones.remove(pkg)
-                        val wasInstalledHere = changes.any { it.pkgName == pkg && it.action == Action.INSTALLED }
-                        val alreadyInstalled = pkg in installedBefore
-                        if (wasInstalledHere) {
-                            wantedAt[pkg] = resolution.entry.updatedAt
-                        } else if (alreadyInstalled) {
-                            wantedAt[pkg] = maxOf(wantedAt[pkg] ?: 0L, resolution.entry.updatedAt)
-                        }
-                    }
-
-                    is ExtensionSyncRules.PkgResolution.Tombstoned -> {
-                        tombstones[pkg] = maxOf(tombstones[pkg] ?: 0L, resolution.deletedAt)
-                        fleetWanted.remove(pkg)
-                        wantedAt.remove(pkg)
-                    }
-                }
-            }
-            writeStore(StoreState(wantedAt, tombstones, fleetWanted))
+            writeStore(readStore().afterReconcile(resolved, installedBySync, installedBefore))
         }
     }
 
-    private suspend fun installPrivately(available: Extension.Available): Change {
-        val tmpFile = File(app.cacheDir, "ext_sync_${available.pkgName}.apk")
+    private suspend fun installPrivately(
+        available: Extension.Available,
+        approvedStores: List<ExtensionStore>,
+    ): Change = installPrivatelyWith(
+        context = app,
+        client = httpClient,
+        available = available,
+        approvedStores = approvedStores,
+    )
+
+    internal suspend fun installPrivatelyWith(
+        context: Context,
+        client: OkHttpClient,
+        available: Extension.Available,
+        approvedStores: List<ExtensionStore>,
+    ): Change {
+        val tmpFile = File(context.cacheDir, "ext_sync_${available.pkgName}.apk")
         return try {
             val request = Request.Builder().url(available.apkUrl).build()
-            httpClient.newCall(request).await().use { response ->
+            client.newCall(request).await().use { response ->
                 if (!response.isSuccessful) {
                     return Change(available.pkgName, Action.FAILED, "HTTP ${response.code}")
                 }
@@ -317,7 +452,16 @@ object ExtensionSync {
                     tmpFile.outputStream().use { input.copyTo(it) }
                 }
             }
-            if (ExtensionLoader.installPrivateExtensionFile(app, tmpFile)) {
+            if (
+                ExtensionLoader.installPrivateExtensionFile(
+                    context = context,
+                    file = tmpFile,
+                    expectedPkgName = available.pkgName,
+                    expectedSigningKey = available.store.signingKey,
+                    expectedStoreIndexUrl = available.store.indexUrl,
+                    approvedStores = approvedStores,
+                )
+            ) {
                 Change(available.pkgName, Action.INSTALLED)
             } else {
                 Change(available.pkgName, Action.FAILED, ExtensionSyncRules.REASON_INSTALL_FAILED)

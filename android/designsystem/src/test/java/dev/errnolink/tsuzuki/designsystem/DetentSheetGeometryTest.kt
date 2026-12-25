@@ -31,9 +31,9 @@ class DetentSheetGeometryTest {
     }
 
     @Test
-    fun `a confirm sheet never opens taller than 40 percent and cannot reach full`() {
+    fun `a confirm sheet grows with its text so its answers stay in view, and cannot reach full`() {
         val heights = DetentSheetGeometry.sheetHeights(SheetKind.Confirm, contentPx = 3000f, viewportPx = viewport, keyboardVisible = false)
-        assertEquals(800f, heights.openHeightPx)
+        assertEquals(1800f, heights.openHeightPx)
         assertFalse(heights.draggableToFull)
     }
 
@@ -162,5 +162,14 @@ class DetentSheetGeometryTest {
     fun `a degenerate or unknown rest offset gives no scrim`() {
         assertEquals(0f, DetentSheetGeometry.scrimReveal(offsetPx = 0f, restPx = Float.NaN, viewportPx = viewport))
         assertEquals(0f, DetentSheetGeometry.scrimReveal(offsetPx = 1000f, restPx = viewport, viewportPx = viewport))
+    }
+
+    @Test
+    fun `dismiss expands minimized navigation once reveal crosses halfway`() {
+        assertFalse(DetentSheetGeometry.shouldExpandNavOnDismiss(dismissing = false, scrimReveal = 0.2f, navMinimized = true, alreadyExpanded = false))
+        assertFalse(DetentSheetGeometry.shouldExpandNavOnDismiss(dismissing = true, scrimReveal = 0.5f, navMinimized = true, alreadyExpanded = false))
+        assertFalse(DetentSheetGeometry.shouldExpandNavOnDismiss(dismissing = true, scrimReveal = 0.49f, navMinimized = false, alreadyExpanded = false))
+        assertFalse(DetentSheetGeometry.shouldExpandNavOnDismiss(dismissing = true, scrimReveal = 0.49f, navMinimized = true, alreadyExpanded = true))
+        assertTrue(DetentSheetGeometry.shouldExpandNavOnDismiss(dismissing = true, scrimReveal = 0.49f, navMinimized = true, alreadyExpanded = false))
     }
 }

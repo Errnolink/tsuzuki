@@ -44,10 +44,6 @@
         <item quantity="one">Për %d hyrje</item>
         <item quantity="other">Për %d hyrjet</item>
     </plurals>
-    <plurals name="num_trackers">
-        <item quantity="one">%d gjurmues</item>
-        <item quantity="other">%d gjurmuesit</item>
-    </plurals>
     <plurals name="manga_num_chapters">
         <item quantity="one">%1$s kapitull</item>
         <item quantity="other">%1$s kapituj</item>

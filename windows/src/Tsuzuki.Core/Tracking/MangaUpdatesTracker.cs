@@ -2,11 +2,15 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Tsuzuki.Core.Proto;
+using Tsuzuki.Core.Sources;
 
 namespace Tsuzuki.Core.Tracking;
 
-public sealed class MangaUpdatesTracker(HttpClient http, ITrackerCredentials credentials) : ITracker
+public sealed class MangaUpdatesTracker(HttpClient client, ITrackerCredentials credentials, TimeProvider? clock = null) : IPasswordTracker, ITrackerByIdLookup
 {
+    // Search: about 2 requests a second per client. The site publishes no number for the rest, so everything keeps to this one.
+    // "Acceptable Use Policy" in https://api.mangaupdates.com/openapi.yaml, read 25 December 2026.
+    private readonly TrackerHttp http = new(client, new SitePace("MangaUpdates", PaceRule.InAny(TimeSpan.FromSeconds(1), requests: 2, background: 1), clock), clock ?? TimeProvider.System);
     private const string BaseUrl = "https://api.mangaupdates.com/v1";
     public const int Reading = 0;
     public const int Wish = 1;
@@ -33,7 +37,10 @@ public sealed class MangaUpdatesTracker(HttpClient http, ITrackerCredentials cre
 
     public async Task LoginAsync(string username, string password, CancellationToken ct = default)
     {
-        using var response = await http.PutAsJsonAsync(BaseUrl + "/account/login", new JsonObject { ["username"] = username, ["password"] = password }, ct).ConfigureAwait(false);
+        using var response = await http.SendAsync(() => new HttpRequestMessage(HttpMethod.Put, BaseUrl + "/account/login")
+        {
+            Content = JsonContent.Create(new JsonObject { ["username"] = username, ["password"] = password }),
+        }, ct).ConfigureAwait(false);
         var body = await response.Content.ReadFromJsonAsync<JsonObject>(ct).ConfigureAwait(false);
         var token = body?["context"]?["session_token"]?.GetValue<string>();
         if (!response.IsSuccessStatusCode || string.IsNullOrEmpty(token))
@@ -48,7 +55,7 @@ public sealed class MangaUpdatesTracker(HttpClient http, ITrackerCredentials cre
     public async Task<IReadOnlyList<TrackSearchResult>> SearchAsync(string query, CancellationToken ct = default)
     {
         var body = new JsonObject { ["search"] = query, ["filter_types"] = new JsonArray("drama cd", "novel") };
-        using var response = await http.PostAsJsonAsync(BaseUrl + "/series/search", body, ct).ConfigureAwait(false);
+        using var response = await http.SendAsync(() => new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/series/search") { Content = JsonContent.Create(body) }, ct).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         var json = await response.Content.ReadFromJsonAsync<JsonObject>(ct).ConfigureAwait(false);
         var results = new List<TrackSearchResult>();
@@ -69,32 +76,64 @@ public sealed class MangaUpdatesTracker(HttpClient http, ITrackerCredentials cre
         return results;
     }
 
+    public async Task<TrackSearchResult?> FindByIdAsync(string externalId, CancellationToken ct = default)
+    {
+        var id = externalId.Trim();
+        if (id.Length == 0)
+        {
+            return null;
+        }
+        if (!id.All(char.IsAsciiDigit))
+        {
+            id = TrackerLinks.FromBase36(id).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        using var response = await http.SendAsync(() => Authorized(HttpMethod.Get, "/series/" + Uri.EscapeDataString(id), null), ct).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+        response.EnsureSuccessStatusCode();
+        var json = await response.Content.ReadFromJsonAsync<JsonObject>(ct).ConfigureAwait(false);
+        var seriesId = json?["series_id"]?.GetValue<long>();
+        if (seriesId is null or 0)
+        {
+            return null;
+        }
+        return new TrackSearchResult(
+            seriesId.Value,
+            json["title"]?.GetValue<string>() ?? string.Empty,
+            json["url"]?.GetValue<string>(),
+            json["image"]?["url"]?["original"]?.GetValue<string>(),
+            0,
+            json["description"]?.GetValue<string>());
+    }
+
     public async Task<BackupTracking> BindAsync(TrackSearchResult result, CancellationToken ct = default)
     {
         var track = new BackupTracking { SyncId = Id, MediaId = result.RemoteId, Title = result.Title, TrackingUrl = result.Url ?? string.Empty, Status = Wish };
-        try
+        if (await RefreshAsync(track, ct).ConfigureAwait(false) is { } listed)
         {
-            return await RefreshAsync(track, ct).ConfigureAwait(false);
+            return listed;
         }
-        catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.NotFound)
-        {
-            var body = new JsonArray(new JsonObject { ["series"] = new JsonObject { ["id"] = result.RemoteId }, ["list_id"] = Wish });
-            using var request = Authorized(HttpMethod.Post, "/lists/series", body);
-            using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
-            return track;
-        }
+        var body = new JsonArray(new JsonObject { ["series"] = new JsonObject { ["id"] = result.RemoteId }, ["list_id"] = Wish });
+        using var response = await http.SendAsync(() => Authorized(HttpMethod.Post, "/lists/series", body), ct).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        return track;
     }
 
-    public async Task<BackupTracking> RefreshAsync(BackupTracking track, CancellationToken ct = default)
+    public async Task<BackupTracking?> RefreshAsync(BackupTracking track, CancellationToken ct = default)
     {
-        using var request = Authorized(HttpMethod.Get, $"/lists/series/{RemoteId(track)}", null);
-        using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
+        using var response = await http.SendAsync(() => Authorized(HttpMethod.Get, $"/lists/series/{TrackerIds.RemoteId(track)}", null), ct).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
         response.EnsureSuccessStatusCode();
         var json = await response.Content.ReadFromJsonAsync<JsonObject>(ct).ConfigureAwait(false);
         var copy = track.Clone();
         copy.Status = json?["list_id"]?.GetValue<int>() ?? copy.Status;
-        copy.LastChapterRead = json?["status"]?["chapter"]?.GetValue<int>() ?? (int)copy.LastChapterRead;
+        copy.LastChapterRead = json?["status"]?["chapter"]?.GetValue<int>() ?? 0;
+        copy.Score = 0;
         if (json?["series"]?["title"]?.GetValue<string>() is { Length: > 0 } title)
         {
             copy.Title = title;
@@ -106,22 +145,18 @@ public sealed class MangaUpdatesTracker(HttpClient http, ITrackerCredentials cre
     {
         var body = new JsonArray(new JsonObject
         {
-            ["series"] = new JsonObject { ["id"] = RemoteId(track) },
+            ["series"] = new JsonObject { ["id"] = TrackerIds.RemoteId(track) },
             ["list_id"] = track.Status,
             ["status"] = new JsonObject { ["chapter"] = (int)track.LastChapterRead },
         });
-        using var request = Authorized(HttpMethod.Post, "/lists/series/update", body);
-        using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
+        using var response = await http.SendAsync(() => Authorized(HttpMethod.Post, "/lists/series/update", body), ct).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         if (track.Score > 0)
         {
-            using var rating = Authorized(HttpMethod.Put, $"/series/{RemoteId(track)}/rating", new JsonObject { ["rating"] = track.Score });
-            using var rated = await http.SendAsync(rating, ct).ConfigureAwait(false);
+            using var rated = await http.SendAsync(() => Authorized(HttpMethod.Put, $"/series/{TrackerIds.RemoteId(track)}/rating", new JsonObject { ["rating"] = track.Score }), ct).ConfigureAwait(false);
             rated.EnsureSuccessStatusCode();
         }
     }
-
-    private static long RemoteId(BackupTracking track) => track.MediaId != 0 ? track.MediaId : track.MediaIdInt;
 
     private HttpRequestMessage Authorized(HttpMethod method, string path, JsonNode? body)
     {

@@ -10,6 +10,7 @@ import tachiyomi.domain.history.model.HistoryUpdate
 import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.history.repository.HistoryRepository
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.merge.MergeUseSwitch
 
 class HistoryRepositoryImpl(
     private val handler: DatabaseHandler,
@@ -24,17 +25,29 @@ class HistoryRepositoryImpl(
         // KMK <--
     ): Flow<List<HistoryWithRelations>> {
         return handler.subscribeToList {
-            historyViewQueries.history(
-                // KMK -->
-                Manga.CHAPTER_SHOW_NOT_BOOKMARKED,
-                Manga.CHAPTER_SHOW_BOOKMARKED,
-                unfinishedManga?.toLong(),
-                unfinishedChapter,
-                nonLibraryEntries,
-                // KMK <--
-                query,
-                HistoryMapper::mapHistoryWithRelations,
-            )
+            if (MergeUseSwitch.enabled) {
+                merge_libraryQueries.historyConverted(
+                    Manga.CHAPTER_SHOW_NOT_BOOKMARKED,
+                    Manga.CHAPTER_SHOW_BOOKMARKED,
+                    unfinishedManga?.toLong(),
+                    unfinishedChapter,
+                    nonLibraryEntries,
+                    query,
+                    HistoryMapper::mapHistoryWithRelations,
+                )
+            } else {
+                historyViewQueries.history(
+                    // KMK -->
+                    Manga.CHAPTER_SHOW_NOT_BOOKMARKED,
+                    Manga.CHAPTER_SHOW_BOOKMARKED,
+                    unfinishedManga?.toLong(),
+                    unfinishedChapter,
+                    nonLibraryEntries,
+                    // KMK <--
+                    query,
+                    HistoryMapper::mapHistoryWithRelations,
+                )
+            }
         }
     }
 
@@ -46,47 +59,85 @@ class HistoryRepositoryImpl(
         limit: Long,
     ): Flow<List<HistoryWithRelations>> {
         return handler.subscribeToList {
-            historyViewQueries.getRecentHistory(
-                Manga.CHAPTER_SHOW_NOT_BOOKMARKED,
-                Manga.CHAPTER_SHOW_BOOKMARKED,
-                unfinishedManga?.toLong(),
-                unfinishedChapter,
-                nonLibraryEntries,
-                query,
-                limit,
-                HistoryMapper::mapHistoryWithRelations,
-            )
+            if (MergeUseSwitch.enabled) {
+                merge_libraryQueries.getRecentHistoryConverted(
+                    Manga.CHAPTER_SHOW_NOT_BOOKMARKED,
+                    Manga.CHAPTER_SHOW_BOOKMARKED,
+                    unfinishedManga?.toLong(),
+                    unfinishedChapter,
+                    nonLibraryEntries,
+                    query,
+                    limit,
+                    HistoryMapper::mapHistoryWithRelations,
+                )
+            } else {
+                historyViewQueries.getRecentHistory(
+                    Manga.CHAPTER_SHOW_NOT_BOOKMARKED,
+                    Manga.CHAPTER_SHOW_BOOKMARKED,
+                    unfinishedManga?.toLong(),
+                    unfinishedChapter,
+                    nonLibraryEntries,
+                    query,
+                    limit,
+                    HistoryMapper::mapHistoryWithRelations,
+                )
+            }
         }
     }
 
     override fun getLatestHistoryByMangaIds(mangaIds: Collection<Long>): Flow<List<HistoryWithRelations>> {
         return handler.subscribeToList {
-            historyViewQueries.getLatestHistoryByMangaIds(
-                Manga.CHAPTER_SHOW_NOT_BOOKMARKED,
-                Manga.CHAPTER_SHOW_BOOKMARKED,
-                mangaIds,
-                HistoryMapper::mapHistoryWithRelations,
-            )
+            if (MergeUseSwitch.enabled) {
+                merge_libraryQueries.getLatestHistoryByMangaIdsConverted(
+                    Manga.CHAPTER_SHOW_NOT_BOOKMARKED,
+                    Manga.CHAPTER_SHOW_BOOKMARKED,
+                    mangaIds,
+                    HistoryMapper::mapHistoryWithRelations,
+                )
+            } else {
+                historyViewQueries.getLatestHistoryByMangaIds(
+                    Manga.CHAPTER_SHOW_NOT_BOOKMARKED,
+                    Manga.CHAPTER_SHOW_BOOKMARKED,
+                    mangaIds,
+                    HistoryMapper::mapHistoryWithRelations,
+                )
+            }
         }
     }
 
     override fun subscribeToLastHistory(): Flow<HistoryWithRelations?> {
         return handler.subscribeToOneOrNull {
-            historyViewQueries.getLatestHistory(
-                Manga.CHAPTER_SHOW_NOT_BOOKMARKED,
-                Manga.CHAPTER_SHOW_BOOKMARKED,
-                HistoryMapper::mapHistoryWithRelations,
-            )
+            if (MergeUseSwitch.enabled) {
+                merge_libraryQueries.getLatestHistoryConverted(
+                    Manga.CHAPTER_SHOW_NOT_BOOKMARKED,
+                    Manga.CHAPTER_SHOW_BOOKMARKED,
+                    HistoryMapper::mapHistoryWithRelations,
+                )
+            } else {
+                historyViewQueries.getLatestHistory(
+                    Manga.CHAPTER_SHOW_NOT_BOOKMARKED,
+                    Manga.CHAPTER_SHOW_BOOKMARKED,
+                    HistoryMapper::mapHistoryWithRelations,
+                )
+            }
         }
     }
 
     override suspend fun getLastHistory(): HistoryWithRelations? {
         return handler.awaitOneOrNull {
-            historyViewQueries.getLatestHistory(
-                Manga.CHAPTER_SHOW_NOT_BOOKMARKED,
-                Manga.CHAPTER_SHOW_BOOKMARKED,
-                HistoryMapper::mapHistoryWithRelations,
-            )
+            if (MergeUseSwitch.enabled) {
+                merge_libraryQueries.getLatestHistoryConverted(
+                    Manga.CHAPTER_SHOW_NOT_BOOKMARKED,
+                    Manga.CHAPTER_SHOW_BOOKMARKED,
+                    HistoryMapper::mapHistoryWithRelations,
+                )
+            } else {
+                historyViewQueries.getLatestHistory(
+                    Manga.CHAPTER_SHOW_NOT_BOOKMARKED,
+                    Manga.CHAPTER_SHOW_BOOKMARKED,
+                    HistoryMapper::mapHistoryWithRelations,
+                )
+            }
         }
     }
 

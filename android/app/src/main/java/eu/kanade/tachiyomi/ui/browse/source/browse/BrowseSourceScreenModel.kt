@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.browse.source.browse
 
+import android.app.Application
 import android.content.res.Configuration
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.runtime.Immutable
@@ -15,6 +16,7 @@ import androidx.paging.map
 import cafe.adriel.voyager.core.model.StateScreenModel
 import cafe.adriel.voyager.core.model.screenModelScope
 import dev.icerock.moko.resources.StringResource
+import dev.errnolink.tsuzuki.data.listing.stateWhileShown
 import eu.kanade.core.preference.asState
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.source.interactor.GetExhSavedSearch
@@ -23,22 +25,29 @@ import eu.kanade.domain.source.interactor.ToggleIncognito
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.domain.track.interactor.AddTracks
 import eu.kanade.domain.ui.UiPreferences
+import eu.kanade.presentation.util.formattedMessage
 import eu.kanade.presentation.util.ioCoroutineScope
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.extension.ExtensionManager
+import eu.kanade.tachiyomi.source.getFilterListOrEmpty
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.online.MetadataSource
 import eu.kanade.tachiyomi.source.online.all.MangaDex
 import eu.kanade.tachiyomi.util.removeCovers
+import eu.kanade.tachiyomi.util.system.toast
+import exh.log.xLogE
 import exh.metadata.metadata.RaisedSearchMetadata
 
 import exh.source.LOCAL_SOURCE_PACKAGE
+import exh.source.EH_PACKAGE
+import exh.source.isEhBasedSource
 import exh.source.getMainSource
 
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -147,12 +156,12 @@ open class BrowseSourceScreenModel(
 
             if (listing is Listing.Search) {
                 query = listing.query
-                listing = Listing.Search(query, source.getFilterList())
+                listing = Listing.Search(query, /* KMK --> */ source.getFilterListOrEmpty() /* KMK <-- */)
             }
 
             it.copy(
                 listing = listing,
-                filters = source.getFilterList(),
+                filters = /* KMK --> */ source.getFilterListOrEmpty() /* KMK <-- */,
                 toolbarQuery = query,
             )
         }
@@ -188,7 +197,7 @@ open class BrowseSourceScreenModel(
             }
         }
 
-        getExhSavedSearch.subscribe(source.id, source::getFilterList)
+        getExhSavedSearch.subscribe(source.id, /* KMK --> */ source::getFilterListOrEmpty /* KMK <-- */)
             .map { it.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, EXHSavedSearch::name)) }
             .onEach { savedSearches ->
                 mutableState.update { it.copy(savedSearches = savedSearches.toImmutableList()) }
@@ -211,6 +220,9 @@ open class BrowseSourceScreenModel(
         val packageName = when {
             source is StubSource -> null
             source.isLocal() -> LOCAL_SOURCE_PACKAGE
+            // SY -->
+            source.isEhBasedSource() -> EH_PACKAGE
+            // SY <--
             else -> extensionManager.getExtensionPackage(sourceId)
         }
         packageName?.let {
@@ -231,14 +243,17 @@ open class BrowseSourceScreenModel(
                 createSourcePagingSource(listing.query ?: "", listing.filters)
                 // SY <--
             }.flow.map { pagingData ->
-                pagingData.map { (manga, metadata) ->
-                    getManga.subscribe(manga.url, manga.source)
-                        .map { it ?: manga }
-                        // SY -->
-                        .combineMetadata(metadata)
-                        // SY <--
-                        .stateIn(ioCoroutineScope)
-                }
+                val seenIds = java.util.Collections.synchronizedSet(HashSet<Long>())
+                pagingData
+                    .filter { (manga, _) -> manga.id <= 0L || seenIds.add(manga.id) }
+                    .map { (manga, metadata) ->
+                        getManga.subscribe(manga.url, manga.source)
+                            .map { it ?: manga }
+                            // SY -->
+                            .combineMetadata(metadata)
+                            // SY <--
+                            .stateWhileShown(ioCoroutineScope)
+                    }
                     .filter { !hideInLibraryItems || !it.value.first.favorite }
             }
                 .cachedIn(ioCoroutineScope)
@@ -273,7 +288,7 @@ open class BrowseSourceScreenModel(
 
     fun resetFilters() {
         // KMK -->
-        setFilters(source.getFilterList())
+        setFilters(source.getFilterListOrEmpty())
         reloadSavedSearches()
         // KMK <--
     }
@@ -305,7 +320,7 @@ open class BrowseSourceScreenModel(
         }
         // SY <--
         val input = state.value.listing as? Listing.Search
-            ?: Listing.Search(query = null, filters = source.getFilterList())
+            ?: Listing.Search(query = null, filters = /* KMK --> */ source.getFilterListOrEmpty() /* KMK <-- */)
 
         mutableState.update {
             it.copy(
@@ -322,7 +337,7 @@ open class BrowseSourceScreenModel(
     }
 
     fun searchGenre(genreName: String) {
-        val defaultFilters = source.getFilterList()
+        val defaultFilters = /* KMK --> */ source.getFilterListOrEmpty() /* KMK <-- */
         var genreExists = false
 
         filter@ for (sourceFilter in defaultFilters) {
@@ -544,7 +559,7 @@ open class BrowseSourceScreenModel(
     // KMK -->
     private fun reloadSavedSearches() {
         screenModelScope.launchIO {
-            getExhSavedSearch.await(source.id, source::getFilterList)
+            getExhSavedSearch.await(source.id, source::getFilterListOrEmpty)
                 .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, EXHSavedSearch::name))
                 .let { savedSearches ->
                     mutableState.update { it.copy(savedSearches = savedSearches.toImmutableList()) }
@@ -574,7 +589,7 @@ open class BrowseSourceScreenModel(
         // KMK <--
         screenModelScope.launchIO {
             // KMK -->
-            val search = getExhSavedSearch.awaitOne(loadedSearch.id, source::getFilterList) ?: loadedSearch
+            val search = getExhSavedSearch.awaitOne(loadedSearch.id, source::getFilterListOrEmpty) ?: loadedSearch
             // KMK <--
 
             if (search.filterList == null && state.value.filters.isNotEmpty()) {
@@ -584,12 +599,13 @@ open class BrowseSourceScreenModel(
                 return@launchIO
             }
 
-            val allDefault = search.filterList != null && search.filterList == source.getFilterList()
+            val allDefault = search.filterList != null &&
+                search.filterList == /* KMK --> */ source.getFilterListOrEmpty() /* KMK <-- */
             setDialog(null)
 
             val filters = search.filterList
                 ?.takeUnless { allDefault }
-                ?: source.getFilterList()
+                ?: /* KMK --> */ source.getFilterListOrEmpty() /* KMK <-- */
 
             mutableState.update {
                 it.copy(
@@ -620,7 +636,9 @@ open class BrowseSourceScreenModel(
             val query = state.value.toolbarQuery?.takeUnless {
                 it.isBlank() || it == GetRemoteManga.QUERY_POPULAR || it == GetRemoteManga.QUERY_LATEST
             }?.trim()
-            val filterList = state.value.filters.ifEmpty { source.getFilterList() }
+            val filterList = state.value.filters.ifEmpty {
+                /* KMK --> */ source.getFilterListOrEmpty() /* KMK <-- */
+            }
             insertSavedSearch.await(
                 SavedSearch(
                     id = -1,
@@ -643,8 +661,21 @@ open class BrowseSourceScreenModel(
 
     fun onMangaDexRandom(onRandomFound: (String) -> Unit) {
         screenModelScope.launchIO {
-            val random = source.getMainSource<MangaDex>()?.fetchRandomMangaUrl()
-                ?: return@launchIO
+            // KMK -->
+            // Nothing caught a failure here (offline, an error from MangaDex, an Error from the extension), which
+            // crashed the app
+            val random = try {
+                source.getMainSource<MangaDex>()?.fetchRandomMangaUrl()
+            } catch (e: Throwable) {
+                // Rethrows only this coroutine's own cancellation: a CancellationException from the extension (its
+                // own timeout) is a failure like any other
+                ensureActive()
+                this@BrowseSourceScreenModel.xLogE("Failed to get a random title from ${source.name}", e)
+                val context = Injekt.get<Application>()
+                withUIContext { context.toast(with(context) { e.formattedMessage }) }
+                null
+            } ?: return@launchIO
+            // KMK <--
             onRandomFound(random)
         }
     }

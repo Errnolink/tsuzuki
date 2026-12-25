@@ -149,13 +149,12 @@ class TsuzukiClearDatabaseScreen : Screen() {
                     } else {
                         item(key = "clear-db-list") {
                             InsetGroupedList {
-                                s.items.forEachIndexed { index, sourceWithCount ->
+                                s.items.forEach { sourceWithCount ->
                                     ClearDatabaseItem(
                                         source = sourceWithCount.source,
                                         count = sourceWithCount.count,
                                         isSelected = s.selection.contains(sourceWithCount.id),
                                         onClickSelect = { model.toggleSelection(sourceWithCount.source) },
-                                        divider = index < s.items.lastIndex,
                                     )
                                 }
                             }
@@ -172,12 +171,10 @@ class TsuzukiClearDatabaseScreen : Screen() {
         count: Long,
         isSelected: Boolean,
         onClickSelect: () -> Unit,
-        divider: Boolean,
     ) {
         GroupedRow(
             title = source.visualName,
             subtitle = stringResource(MR.strings.clear_database_source_item_count, count),
-            divider = divider,
             leading = { SourceIcon(source = source) },
             trailing = {
                 SelectionMark(selected = isSelected)
@@ -208,7 +205,11 @@ private class ClearDatabaseScreenModel : StateScreenModel<ClearDatabaseScreenMod
 
     suspend fun removeMangaBySourceId(keepReadManga: Boolean) = withNonCancellableContext {
         val state = state.value as? State.Ready ?: return@withNonCancellableContext
-        database.mangasQueries.deleteNonLibraryManga(state.selection, keepReadManga.toLong())
+        if (dev.errnolink.tsuzuki.data.merge.use.isMergeUseEnabled()) {
+            database.merge_libraryQueries.deleteNonLibraryMangaConverted(state.selection, keepReadManga.toLong())
+        } else {
+            database.mangasQueries.deleteNonLibraryManga(state.selection, keepReadManga.toLong())
+        }
         database.historyQueries.removeResettedHistory()
     }
 

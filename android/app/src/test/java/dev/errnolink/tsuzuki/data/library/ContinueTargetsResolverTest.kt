@@ -5,6 +5,7 @@ import eu.kanade.domain.base.BasePreferences
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.util.chapter.getNextUnread
+import exh.source.EXH_SOURCE_ID
 import exh.source.MERGED_SOURCE_ID
 import io.mockk.coEvery
 import io.mockk.every
@@ -435,5 +436,26 @@ class ContinueTargetsResolverTest {
         org.junit.jupiter.api.Assertions.assertNotNull(target)
         assertEquals(chapterId, target!!.chapterId)
         assertEquals(0L, target.lastPageRead)
+    }
+
+    @Test
+    fun `a gallery goes on with its newest version, whatever its order, and ends once that is read`() = runTest {
+        val galleries = listOf(
+            insertManga(Manga.CHAPTER_SORTING_SOURCE, "newest-first", EXH_SOURCE_ID),
+            insertManga(Manga.CHAPTER_SORTING_SOURCE or Manga.CHAPTER_SORT_ASC, "oldest-first", EXH_SOURCE_ID),
+            insertManga(Manga.CHAPTER_SORTING_ALPHABET, "by-name", EXH_SOURCE_ID),
+        )
+        val read = insertManga(Manga.CHAPTER_SORTING_SOURCE, "newest-is-read", EXH_SOURCE_ID)
+        val newest = galleries.associate { gallery ->
+            insertChapter(gallery, 2, name = "v1: Quiet Harbour")
+            insertChapter(gallery, 1, name = "v9: Quiet Harbour")
+            gallery.id to insertChapter(gallery, 0, name = "v10: Quiet Harbour").id
+        }
+        insertChapter(read, 1)
+        insertChapter(read, 0, read = true)
+
+        assertBothPathsAgree(galleries + read)
+        val targets = resolver.resolve((galleries + read).map { ContinueTargetsResolver.Candidate(it.id, it) })
+        assertEquals(newest, targets.mapValues { it.value.chapterId })
     }
 }

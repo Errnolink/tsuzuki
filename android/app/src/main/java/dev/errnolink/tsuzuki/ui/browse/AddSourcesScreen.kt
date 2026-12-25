@@ -13,9 +13,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -50,7 +53,6 @@ import dev.errnolink.tsuzuki.designsystem.Search
 import dev.errnolink.tsuzuki.designsystem.SearchField
 import dev.errnolink.tsuzuki.designsystem.SectionHeader
 import dev.errnolink.tsuzuki.designsystem.Shield
-import dev.errnolink.tsuzuki.designsystem.TsuzukiCorners
 import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
@@ -76,7 +78,6 @@ import eu.kanade.tachiyomi.ui.browse.extension.details.ExtensionDetailsScreen
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import eu.kanade.tachiyomi.util.system.launchRequestPackageInstallsPermission
 import tachiyomi.i18n.MR
-import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.i18n.stringResource
 
 internal enum class AddSourcesRowActionKind {
@@ -207,12 +208,6 @@ class AddSourcesScreen : Screen() {
             filterAddSourcesGroups(state.items, selectedLangCode)
         }
 
-        val hasNoAvailableHeader = remember(state.items) {
-            state.items.keys.any {
-                it is ExtensionUiModel.Header.Resource && it.textRes == KMR.strings.extensions_page_more
-            }
-        }
-
         val emptyKind = remember(
             state.isLoading,
             updateItems.size,
@@ -236,14 +231,21 @@ class AddSourcesScreen : Screen() {
             navigateUp = navigator::pop,
             actions = listOf(
                 ShellTopAction("Filter", TsuzukiIcons.ListFilter, { navigator.push(ExtensionFilterScreen()) }),
+                ShellTopAction("Repositories", TsuzukiIcons.Shield, { navigator.push(ExtensionStoresScreen()) }),
             ),
         ) { paddingValues ->
+            val listState = rememberLazyListState()
             ShellRefresh(
-                refreshing = state.isRefreshing,
-                enabled = !state.isLoading,
+                load = state.pullLoad(),
+                words = extensionWords(),
+                list = listState,
                 onRefresh = screenModel::findAvailableExtensions,
+                onCancel = screenModel::cancelRefresh,
+                enabled = !state.isLoading,
+                top = paddingValues.calculateTopPadding() - 8.dp,
             ) {
                 LazyColumn(
+                    state = listState,
                     flingBehavior = tsuzukiFlingBehavior(),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = paddingValues,
@@ -309,7 +311,7 @@ class AddSourcesScreen : Screen() {
                         item(key = "extensions-empty-repos") {
                             ShellEmpty(
                                 title = "No extension repositories",
-                                description = "Add an extension repository to discover and install sources.",
+                                description = "No repository added · Add one to install more sources.",
                                 icon = TsuzukiIcons.Shield,
                             ) {
                                 PillButton(
@@ -354,46 +356,34 @@ class AddSourcesScreen : Screen() {
                                     actionMinHeight = null,
                                 )
                             }
-                            item(key = "updates-group") {
-                                Column(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 20.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(TsuzukiTheme.colors.grouped),
-                                ) {
-                                    updateItems.forEachIndexed { idx, item ->
-                                        val ext = item.extension as? Extension.Installed
-                                        val actionKind = resolveAddSourcesRowAction(item.extension, item.installStep)
-                                        ExtensionActionRow(
-                                            extension = item.extension,
-                                            installStep = item.installStep,
-                                            actionKind = actionKind,
-                                            onRowClick = {
-                                                if (ext != null) {
-                                                    navigator.push(ExtensionDetailsScreen(ext.pkgName))
+                            val keys = extensionRowKeys("update", updateItems)
+                            itemsIndexed(
+                                items = updateItems,
+                                key = { idx, _ -> keys[idx] },
+                                contentType = { _, _ -> "extension" },
+                            ) { idx, item ->
+                                GroupedExtensionRow(first = idx == 0, last = idx == updateItems.lastIndex) {
+                                    val ext = item.extension as? Extension.Installed
+                                    val actionKind = resolveAddSourcesRowAction(item.extension, item.installStep)
+                                    ExtensionActionRow(
+                                        extension = item.extension,
+                                        installStep = item.installStep,
+                                        actionKind = actionKind,
+                                        onRowClick = {
+                                            if (ext != null) {
+                                                navigator.push(ExtensionDetailsScreen(ext.pkgName))
+                                            }
+                                        },
+                                        onActionClick = {
+                                            if (ext != null) {
+                                                if (actionKind == AddSourcesRowActionKind.CANCEL) {
+                                                    screenModel.cancelInstallUpdateExtension(ext)
+                                                } else {
+                                                    screenModel.updateExtension(ext)
                                                 }
-                                            },
-                                            onActionClick = {
-                                                if (ext != null) {
-                                                    if (actionKind == AddSourcesRowActionKind.CANCEL) {
-                                                        screenModel.cancelInstallUpdateExtension(ext)
-                                                    } else {
-                                                        screenModel.updateExtension(ext)
-                                                    }
-                                                }
-                                            },
-                                        )
-                                        if (idx < updateItems.lastIndex) {
-                                            Spacer(
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(start = 56.dp)
-                                                    .height(0.5.dp)
-                                                    .background(TsuzukiTheme.colors.separator),
-                                            )
-                                        }
-                                    }
+                                            }
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -413,145 +403,94 @@ class AddSourcesScreen : Screen() {
                                     ),
                                 )
                             }
-                            item(key = "group-${header.hashCode()}") {
-                                Column(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 20.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(TsuzukiTheme.colors.grouped),
-                                ) {
-                                    items.forEachIndexed { idx, item ->
-                                        val ext = item.extension
-                                        val actionKind = resolveAddSourcesRowAction(ext, item.installStep)
-                                        ExtensionActionRow(
-                                            extension = ext,
-                                            installStep = item.installStep,
-                                            actionKind = actionKind,
-                                            onRowClick = {
-                                                when (ext) {
-                                                    is Extension.Installed -> navigator.push(ExtensionDetailsScreen(ext.pkgName))
-                                                    is Extension.Untrusted -> trustDialogExtension = ext
-                                                    is Extension.Available -> {
-                                                        if (actionKind == AddSourcesRowActionKind.CANCEL) {
-                                                            screenModel.cancelInstallUpdateExtension(ext)
-                                                        } else {
-                                                            screenModel.installExtension(ext)
-                                                        }
+                            val keys = extensionRowKeys("row-${header.hashCode()}", items)
+                            itemsIndexed(
+                                items = items,
+                                key = { idx, _ -> keys[idx] },
+                                contentType = { _, _ -> "extension" },
+                            ) { idx, item ->
+                                GroupedExtensionRow(first = idx == 0, last = idx == items.lastIndex) {
+                                    val ext = item.extension
+                                    val actionKind = resolveAddSourcesRowAction(ext, item.installStep)
+                                    ExtensionActionRow(
+                                        extension = ext,
+                                        installStep = item.installStep,
+                                        actionKind = actionKind,
+                                        onRowClick = {
+                                            when (ext) {
+                                                is Extension.Installed -> navigator.push(ExtensionDetailsScreen(ext.pkgName))
+                                                is Extension.Untrusted -> trustDialogExtension = ext
+                                                is Extension.Available -> {
+                                                    if (actionKind == AddSourcesRowActionKind.CANCEL) {
+                                                        screenModel.cancelInstallUpdateExtension(ext)
+                                                    } else {
+                                                        screenModel.installExtension(ext)
                                                     }
                                                 }
-                                            },
-                                            onActionClick = {
-                                                when (ext) {
-                                                    is Extension.Untrusted -> trustDialogExtension = ext
-                                                    is Extension.Installed -> {
-                                                        when (actionKind) {
-                                                            AddSourcesRowActionKind.CANCEL -> screenModel.cancelInstallUpdateExtension(ext)
-                                                            AddSourcesRowActionKind.UPDATE,
-                                                            AddSourcesRowActionKind.RETRY,
-                                                            -> screenModel.updateExtension(ext)
-                                                            else -> navigator.push(ExtensionDetailsScreen(ext.pkgName))
-                                                        }
-                                                    }
-                                                    is Extension.Available -> {
-                                                        if (actionKind == AddSourcesRowActionKind.CANCEL) {
-                                                            screenModel.cancelInstallUpdateExtension(ext)
-                                                        } else {
-                                                            screenModel.installExtension(ext)
-                                                        }
+                                            }
+                                        },
+                                        onActionClick = {
+                                            when (ext) {
+                                                is Extension.Untrusted -> trustDialogExtension = ext
+                                                is Extension.Installed -> {
+                                                    when (actionKind) {
+                                                        AddSourcesRowActionKind.CANCEL -> screenModel.cancelInstallUpdateExtension(ext)
+                                                        AddSourcesRowActionKind.UPDATE,
+                                                        AddSourcesRowActionKind.RETRY,
+                                                        -> screenModel.updateExtension(ext)
+                                                        else -> navigator.push(ExtensionDetailsScreen(ext.pkgName))
                                                     }
                                                 }
-                                            },
-                                        )
-                                        if (idx < items.lastIndex) {
-                                            Spacer(
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(start = 56.dp)
-                                                    .height(0.5.dp)
-                                                    .background(TsuzukiTheme.colors.separator),
-                                            )
-                                        }
-                                    }
+                                                is Extension.Available -> {
+                                                    if (actionKind == AddSourcesRowActionKind.CANCEL) {
+                                                        screenModel.cancelInstallUpdateExtension(ext)
+                                                    } else {
+                                                        screenModel.installExtension(ext)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    )
                                 }
                             }
                         }
-                    }
-
-                    item(key = "repos-row") {
-                        Spacer(Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp)
-                                .clip(RoundedCornerShape(TsuzukiCorners.field))
-                                .background(TsuzukiTheme.colors.grouped)
-                                .clickable { navigator.push(ExtensionStoresScreen()) }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(TsuzukiTheme.colors.separator),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(TsuzukiIcons.Shield, null, Modifier.size(18.dp), tint = TsuzukiTheme.colors.text)
-                            }
-                            Column(Modifier.weight(1f)) {
-                                TsuzukiText(
-                                    "Repositories",
-                                    style = TsuzukiTheme.typography.callout.copy(fontWeight = FontWeight.SemiBold),
-                                )
-                                TsuzukiText(
-                                    if (hasNoAvailableHeader && !state.isLoading && emptyKind == AddSourcesEmptyKind.NONE) {
-                                        "No repository added · Add one to install more sources"
-                                    } else {
-                                        "Manage repositories & trust"
-                                    },
-                                    style = TsuzukiTheme.typography.footnote,
-                                    color = TsuzukiTheme.colors.secondary,
-                                )
-                            }
-                            Icon(TsuzukiIcons.ChevronRight, null, Modifier.size(16.dp), tint = TsuzukiTheme.colors.secondary)
-                        }
-                        Spacer(Modifier.height(24.dp))
                     }
                 }
             }
 
             trustDialogExtension?.let { ext ->
-                DetentSheet(
-                    visible = true,
-                    title = stringResource(MR.strings.untrusted_extension),
-                    onDismissRequest = { trustDialogExtension = null },
-                ) {
-                    TsuzukiText(
-                        stringResource(MR.strings.untrusted_extension_message),
-                        modifier = Modifier.padding(bottom = 16.dp),
-                    )
-                    PillButton(
-                        stringResource(MR.strings.ext_trust),
-                        onClick = {
-                            screenModel.trustExtension(ext)
-                            trustDialogExtension = null
-                        },
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    )
-                    PillButton(
-                        stringResource(MR.strings.ext_uninstall),
-                        onClick = {
-                            screenModel.uninstallExtension(ext)
-                            trustDialogExtension = null
-                        },
-                        destructive = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                UntrustedExtensionSheet(
+                    onTrust = { screenModel.trustExtension(ext) },
+                    onUninstall = { screenModel.uninstallExtension(ext) },
+                    onDismiss = { trustDialogExtension = null },
+                )
             }
         }
+    }
+}
+
+@Composable
+internal fun UntrustedExtensionSheet(onTrust: () -> Unit, onUninstall: () -> Unit, onDismiss: () -> Unit) {
+    DetentSheet(
+        visible = true,
+        title = stringResource(MR.strings.untrusted_extension),
+        onDismissRequest = onDismiss,
+    ) {
+        TsuzukiText(
+            stringResource(MR.strings.untrusted_extension_message),
+            modifier = Modifier.padding(bottom = 16.dp),
+        )
+        PillButton(
+            stringResource(MR.strings.ext_trust),
+            onClick = { onTrust(); onDismiss() },
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        )
+        PillButton(
+            stringResource(MR.strings.ext_uninstall),
+            onClick = { onUninstall(); onDismiss() },
+            destructive = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
@@ -570,6 +509,40 @@ private fun BrowseSearchRow(
         placeholder = placeholder,
         modifier = modifier,
     )
+}
+
+/** Lists repeat a package when two stores offer it, and a repeated key stops the app. */
+internal fun extensionRowKeys(prefix: String, items: List<ExtensionUiModel.Item>): List<String> {
+    val seen = HashMap<String, Int>(items.size)
+    return items.map { item ->
+        val nth = seen.merge(item.extension.pkgName, 1, Int::plus)
+        "$prefix-${item.extension.pkgName}-$nth"
+    }
+}
+
+/** One row of a card that is too long to be drawn as a whole: the first and last rows round its corners. */
+@Composable
+private fun GroupedExtensionRow(first: Boolean, last: Boolean, row: @Composable () -> Unit) {
+    val top = if (first) 16.dp else 0.dp
+    val bottom = if (last) 16.dp else 0.dp
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .clip(RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom))
+            .background(TsuzukiTheme.colors.grouped),
+    ) {
+        row()
+        if (!last) {
+            Spacer(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 56.dp)
+                    .height(0.5.dp)
+                    .background(TsuzukiTheme.colors.separator),
+            )
+        }
+    }
 }
 
 @Composable
@@ -625,22 +598,28 @@ private fun ExtensionActionRow(
         trailing = {
             Box(
                 modifier = Modifier
-                    .clip(CircleShape)
-                    .background(if (prominent) colors.accent else colors.separator)
-                    .clickable(onClick = onActionClick)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .clickable(role = Role.Button, onClick = onActionClick),
                 contentAlignment = Alignment.Center,
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (prominent) colors.accent else colors.separator)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(actionIcon, null, Modifier.size(12.dp), tint = contentTint)
-                    TsuzukiText(
-                        buttonLabel,
-                        style = TsuzukiTheme.typography.caption1.copy(fontWeight = FontWeight.Bold),
-                        color = contentTint,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(actionIcon, null, Modifier.size(12.dp), tint = contentTint)
+                        TsuzukiText(
+                            buttonLabel,
+                            style = TsuzukiTheme.typography.caption1.copy(fontWeight = FontWeight.Bold),
+                            color = contentTint,
+                        )
+                    }
                 }
             }
         },

@@ -7,8 +7,10 @@ import dev.icerock.moko.resources.StringResource
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import tachiyomi.domain.category.interactor.CreateCategoryWithName
@@ -17,7 +19,9 @@ import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.interactor.HideCategory
 import tachiyomi.domain.category.interactor.RenameCategory
 import tachiyomi.domain.category.interactor.ReorderCategory
+import tachiyomi.domain.category.interactor.SetCategoryIcon
 import tachiyomi.domain.category.model.Category
+import tachiyomi.domain.category.repository.CategoryRepository
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -31,10 +35,15 @@ class CategoryScreenModel(
     // KMK -->
     private val hideCategory: HideCategory = Injekt.get(),
     // KMK <--
+    private val setCategoryIcon: SetCategoryIcon = Injekt.get(),
+    categoryRepository: CategoryRepository = Injekt.get(),
 ) : StateScreenModel<CategoryScreenState>(CategoryScreenState.Loading) {
 
     private val _events: Channel<CategoryEvent> = Channel()
     val events = _events.receiveAsFlow()
+
+    /** How many titles each category holds, by id. Null until it is known. */
+    val titles = categoryRepository.getTitleCountsAsFlow().stateIn<Map<Long, Int>?>(screenModelScope, SharingStarted.Eagerly, null)
 
     init {
         screenModelScope.launch {
@@ -70,6 +79,12 @@ class CategoryScreenModel(
         }
     }
     // KMK <--
+
+    fun setIcon(category: Category, icon: String) {
+        screenModelScope.launch {
+            if (!setCategoryIcon.await(category, icon)) _events.send(CategoryEvent.InternalError)
+        }
+    }
 
     fun deleteCategory(categoryId: Long) {
         screenModelScope.launch {

@@ -1,6 +1,7 @@
 package tachiyomi.data.category
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import tachiyomi.data.Database
 import tachiyomi.data.DatabaseHandler
 import tachiyomi.domain.category.model.Category
@@ -45,6 +46,7 @@ class CategoryRepositoryImpl(
                 uid = category.uid,
                 version = category.version,
                 lastModifiedAt = category.lastModifiedAt,
+                icon = category.icon,
                 // KMK -->
                 hidden = if (category.hidden) 1L else 0L,
                 // KMK <--
@@ -81,6 +83,7 @@ class CategoryRepositoryImpl(
                 uid = update.uid ?: current.uid,
                 version = update.version ?: current.version,
                 lastModifiedAt = update.lastModifiedAt ?: current.lastModifiedAt,
+                icon = current.icon,
             )
             categoriesQueries.resetIsSyncing()
             return
@@ -94,6 +97,15 @@ class CategoryRepositoryImpl(
             // KMK <--
             categoryId = update.id,
         )
+    }
+
+    override suspend fun setIcon(categoryId: Long, icon: String?) {
+        handler.await { categoriesQueries.setIcon(icon, categoryId) }
+    }
+
+    override fun getTitleCountsAsFlow(): Flow<Map<Long, Int>> {
+        return handler.subscribeToList { mangas_categoriesQueries.countTitles() }
+            .map { rows -> rows.associate { it.category_id to it.titles.toInt() } }
     }
 
     override suspend fun updateAllFlags(flags: Long?) {

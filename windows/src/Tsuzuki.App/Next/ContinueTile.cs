@@ -16,33 +16,28 @@ public sealed partial class ContinueTile : Button
     private readonly CoverImage cover = new() { DecodeWidth = 168 };
     private readonly Border coverFrame;
     private readonly AspectBox aspect;
-    private readonly Button chapterButton;
-    private readonly bool lead;
-    private readonly TextBlock chapterLabel = new() { FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
-    private readonly FontIcon chapterIcon = new() { Glyph = "\uE768", FontSize = 11, FontFamily = (FontFamily)Application.Current.Resources["SymbolThemeFontFamily"] };
     private readonly TextBlock title = new()
     {
-        Style = StyleOf("BodyStrongTextBlockStyle"),
+        Style = StyleOf("TzBodyStrong"),
         TextTrimming = TextTrimming.CharacterEllipsis,
         TextWrapping = TextWrapping.Wrap,
         MaxLines = 2,
-        Height = 40,
+        Height = Tz.Size.Control,
         VerticalAlignment = VerticalAlignment.Top,
-        Margin = new Thickness(0, 8, 0, 0),
+        Margin = new Thickness(0, Tz.Space.Small, 0, 0),
     };
     private readonly TextBlock sub = new()
     {
-        Style = StyleOf("CaptionTextBlockStyle"),
+        Style = StyleOf("TzCaption"),
         Foreground = Brush("TextFillColorSecondaryBrush"),
         TextTrimming = TextTrimming.CharacterEllipsis,
         MaxLines = 1,
-        Margin = new Thickness(0, 2, 0, 0),
+        Margin = new Thickness(0, Tz.Space.Tiny, 0, 0),
     };
     private readonly Grid progress;
 
-    public ContinueTile(bool lead)
+    public ContinueTile()
     {
-        this.lead = lead;
         Style = tileStyle ??= (Style)Microsoft.UI.Xaml.Markup.XamlReader.Load(
             """
             <Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Button">
@@ -64,40 +59,27 @@ public sealed partial class ContinueTile : Button
 
         coverFrame = new Border
         {
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = Design.Tz.Radius("TzCoverRadius"),
             BorderBrush = Brush("CardStrokeColorDefaultBrush"),
-            BorderThickness = new Thickness(1),
-            Background = Brush("CardBackgroundFillColorDefaultBrush"),
+            BorderThickness = new Thickness(Tz.Space.Hairline),
+            Background = Brush("TzCardBackground"),
         };
         aspect = new AspectBox { Ratio = 1.5 };
         aspect.Children.Add(cover);
 
-        chapterButton = new Button
-        {
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { chapterIcon, chapterLabel } },
-            Padding = new Thickness(8, 3, 8, 5),
-            CornerRadius = new CornerRadius(12),
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(10),
-            Style = StyleOf("AccentButtonStyle"),
-            Visibility = lead ? Visibility.Visible : Visibility.Collapsed,
-        };
-        chapterLabel.Foreground = Brush("TextOnAccentFillColorPrimaryBrush");
         var coverGrid = new Grid();
         coverGrid.Children.Add(aspect);
-        coverGrid.Children.Add(chapterButton);
 
         progress = new Grid
         {
-            Height = 3,
-            CornerRadius = new CornerRadius(1.5),
+            Height = Tz.Size.Progress,
+            CornerRadius = Design.Tz.Radius("TzHairlineRadius"),
             Background = Brush("TzChipCount"),
-            Margin = new Thickness(0, 7, 0, 0),
+            Margin = new Thickness(0, Tz.Space.Compact, 0, 0),
             Opacity = 0,
             ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition() },
         };
-        progress.Children.Add(new Border { Background = Brush("AccentFillColorDefaultBrush"), CornerRadius = new CornerRadius(1.5, 0, 0, 1.5) });
+        progress.Children.Add(new Border { Background = Brush("AccentFillColorDefaultBrush"), CornerRadius = new CornerRadius(Design.Tz.Radius("TzHairlineRadius").TopLeft, 0, 0, Design.Tz.Radius("TzHairlineRadius").TopLeft) });
 
         var text = new StackPanel();
         text.Children.Add(title);
@@ -110,24 +92,17 @@ public sealed partial class ContinueTile : Button
         root.Children.Add(text);
         Content = root;
 
-        Width = 124;
-        coverFrame.Width = 124;
+        Width = Tz.Measure.Short;
+        coverFrame.Width = Tz.Measure.Short;
         VerticalAlignment = VerticalAlignment.Bottom;
         cover.ImageLoaded += (_, _) => ApplyRatio();
 
-        Click += (_, e) =>
-        {
-            if (!ReferenceEquals(e.OriginalSource, chapterButton))
-            {
-                Open();
-            }
-        };
-        chapterButton.Click += (_, _) => Open();
+        Click += (_, _) => Open();
 
         var menu = new MenuFlyout();
-        var resume = new MenuFlyoutItem { Text = "Continue", Icon = new FontIcon { Glyph = "\uE768", FontFamily = LibraryActions.Symbols } };
+        var resume = new MenuFlyoutItem { Text = "Continue", Icon = new FontIcon { Glyph = Icons.Play, FontFamily = LibraryActions.Symbols } };
         resume.Click += (_, _) => Open();
-        var details = new MenuFlyoutItem { Text = "Open details", Icon = new FontIcon { Glyph = "\uE946", FontFamily = LibraryActions.Symbols } };
+        var details = new MenuFlyoutItem { Text = "Open details", Icon = new FontIcon { Glyph = Icons.Info, FontFamily = LibraryActions.Symbols } };
         details.Click += (_, _) => _ = Log.Guard("feed-shelf-details", () => Entry is { } entry ? AppNav.OpenDetailsAsync(entry.MangaId, coverFrame) : Task.CompletedTask);
         menu.Items.Add(resume);
         menu.Items.Add(details);
@@ -141,7 +116,7 @@ public sealed partial class ContinueTile : Button
     public void Bind(ContinueEntry entry)
     {
         Entry = entry;
-        cover.SourceId = entry.Source;
+        cover.SourceId = entry.CoverSource;
         if (cover.Url != entry.ThumbnailUrl)
         {
             cover.Url = entry.ThumbnailUrl;
@@ -154,11 +129,8 @@ public sealed partial class ContinueTile : Button
         title.Text = entry.Title;
         ToolTipService.SetToolTip(title, entry.Title);
         var chapter = entry.ChapterNumber >= 0 ? "Ch. " + Format.ChapterNumber(entry.ChapterNumber) : entry.ChapterName;
-        chapterLabel.Text = chapter;
-        sub.Text = lead
-            ? entry.PageCount is > 0 ? $"Page {entry.LastPageRead + 1} of {entry.PageCount}" : $"Page {entry.LastPageRead + 1}"
-            : chapter;
-        if (HomeHero.Fraction(entry) is { } fraction)
+        sub.Text = chapter;
+        if (HomeContinueCard.Fraction(entry) is { } fraction)
         {
             progress.ColumnDefinitions[0].Width = new GridLength(fraction, GridUnitType.Star);
             progress.ColumnDefinitions[1].Width = new GridLength(1 - fraction, GridUnitType.Star);
@@ -170,7 +142,6 @@ public sealed partial class ContinueTile : Button
         }
         var page = entry.PageCount is > 0 ? $"page {entry.LastPageRead + 1} of {entry.PageCount}" : $"page {entry.LastPageRead + 1}";
         AutomationProperties.SetName(this, $"Continue {entry.Title}, {chapter}, {page}");
-        AutomationProperties.SetName(chapterButton, $"Resume {entry.Title} at {chapter}");
     }
 
     private void ApplyRatio()
@@ -185,7 +156,7 @@ public sealed partial class ContinueTile : Button
 
     private void Open() =>
         _ = Log.Guard("feed-shelf-open", () => Entry is { } entry
-            ? AppNav.OpenReaderAsync(entry.MangaId, entry.ChapterId, Math.Max(entry.LastPageRead, 0), coverFrame)
+            ? MangaActions.OpenChapterAsync(entry.MangaId, entry.ChapterId, coverFrame)
             : Task.CompletedTask);
 
     private static Style StyleOf(string key) => (Style)Application.Current.Resources[key];

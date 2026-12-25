@@ -45,8 +45,9 @@ public sealed class DownloadQueue
         local = new LocalChapterProvider(extractRoot);
     }
 
-    public static string DefaultRoot { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Tsuzuki", "downloads");
+    public static string DefaultRoot { get; } = DevBuild.DataRoot is { } dev
+        ? Path.Combine(dev, "downloads")
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Tsuzuki", "downloads");
 
     public event EventHandler? Changed;
 
@@ -216,10 +217,6 @@ public sealed class DownloadQueue
         lock (gate) return index.ContainsKey((mangaId, chapterUrl));
     }
 
-    public int DownloadedCount(long mangaId)
-    {
-        lock (gate) return index.Keys.Count(k => k.Item1 == mangaId);
-    }
 
     public IReadOnlySet<long> DownloadedMangaIds()
     {
@@ -664,6 +661,7 @@ public sealed class DownloadQueue
 
     private async Task RunSourceAsync(long source)
     {
+        using var order = RequestOrder.Background();
         while (true)
         {
             Entry? entry;
@@ -756,13 +754,16 @@ public sealed class DownloadQueue
         {
             throw new InvalidOperationException("The source no longer lists this chapter.");
         }
-        var relative = await RelativePathAsync(entry.MangaId, manga.Title, chapter.Name, chapter.Scanlator, chapter.Url, source).ConfigureAwait(false);
+        var relative = await RelativePathAsync(entry.MangaId, await FolderTitleAsync(entry.MangaId, manga.Title).ConfigureAwait(false), chapter.Name, chapter.Scanlator, chapter.Url, source).ConfigureAwait(false);
         var categories = manga.CategoryUids.Count == 0
             ? []
             : (await library.GetCategoriesAsync(ct).ConfigureAwait(false)).Where(c => manga.CategoryUids.Contains(c.Uid)).Select(c => c.Name.Trim()).ToList();
         var job = new ChapterJob(manga, chapter, source, relative, categories);
         return await downloader.DownloadAsync(job, root, new EntryProgress(this, entry), ct).ConfigureAwait(false);
     }
+
+    private Task<string> FolderTitleAsync(long mangaId, string title) => !db.MergeStore ? Task.FromResult(title) :
+        db.ReadAsync(conn => conn.Scalar<string?>("SELECT title FROM merge_origin WHERE listing_id = $id AND role = 'primary'", ("$id", mangaId)) ?? title);
 
     private async Task<string> RelativePathAsync(long mangaId, string mangaTitle, string name, string? scanlator, string url, ISource source)
     {
@@ -788,7 +789,7 @@ public sealed class DownloadQueue
         {
             return;
         }
-        var relative = await RelativePathAsync(entry.MangaId, manga.Title, chapter.Name, chapter.Scanlator, chapter.Url, source).ConfigureAwait(false);
+        var relative = await RelativePathAsync(entry.MangaId, await FolderTitleAsync(entry.MangaId, manga.Title).ConfigureAwait(false), chapter.Name, chapter.Scanlator, chapter.Url, source).ConfigureAwait(false);
         var staging = Path.Combine(options.Root, relative)[..^4] + DownloadNames.TempSuffix;
         ChapterDownloader.DeleteDirectory(staging);
         RemoveEmptyParents(staging, options.Root);
@@ -933,7 +934,9 @@ public sealed class DownloadQueue
         }).ToHashSet();
         var sourceNames = new Dictionary<long, string>();
         var owners = new Dictionary<(string, string), List<long>>();
-        foreach (var row in conn.Query("SELECT id, source, title FROM manga"))
+        foreach (var row in conn.Query(db.MergeStore
+            ? "SELECT m.id, m.source, COALESCE(o.title, m.title) AS title FROM manga m LEFT JOIN merge_origin o ON o.listing_id = m.id AND o.role = 'primary'"
+            : "SELECT id, source, title FROM manga"))
         {
             var sourceId = row.Long("source");
             if (!sourceNames.TryGetValue(sourceId, out var sourceFolder))

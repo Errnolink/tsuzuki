@@ -2,6 +2,7 @@ package dev.errnolink.tsuzuki.ui.motion
 
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.OnBackPressedDispatcherOwner
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.activity.compose.PredictiveBackHandler
@@ -28,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -58,8 +61,10 @@ import cafe.adriel.voyager.navigator.Navigator
 import dev.errnolink.tsuzuki.designsystem.LocalCoverShape
 import dev.errnolink.tsuzuki.designsystem.LocalNavigationMotion
 import dev.errnolink.tsuzuki.designsystem.M3Motion
+import dev.errnolink.tsuzuki.designsystem.SlideSpring
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.designsystem.KasaneSprings
+import dev.errnolink.tsuzuki.designsystem.keyboardAsleep
 import dev.errnolink.tsuzuki.designsystem.rememberCoverArrivalState
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import kotlinx.coroutines.CancellationException
@@ -67,17 +72,13 @@ import tachiyomi.presentation.core.util.collectAsState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import uy.kohesive.injekt.api.get
+import dev.errnolink.tsuzuki.ui.linkcard.TitleArrival
+import dev.errnolink.tsuzuki.ui.linkcard.TitlePreviewScreen
 import dev.errnolink.tsuzuki.ui.shell.LocalShellArrivals
 import dev.errnolink.tsuzuki.ui.shell.LocalShellTopOwner
-import dev.errnolink.tsuzuki.ui.shell.RailContentStart
 import dev.errnolink.tsuzuki.ui.shell.ShellBottomSearchDock
 import dev.errnolink.tsuzuki.ui.shell.ShellTopControlRow
-
-@Composable
-fun rememberTabNavigationMotion(@Suppress("UNUSED_PARAMETER") key: String): Boolean = LocalNavigationMotion.current
-
-
-
+import dev.errnolink.tsuzuki.ui.shell.clearOfSides
 
 internal enum class StageMotion { Push, Pop, Replace }
 
@@ -93,6 +94,8 @@ private class NavStage(initial: Screen) {
     var gestureBase = 1f
     val progress = Animatable(1f)
     var releaseSpeed = 0f
+    /** How fast a page slides out, in ways a second: what stops it goes on from there. */
+    var slideSpeed = 0f
     /** The pop was a committed swipe or drag (its spring carries a touch of bounce), not a back tap. */
     var gestureCommit = false
     val followX = Animatable(0f)
@@ -101,8 +104,15 @@ private class NavStage(initial: Screen) {
     var settledAt = 0L
 }
 
+internal fun transitionSaveableStateKey(transitionScopeId: String, screenKey: String): String =
+    "screen-transition-$transitionScopeId-$screenKey"
+
+internal fun distinctTransitionLayers(back: Screen?, front: Screen?): List<Screen> =
+    listOfNotNull(back, front).distinctBy { it.key }
+
 @Composable
 fun TsuzukiScreenTransition(navigator: Navigator, modifier: Modifier = Modifier) {
+    val transitionScopeId = rememberSaveable { java.util.UUID.randomUUID().toString() }
     val reduced = TsuzukiTheme.motion.reduced
     val surface = TsuzukiTheme.colors.background
     val tileCorner = with(LocalDensity.current) { LocalCoverShape.current.radius.toPx() }
@@ -122,7 +132,9 @@ fun TsuzukiScreenTransition(navigator: Navigator, modifier: Modifier = Modifier)
         val target = navigator.lastItem
         val items = navigator.items
         stage.navigating = true
-        if (stage.front != target) {
+        // The page that is on its way out is asked for again: it turns round where it is.
+        val again = stage.moving && !stage.hero && stage.motion == StageMotion.Pop && target !is MangaScreen && stage.front.key == target.key
+        if (stage.front != target || again) {
             val removed = stage.front !in items
             val popped = removed && (target == stage.back || navigator.lastEvent == StackEvent.Pop)
             if (popped) {
@@ -130,6 +142,9 @@ fun TsuzukiScreenTransition(navigator: Navigator, modifier: Modifier = Modifier)
                 if (!stage.moving) {
                     stage.motion = StageMotion.Pop
                     stage.hero = isHeroPop(stage.front)
+                } else if (stage.motion == StageMotion.Push && !stage.hero && stage.front !is MangaScreen) {
+                    // A page that turns back before it has arrived leaves the one behind it to the finger.
+                    stage.motion = StageMotion.Pop
                 }
                 stage.moving = true
                 val velocity = if (stage.releaseSpeed != 0f) {
@@ -144,7 +159,7 @@ fun TsuzukiScreenTransition(navigator: Navigator, modifier: Modifier = Modifier)
                 val swiped = stage.gestureCommit
                 stage.gestureCommit = false
                 val flight = stage.hero && !reduced
-                val homeSpec = if (swiped) KasaneSprings.zoomCommit<Float>() else KasaneSprings.zoomBack<Float>()
+                val homeSpec = if (swiped) KasaneSprings.zoomCommit() else KasaneSprings.zoomBack()
                 if (flight) {
                     // the finger follow and the predictive-back card ride the same spring with
                     // proportionally scaled velocities, so the flight leaves from exactly the pose the
@@ -153,10 +168,15 @@ fun TsuzukiScreenTransition(navigator: Navigator, modifier: Modifier = Modifier)
                     launch { stage.followY.animateTo(0f, homeSpec, stage.followY.value * velocity) }
                     launch { stage.cardT.animateTo(0f, homeSpec, stage.cardT.value * velocity) }
                 }
-                stage.progress.animateTo(0f, if (flight) homeSpec else popSpec(stage.hero, reduced), if (flight) velocity else 0f)
+                val title = stage.front is MangaScreen
+                stage.progress.animateTo(
+                    0f,
+                    if (flight) homeSpec else popSpec(stage.hero, title, reduced),
+                    if (flight) velocity else if (title) 0f else if (stage.progress.isRunning) stage.progress.velocity else stage.slideSpeed,
+                ) { if (!title) stage.slideSpeed = this.velocity }
             } else {
                 val previous = stage.front
-                stage.back = previous.takeIf { it in items } ?: items.getOrNull(items.lastIndex - 1)
+                stage.back = previous.takeIf { it in items && !again } ?: items.getOrNull(items.lastIndex - 1)
                 stage.motion = if (
                     navigator.lastEvent == StackEvent.Replace || (removed && navigator.lastEvent != StackEvent.Push)
                 ) {
@@ -164,12 +184,24 @@ fun TsuzukiScreenTransition(navigator: Navigator, modifier: Modifier = Modifier)
                 } else {
                     StageMotion.Push
                 }
+                if (target is MangaScreen && TitleArrival.stands(target.mangaId)) {
+                    // The link card has grown into this very page, so it is there without a way of its own.
+                    stage.hero = false
+                    stage.front = target
+                    withFrameNanos { }
+                    stage.back = navigator.items.getOrNull(navigator.items.lastIndex - 1)
+                    stage.progress.snapTo(1f)
+                    stage.moving = false
+                    stage.navigating = false
+                    return@LaunchedEffect
+                }
                 if (!reduced && target is MangaScreen) MangaHero.claim(target.mangaId)
                 stage.hero = stage.motion == StageMotion.Push && isHero(target)
                 stage.moving = true
-                stage.progress.snapTo(0f)
+                val speed = if (again) stage.slideSpeed else 0f
+                if (!again) stage.progress.snapTo(0f)
                 stage.front = target
-                withFrameNanos { }
+                if (!again) withFrameNanos { }
                 if (stage.hero) {
                     val targetId = target.mangaIdOrNull()
                     if (targetId != null) {
@@ -181,7 +213,7 @@ fun TsuzukiScreenTransition(navigator: Navigator, modifier: Modifier = Modifier)
                 }
                 var settled = false
                 val anim = scope.launch {
-                    stage.progress.animateTo(1f, pushSpec(stage.hero, stage.motion, reduced))
+                    stage.progress.animateTo(1f, pushSpec(stage.hero, stage.motion, target is MangaScreen, reduced), speed)
                     settled = true
                 }
                 stage.pushAnim = anim
@@ -198,6 +230,7 @@ fun TsuzukiScreenTransition(navigator: Navigator, modifier: Modifier = Modifier)
         stage.front = navigator.lastItem
         stage.back = navigator.items.getOrNull(navigator.items.lastIndex - 1)
         stage.progress.snapTo(1f)
+        stage.slideSpeed = 0f
         stage.followX.snapTo(0f)
         stage.followY.snapTo(0f)
         stage.cardT.snapTo(0f)
@@ -255,15 +288,19 @@ fun TsuzukiScreenTransition(navigator: Navigator, modifier: Modifier = Modifier)
             navigator.pop()
         } catch (e: CancellationException) {
             scope.launch {
-                launch { stage.followX.animateTo(0f, KasaneSprings.zoomSnap<Float>()) }
-                launch { stage.followY.animateTo(0f, KasaneSprings.zoomSnap<Float>()) }
-                launch { stage.cardT.animateTo(0f, KasaneSprings.zoomSnap<Float>()) }
-                stage.progress.animateTo(1f, KasaneSprings.zoomSnap<Float>())
+                launch { stage.followX.animateTo(0f, KasaneSprings.zoomSnap()) }
+                launch { stage.followY.animateTo(0f, KasaneSprings.zoomSnap()) }
+                launch { stage.cardT.animateTo(0f, KasaneSprings.zoomSnap()) }
+                stage.progress.animateTo(1f, if (stage.front is MangaScreen) KasaneSprings.zoomSnap() else SlideSpring(M3Motion.Calm.PageReturn))
                 stage.moving = false
             }
             throw e
         }
     }
+    // Back while a page still slides out is meant for the page behind it, not for the app.
+    BackHandler(
+        enabled = navigator.items.size > 1 && stage.navigating && stage.motion == StageMotion.Pop && !stage.hero && stage.front !is MangaScreen,
+    ) { navigator.pop() }
 
     val heroId = (stage.front as? MangaScreen)?.mangaId?.takeIf { stage.hero }
     val ownedFlight = remember { arrayOfNulls<Long>(1) }
@@ -276,9 +313,6 @@ fun TsuzukiScreenTransition(navigator: Navigator, modifier: Modifier = Modifier)
         if (heroId != null) {
             MangaHero.inFlight = heroId
             ownedFlight[0] = heroId
-        } else if (ownedFlight[0] != null) {
-            if (MangaHero.inFlight == ownedFlight[0]) MangaHero.inFlight = null
-            ownedFlight[0] = null
         }
         if (flying) {
             MangaHero.flight = flightState
@@ -286,6 +320,19 @@ fun TsuzukiScreenTransition(navigator: Navigator, modifier: Modifier = Modifier)
         } else if (ownedHeroFlight[0] != null) {
             if (MangaHero.flight === ownedHeroFlight[0]) MangaHero.flight = null
             ownedHeroFlight[0] = null
+        }
+    }
+    LaunchedEffect(heroId) {
+        if (heroId == null && ownedFlight[0] != null) {
+            withFrameNanos { }
+            if (MangaHero.inFlight == ownedFlight[0]) MangaHero.inFlight = null
+            ownedFlight[0] = null
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            if (ownedFlight[0] != null && MangaHero.inFlight == ownedFlight[0]) MangaHero.inFlight = null
+            if (ownedHeroFlight[0] != null && MangaHero.flight === ownedHeroFlight[0]) MangaHero.flight = null
         }
     }
     val coverColourCard by remember { uy.kohesive.injekt.Injekt.get<dev.errnolink.tsuzuki.preference.TsuzukiPreferences>().coverColourCard() }.collectAsState()
@@ -339,10 +386,10 @@ fun TsuzukiScreenTransition(navigator: Navigator, modifier: Modifier = Modifier)
                     navigator.pop()
                 } else {
                     scope.launch {
-                        launch { stage.followX.animateTo(0f, KasaneSprings.zoomSnap<Float>()) }
-                        launch { stage.followY.animateTo(0f, KasaneSprings.zoomSnap<Float>()) }
-                        launch { stage.cardT.animateTo(0f, KasaneSprings.zoomSnap<Float>()) }
-                        stage.progress.animateTo(1f, KasaneSprings.zoomSnap<Float>())
+                        launch { stage.followX.animateTo(0f, KasaneSprings.zoomSnap()) }
+                        launch { stage.followY.animateTo(0f, KasaneSprings.zoomSnap()) }
+                        launch { stage.cardT.animateTo(0f, KasaneSprings.zoomSnap()) }
+                        stage.progress.animateTo(1f, KasaneSprings.zoomSnap())
                         stage.moving = false
                     }
                 }
@@ -366,13 +413,14 @@ fun TsuzukiScreenTransition(navigator: Navigator, modifier: Modifier = Modifier)
                     }
                 },
         ) {
-            val rendered = listOfNotNull(stage.back, stage.front).distinct()
+            val rendered = distinctTransitionLayers(stage.back, stage.front)
             rendered.forEach { screen ->
                 key(screen.key) {
                     val isFront = screen == stage.front
                     ScreenLayer(
                         navigator = navigator,
                         screen = screen,
+                        transitionScopeId = transitionScopeId,
                         stage = stage,
                         isFront = isFront,
                         heroId = if (isFront) heroId else null,
@@ -389,17 +437,10 @@ fun TsuzukiScreenTransition(navigator: Navigator, modifier: Modifier = Modifier)
                 // the zoom's chrome does not fly: it fades in at its place over p 0.6 → 1 (and
                 // leaves over the first 40 % of a close)
                 progress = {
-                    heroChromeProgress(stage.progress.value, stage.cardT.value, MangaHero.flight != null)
+                    heroChromeProgress(MangaHero.flight?.progress?.invoke() ?: stage.progress.value, stage.cardT.value, MangaHero.flight != null)
                 },
                 frontTint = (stage.front as? MangaScreen)?.let { MangaHero.cardColor(it.mangaId) },
-                startPadding = if (stage.front == eu.kanade.tachiyomi.ui.home.HomeScreen &&
-                    dev.errnolink.tsuzuki.designsystem.LocalWindowWidthClass.current !=
-                    dev.errnolink.tsuzuki.designsystem.WindowWidthClass.Compact
-                ) {
-                    RailContentStart
-                } else {
-                    androidx.compose.ui.unit.Dp(0f)
-                },
+                homeKey = eu.kanade.tachiyomi.ui.home.HomeScreen.key,
                 // 3B: the bottom dock hosts tab roots; every pushed page keeps its search up here.
                 topSearch = stage.front !is eu.kanade.tachiyomi.ui.home.HomeScreen,
             )
@@ -417,6 +458,7 @@ fun TsuzukiScreenTransition(navigator: Navigator, modifier: Modifier = Modifier)
 private fun ScreenLayer(
     navigator: Navigator,
     screen: Screen,
+    transitionScopeId: String,
     stage: NavStage,
     isFront: Boolean,
     heroId: Long?,
@@ -429,7 +471,9 @@ private fun ScreenLayer(
     val coverSurface = heroId?.let { MangaHero.cardColor(it) }
         ?.let { card -> remember(card, dark) { dev.errnolink.tsuzuki.designsystem.expressiveCoverColors(card, dark).background } }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val interactive = layerInteractive(stage.moving, stage.motion, isFront)
+    // The last steps of a slide are too small to see, and the page need not wait for them.
+    val arrived by remember { derivedStateOf { !stage.hero && stage.front !is MangaScreen && stage.progress.value >= PageArrived } }
+    val interactive = layerInteractive(stage.moving, stage.motion, isFront, arrived)
     val lifecycleOwner = LocalLifecycleOwner.current
     val realBack = LocalOnBackPressedDispatcherOwner.current
     val inertBack = remember(lifecycleOwner) {
@@ -454,7 +498,7 @@ private fun ScreenLayer(
         // DET-04: only the moving front layer consumes stage progress; a layer beneath a
         // pushed page keeps its settled state, so its cover scheme never lerps away while
         // another screen closes over it.
-        LocalNavigationProgress provides { if (isFront) stage.progress.value else 1f },
+        LocalNavigationProgress provides { if (screen == stage.front) stage.progress.value else 1f },
         LocalOnBackPressedDispatcherOwner provides (if (interactive) realBack else inertBack) as OnBackPressedDispatcherOwner,
         *listOfNotNull(navOwner?.let { androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner provides it }).toTypedArray(),
     ) {
@@ -481,7 +525,9 @@ private fun ScreenLayer(
                     shadowElevation = 0f
                     renderEffect = null
                     val pose = stackPose(p, size.width, rtl)
-                    if (!isFront) {
+                    // Asked here and not in the composition: that comes a frame after a new page has taken the
+                    // front, and the old one would stand beside the screen for that frame, as if it was the new one.
+                    if (screen != stage.front) {
                         if (!moving) {
                             alpha = 0f
                         } else if (!stage.hero && !reduced && stage.motion != StageMotion.Replace) {
@@ -556,11 +602,15 @@ private fun ScreenLayer(
                         }
                     }
                 }
+                // Within the layer: a page that wakes while it still stands aside is entered at its own start, not at the window's.
+                .keyboardAsleep(!interactive)
                 .drawBehind { drawRect(coverSurface ?: surface) }
                 .onPlaced { frame.coordinates = it },
         ) {
-            Box {
-                navigator.saveableState("screen-transition-${screen.key}", screen) {
+        // The tabs and a title page run their own ground to the screen's edges.
+        val ownSides = screen is eu.kanade.tachiyomi.ui.home.HomeScreen || screen is MangaScreen || screen is TitlePreviewScreen
+        Box(if (ownSides) Modifier else Modifier.clearOfSides()) {
+            navigator.saveableState(transitionSaveableStateKey(transitionScopeId, screen.key), screen) {
                     screen.Content()
                 }
             }
@@ -606,9 +656,13 @@ private fun ScreenLayer(
     }
 }
 
-internal fun layerInteractive(moving: Boolean, motion: StageMotion, isFront: Boolean): Boolean = when {
+/** How far a sliding page has come when it takes touches: as soon as before, though it lands later. */
+internal const val PageArrived = 0.97f
+
+internal fun layerInteractive(moving: Boolean, motion: StageMotion, isFront: Boolean, arrived: Boolean = false): Boolean = when {
     !moving -> isFront
     motion == StageMotion.Pop -> !isFront
+    motion == StageMotion.Push -> isFront && arrived
     else -> false
 }
 
@@ -626,19 +680,24 @@ private fun Modifier.hitTestInvisible(): Modifier = clearAndSetSemantics { }.lay
     layout(0, 0) { placeable.place(0, 0) }
 }
 
-private fun pushSpec(hero: Boolean, motion: StageMotion, reduced: Boolean) = when {
+/** A [title] that comes without its cover keeps the times it had, as its zoom does. */
+private fun pushSpec(hero: Boolean, motion: StageMotion, title: Boolean, reduced: Boolean) = when {
     reduced -> M3Motion.reducedFade<Float>()
-    hero -> KasaneSprings.zoomOpen<Float>()
+    hero -> KasaneSprings.zoomOpen()
+    !title && motion == StageMotion.Replace -> tween(M3Motion.Calm.PageSwap, easing = M3Motion.Standard)
+    !title -> SlideSpring(M3Motion.Calm.PageOpen)
     motion == StageMotion.Replace -> tween(M3Motion.Medium1, easing = M3Motion.Standard)
     else -> tween(M3Motion.Medium4, easing = M3Motion.EmphasizedDecelerate)
 }
 
 private fun popSpec(
     hero: Boolean,
+    title: Boolean,
     reduced: Boolean,
 ): androidx.compose.animation.core.AnimationSpec<Float> {
     if (reduced) return M3Motion.reducedFade()
-    if (hero) return KasaneSprings.zoomBack<Float>()
+    if (hero) return KasaneSprings.zoomBack()
+    if (!title) return SlideSpring(M3Motion.Calm.PageClose)
     // NAV-06: every non-hero pop leaves on one fixed-duration exit — scaling it by the
     // remaining progress made an interrupted exit finish in ~150 ms (a hard cut) while a pop
     // from rest took the full duration.
@@ -647,15 +706,16 @@ private fun popSpec(
 
 private fun Screen.mangaIdOrNull(): Long? = (this as? MangaScreen)?.mangaId
 
+/**
+ * Rounds the page's leading corners. The other two lie past its trailing edge, so that all four are
+ * the same: Android casts the shadow of one radius from a plain box, of anything else from a path.
+ */
 private class StackEdgeShape(val radius: Float, val rtl: Boolean) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
         Outline.Rounded(
             RoundRect(
-                Rect(0f, 0f, size.width, size.height),
-                topLeft = CornerRadius(if (rtl) 0f else radius),
-                topRight = CornerRadius(if (rtl) radius else 0f),
-                bottomRight = CornerRadius(if (rtl) radius else 0f),
-                bottomLeft = CornerRadius(if (rtl) 0f else radius),
+                Rect(if (rtl) -radius else 0f, 0f, if (rtl) size.width else size.width + radius, size.height),
+                CornerRadius(radius),
             ),
         )
 }

@@ -3,6 +3,7 @@ package eu.kanade.domain.sync
 import eu.kanade.domain.sync.models.SyncSettings
 import eu.kanade.tachiyomi.data.sync.SyncManager
 import eu.kanade.tachiyomi.data.sync.models.SyncTriggerOptions
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.domain.sync.SyncCategoryState
@@ -12,8 +13,79 @@ import java.util.UUID
 class SyncPreferences(
     private val preferenceStore: PreferenceStore,
 ) {
-    fun clientHost() = preferenceStore.getString("connection_sync_client_host", "https://sync.tachiyomi.org")
-    fun clientAPIKey() = preferenceStore.getString("connection_sync_client_api_key", "")
+    private fun deviceString(key: String, default: String = ""): Preference<String> {
+        val local = preferenceStore.getString(Preference.appStateKey(key), default)
+        val legacy = preferenceStore.getString(key, default)
+        if (legacy.isSet()) {
+            if (!local.isSet()) local.set(legacy.get())
+            legacy.delete()
+        }
+        return local
+    }
+
+    private val host = deviceString("connection_sync_client_host", "https://sync.tachiyomi.org")
+    private val token = deviceString("connection_sync_client_api_key")
+    val pairedPcName = deviceString("sync_paired_pc_name")
+    val hubId = preferenceStore.getString(Preference.appStateKey("sync_hub_id"), "")
+    // Older QR pairings persisted this key even when the optional name was empty.
+    internal val paired = preferenceStore.getBoolean(Preference.appStateKey("sync_hub_paired"), pairedPcName.isSet())
+    private val saved = preferenceStore.getString(Preference.appStateKey("sync_v2_identity"), "")
+
+    fun clientHost() = host
+    fun clientAPIKey() = token
+
+    // Only a PC on the local network can be looked for. One reached by name, through Tailscale or
+    // over the internet stays an ordinary server, also when it was marked as paired before.
+    fun isPairedHub() = syncService().get() == SyncManager.SyncService.SYNCYOMI.value && paired.get() && isLanAddress(host.get())
+
+    // How automatic sync fares, kept on this phone only. Written by SyncHealth.
+    val syncFailures = preferenceStore.getInt(Preference.appStateKey("sync_failures"), 0)
+    val syncTrouble = preferenceStore.getString(Preference.appStateKey("sync_trouble"), "")
+    val titlesMissing = preferenceStore.getBoolean(Preference.appStateKey("sync_titles_missing"), false)
+    val restoreFailedAt = preferenceStore.getLong(Preference.appStateKey("sync_restore_failed_at"), -1L)
+
+    fun forgetTrouble() {
+        syncFailures.delete()
+        syncTrouble.delete()
+        titlesMissing.delete()
+        restoreFailedAt.delete()
+    }
+
+    @Synchronized
+    fun configureServer(address: String = host.get(), key: String = token.get(), pcName: String? = null) {
+        if (pcName == null && host.get() == address && token.get() == key) return
+        if (host.get() != address || token.get() != key) {
+            hubId.delete()
+        }
+        if (pcName == null) pairedPcName.delete() else pairedPcName.set(pcName)
+        paired.set(pcName != null)
+        host.set(address)
+        token.set(key)
+        forgetTrouble()
+        prepareSyncIdentity()
+    }
+
+    // Only an authenticated response from the configured endpoint may bootstrap the id.
+    // A DNS-SD record alone is never enough to change either identity or address.
+    @Synchronized
+    fun rememberHub(id: String, address: String) {
+        if (!id.matches(Regex("[0-9a-f]{32}"))) return
+        val firstContact = hubId.get().isEmpty()
+        if (firstContact && address != host.get()) return
+        if (firstContact && saved.get().isNotEmpty()) prepareSyncIdentity()
+        hubId.set(id)
+        if (isLanAddress(address)) paired.set(true)
+        host.set(address)
+        if (firstContact) saved.set(currentSyncIdentity()) else prepareSyncIdentity()
+    }
+
+    private fun isLanAddress(address: String): Boolean {
+        val parts = address.trim().toHttpUrlOrNull()?.host?.split('.')?.map { it.toIntOrNull() ?: return false } ?: return false
+        if (parts.size != 4) return false
+        val (a, b) = parts
+        return a == 10 || a == 172 && b in 16..31 || a == 192 && b == 168 || a == 169 && b == 254
+    }
+
     fun lastSyncTimestamp() = preferenceStore.getLong(Preference.appStateKey("last_sync_timestamp"), 0L)
 
     fun lastSyncEtag() = preferenceStore.getString("sync_etag", "")
@@ -33,9 +105,9 @@ class SyncPreferences(
     fun sectionDigests() = preferenceStore.getStringSet(Preference.appStateKey("sync_v2_sections"), emptySet())
     fun pushedManga() = preferenceStore.getString(Preference.appStateKey("sync_v2_pushed_manga"), "")
 
+    @Synchronized
     fun prepareSyncIdentity(): String {
         val identity = currentSyncIdentity()
-        val saved = preferenceStore.getString(Preference.appStateKey("sync_v2_identity"), "")
         if (saved.get() != identity) {
             syncCursor().delete()
             fullSyncRequested().delete()
@@ -52,9 +124,12 @@ class SyncPreferences(
         return identity
     }
 
-    fun currentSyncIdentity(): String = MessageDigest.getInstance("SHA-256")
-        .digest("${clientHost().get().trim().trimEnd('/')}\n${clientAPIKey().get().trim()}".toByteArray())
-        .joinToString("") { "%02x".format(it) }
+    fun currentSyncIdentity(): String {
+        val server = hubId.get().ifEmpty { host.get().trim().trimEnd('/') }
+        return MessageDigest.getInstance("SHA-256")
+            .digest("$server\n${token.get().trim()}".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+    }
 
     // KMK -->
     fun webDavUrl() = preferenceStore.getString("connection_webdav_url", "")
@@ -159,7 +234,42 @@ class SyncPreferences(
         Preference.appStateKey("pref_show_syncing_progress_banner_key"),
         true,
     )
-    fun syncExtensions() = preferenceStore.getBoolean("pref_sync_extensions", true)
-    fun syncUninstalls() = preferenceStore.getBoolean("pref_sync_uninstalls", true)
+    fun syncExtensions() = preferenceStore.getBoolean(PREF_SYNC_EXTENSIONS, false)
+    fun syncExtensionInstallConsent() = preferenceStore.getBoolean(
+        Preference.appStateKey(PREF_SYNC_EXTENSION_INSTALL_CONSENT),
+        false,
+    )
+    fun syncUninstalls() = preferenceStore.getBoolean(PREF_SYNC_UNINSTALLS, false)
+
+    /** `REASON:package` for each wanted extension that the last reconcile left out. */
+    fun extensionsNotInstalled() = preferenceStore.getStringSet(
+        Preference.appStateKey("sync_extensions_not_installed"),
+        emptySet(),
+    )
+
+    /**
+     * Both defaults were on until they became opt-in. On the first start with this version, a device
+     * that already has sync set up gets them written down as on. The marker keeps a device that sets
+     * up sync later on the new defaults.
+     */
+    fun keepExtensionSyncOnUpgrade() {
+        val checked = preferenceStore.getBoolean(Preference.appStateKey("extension_sync_upgrade_checked"), false)
+        if (checked.get()) return
+        if (isSyncEnabled()) {
+            listOf(syncExtensions(), syncUninstalls()).forEach { if (!it.isSet()) it.set(true) }
+        }
+        checked.set(true)
+    }
     // KMK <--
+
+    companion object {
+        const val PREF_SYNC_EXTENSIONS = "pref_sync_extensions"
+        const val PREF_SYNC_UNINSTALLS = "pref_sync_uninstalls"
+        const val PREF_SYNC_EXTENSION_INSTALL_CONSENT = "pref_sync_extension_install_consent"
+
+        val LOCAL_ONLY_PREF_KEYS = setOf(
+            PREF_SYNC_EXTENSIONS,
+            PREF_SYNC_UNINSTALLS,
+        )
+    }
 }

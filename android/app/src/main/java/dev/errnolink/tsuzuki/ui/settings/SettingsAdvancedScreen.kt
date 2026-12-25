@@ -13,9 +13,11 @@ import android.webkit.WebView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -29,6 +31,10 @@ import androidx.core.net.toUri
 import androidx.core.text.HtmlCompat
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.errnolink.tsuzuki.data.merge.store.MergeConversionStart
+import dev.errnolink.tsuzuki.data.merge.store.MergeStoreSwitch
+import dev.errnolink.tsuzuki.system.ExitHistory
+import dev.errnolink.tsuzuki.system.timeText
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.extension.interactor.TrustExtension
 import eu.kanade.domain.source.service.SourcePreferences
@@ -36,7 +42,6 @@ import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.debug.DebugInfoScreen
 import eu.kanade.tachiyomi.R
-import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.library.MetadataUpdateJob
 import eu.kanade.tachiyomi.network.NetworkHelper
@@ -71,6 +76,7 @@ import exh.source.ExhPreferences
 import exh.util.toAnnotatedString
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.coroutines.launch
 import logcat.LogPriority
@@ -91,6 +97,7 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.components.LabeledCheckbox
+import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
@@ -111,9 +118,10 @@ object TsuzukiSettingsAdvancedScreen : SearchableSettings {
 val prefKeys: Set<String> = setOf(
         "pref_hardware_bitmap_threshold",
         "pref_display_profile_key",
-        "pref_always_decode_long_strip_with_ssiv",
+        "redact_sensitive_headers",
         "doh_provider",
         "default_user_agent",
+        "eh_is_hentai_enabled",
         "eh_enable_source_blacklist",
         "download_include_chapter_url_hash",
     )
@@ -131,6 +139,10 @@ val prefKeys: Set<String> = setOf(
         val downloadPreferences = remember { Injekt.get<DownloadPreferences>() }
         // SY <--
 
+        val exits = remember { ExitHistory(context, Injekt.get()).list() }
+        var showExits by rememberSaveable { mutableStateOf(false) }
+        ExitHistorySheet(visible = showExits, exits = exits, onDismissRequest = { showExits = false })
+
         val troubleshooting = newGroup(
             title = "Troubleshoot",
             items = listOfNotNull(
@@ -143,6 +155,17 @@ val prefKeys: Set<String> = setOf(
                         }
                     },
                 ),
+                if (ExitHistory.isSupported) {
+                    val latest = exits.firstOrNull()
+                    Preference.PreferenceItem.TextPreference(
+                        title = stringResource(MR.strings.tsuzuki_exit_history),
+                        subtitle = latest?.let { "${stringResource(it.kind.label)}, ${it.timeText(context)}" }
+                            ?: stringResource(MR.strings.tsuzuki_exit_history_none),
+                        onClick = if (latest != null) ({ showExits = true }) else null,
+                    )
+                } else {
+                    null
+                },
                 if (!isReleaseBuildType) {
                     Preference.PreferenceItem.TextPreference(
                         title = "Share performance log",
@@ -156,15 +179,19 @@ val prefKeys: Set<String> = setOf(
                 } else {
                     null
                 },
-                Preference.PreferenceItem.SwitchPreference(
-                    preference = networkPreferences.redactSensitiveHeaders(),
-                    title = stringResource(MR.strings.tsuzuki_redact_sensitive_headers),
-                    subtitle = stringResource(MR.strings.tsuzuki_redact_sensitive_headers_summary),
-                    onValueChanged = {
-                        context.toast(MR.strings.requires_app_restart)
-                        true
-                    },
-                ),
+                if (EHLogLevel.isExtraLogging()) {
+                    Preference.PreferenceItem.SwitchPreference(
+                        preference = networkPreferences.redactSensitiveHeaders(),
+                        title = stringResource(MR.strings.tsuzuki_redact_sensitive_headers),
+                        subtitle = stringResource(MR.strings.tsuzuki_redact_sensitive_headers_summary),
+                        onValueChanged = {
+                            context.toast(MR.strings.requires_app_restart)
+                            true
+                        },
+                    )
+                } else {
+                    null
+                },
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(MR.strings.pref_debug_info),
                     onClick = { navigator.push(DebugInfoScreen()) },
@@ -255,11 +282,6 @@ val prefKeys: Set<String> = setOf(
                     enabled = !ImageUtil.HARDWARE_BITMAP_UNSUPPORTED &&
                         GLUtil.DEVICE_TEXTURE_LIMIT > GLUtil.SAFE_TEXTURE_LIMIT,
                 ),
-                Preference.PreferenceItem.SwitchPreference(
-                    preference = basePreferences.alwaysDecodeLongStripWithSSIV(),
-                    title = stringResource(MR.strings.pref_always_decode_long_strip_with_ssiv_2),
-                    subtitle = stringResource(MR.strings.pref_always_decode_long_strip_with_ssiv_summary),
-                ),
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(MR.strings.pref_display_profile),
                     subtitle = displayProfileName,
@@ -318,26 +340,47 @@ val prefKeys: Set<String> = setOf(
 
     @Composable
     private fun getDataGroup(): Preference.PreferenceGroup {
-        val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
 
         return Preference.PreferenceGroup(
             title = "Data cleanup",
-            preferenceItems = persistentListOf(
-                Preference.PreferenceItem.TextPreference(
-                    title = stringResource(MR.strings.pref_invalidate_download_cache),
-                    subtitle = stringResource(MR.strings.pref_invalidate_download_cache_summary),
-                    onClick = {
-                        Injekt.get<DownloadCache>().invalidateCache()
-                        context.toast(MR.strings.download_cache_invalidated)
-                    },
-                ),
+            preferenceItems = listOfNotNull(
+                mergeUpdateRow(),
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(MR.strings.pref_clear_database),
                     subtitle = stringResource(MR.strings.pref_clear_database_summary),
                     onClick = { navigator.push(TsuzukiClearDatabaseScreen()) },
                 ),
-            ),
+            ).toImmutableList(),
+        )
+    }
+
+    /** Only there while merged titles in the old form are left. */
+    @Composable
+    private fun mergeUpdateRow(): Preference.PreferenceItem.TextPreference? {
+        if (!MergeStoreSwitch.ENABLED) return null
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+        val start = remember { MergeConversionStart(context.applicationContext) }
+        val progress by MergeConversionStart.progress.collectAsState()
+        val waiting by produceState(0, progress == null) { value = start.waiting() }
+        var ask by rememberSaveable { mutableStateOf(false) }
+        MergeUpdateSheet(
+            visible = ask,
+            onConfirm = {
+                ask = false
+                scope.updateMergedTitles(context.applicationContext)
+            },
+            onDismissRequest = { ask = false },
+        )
+        if (waiting == 0 && progress == null) return null
+        return Preference.PreferenceItem.TextPreference(
+            title = stringResource(MR.strings.tsuzuki_merge_update),
+            subtitle = progress?.let {
+                if (it.at == 0) stringResource(MR.strings.creating_backup) else stringResource(MR.strings.tsuzuki_merge_update_at, it.at, it.of)
+            } ?: pluralStringResource(MR.plurals.tsuzuki_merge_update_left, waiting, waiting),
+            enabled = progress == null,
+            onClick = { ask = true },
         )
     }
 
@@ -350,36 +393,55 @@ val prefKeys: Set<String> = setOf(
 
         val userAgentPref = networkPreferences.defaultUserAgent()
         val userAgent by userAgentPref.collectAsState()
+        val clearCookiesLabel = stringResource(MR.strings.pref_clear_cookies)
+        val clearWebViewLabel = stringResource(MR.strings.pref_clear_webview_data)
+        var confirmNetworkAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+
+        confirmNetworkAction?.let { (actionTitle, action) ->
+            ConfirmSheet(
+                visible = true,
+                title = actionTitle,
+                message = stringResource(MR.strings.tsuzuki_clear_confirm_desc),
+                confirmLabel = actionTitle,
+                destructive = true,
+                onConfirm = action,
+                onDismissRequest = { confirmNetworkAction = null },
+            )
+        }
 
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.label_network),
             preferenceItems = persistentListOf(
                 Preference.PreferenceItem.TextPreference(
-                    title = stringResource(MR.strings.pref_clear_cookies),
+                    title = clearCookiesLabel,
                     onClick = {
-                        networkHelper.cookieJar.removeAll()
-                        context.toast(MR.strings.cookies_cleared)
+                        confirmNetworkAction = clearCookiesLabel to {
+                            networkHelper.cookieJar.removeAll()
+                            context.toast(MR.strings.cookies_cleared)
+                        }
                     },
                 ),
                 Preference.PreferenceItem.TextPreference(
-                    title = stringResource(MR.strings.pref_clear_webview_data),
+                    title = clearWebViewLabel,
                     onClick = {
-                        try {
-                            WebView(context).run {
-                                setDefaultSettings()
-                                clearCache(true)
-                                clearFormData()
-                                clearHistory()
-                                clearSslPreferences()
+                        confirmNetworkAction = clearWebViewLabel to {
+                            try {
+                                WebView(context).run {
+                                    setDefaultSettings()
+                                    clearCache(true)
+                                    clearFormData()
+                                    clearHistory()
+                                    clearSslPreferences()
+                                }
+                                WebStorage.getInstance().deleteAllData()
+                                context.applicationInfo?.dataDir?.let {
+                                    File("$it/app_webview/").deleteRecursively()
+                                }
+                                context.toast(MR.strings.webview_data_deleted)
+                            } catch (e: Throwable) {
+                                logcat(LogPriority.ERROR, e)
+                                context.toast(MR.strings.cache_delete_error)
                             }
-                            WebStorage.getInstance().deleteAllData()
-                            context.applicationInfo?.dataDir?.let {
-                                File("$it/app_webview/").deleteRecursively()
-                            }
-                            context.toast(MR.strings.webview_data_deleted)
-                        } catch (e: Throwable) {
-                            logcat(LogPriority.ERROR, e)
-                            context.toast(MR.strings.cache_delete_error)
                         }
                     },
                 ),
@@ -439,6 +501,32 @@ val prefKeys: Set<String> = setOf(
     ): Preference.PreferenceGroup {
         val scope = rememberCoroutineScope()
         val context = LocalContext.current
+        val resetFlagsLabel = stringResource(MR.strings.pref_reset_viewer_flags)
+        var confirmResetFlags by rememberSaveable { mutableStateOf(false) }
+
+        if (confirmResetFlags) {
+            ConfirmSheet(
+                visible = true,
+                title = resetFlagsLabel,
+                message = stringResource(MR.strings.tsuzuki_clear_confirm_desc),
+                confirmLabel = resetFlagsLabel,
+                destructive = true,
+                onConfirm = {
+                    scope.launchNonCancellable {
+                        val success = Injekt.get<ResetViewerFlags>().await()
+                        withUIContext {
+                            val message = if (success) {
+                                MR.strings.pref_reset_viewer_flags_success
+                            } else {
+                                MR.strings.pref_reset_viewer_flags_error
+                            }
+                            context.toast(message)
+                        }
+                    }
+                },
+                onDismissRequest = { confirmResetFlags = false },
+            )
+        }
 
         return Preference.PreferenceGroup(
             title = "Library maintenance",
@@ -448,21 +536,9 @@ val prefKeys: Set<String> = setOf(
                     onClick = { scope.launchNonCancellable { MetadataUpdateJob.startNow(context) } },
                 ),
                 Preference.PreferenceItem.TextPreference(
-                    title = stringResource(MR.strings.pref_reset_viewer_flags),
+                    title = resetFlagsLabel,
                     subtitle = stringResource(MR.strings.pref_reset_viewer_flags_summary),
-                    onClick = {
-                        scope.launchNonCancellable {
-                            val success = Injekt.get<ResetViewerFlags>().await()
-                            withUIContext {
-                                val message = if (success) {
-                                    MR.strings.pref_reset_viewer_flags_success
-                                } else {
-                                    MR.strings.pref_reset_viewer_flags_error
-                                }
-                                context.toast(message)
-                            }
-                        }
-                    },
+                    onClick = { confirmResetFlags = true },
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = libraryPreferences.updateMangaTitles(),
@@ -503,6 +579,11 @@ val prefKeys: Set<String> = setOf(
             )
         }
         val extensionRows = listOfNotNull(
+            Preference.PreferenceItem.SwitchPreference(
+                preference = remember { Injekt.get<ExhPreferences>() }.isHentaiEnabled(),
+                title = stringResource(SYMR.strings.toggle_hentai_features),
+                subtitle = stringResource(SYMR.strings.toggle_hentai_features_summary),
+            ),
             Preference.PreferenceItem.ListPreference(
                 preference = extensionInstallerPref,
                 entries = extensionInstallerPref.entries

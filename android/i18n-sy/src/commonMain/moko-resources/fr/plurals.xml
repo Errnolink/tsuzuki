@@ -10,26 +10,6 @@
         <item quantity="many">%d temps de verrouillage</item>
         <item quantity="other">%d temps de verrouillage</item>
     </plurals>
-    <plurals name="pref_tag_sorting_desc">
-        <item quantity="one">%1$d tag dans la liste de tri. Cela ajoute une option dans la bibliothèque pour trier par une liste de tag basée sur la priorité, ce qui signifie que les séries seront triées de manière à prioriser celles avec les tags que vous souhaitez</item>
-        <item quantity="many">%1$d tags dans la liste de tri. Cela ajoute une option dans la bibliothèque pour trier par une liste de tag basée sur la priorité, ce qui signifie que les séries seront triées de manière à prioriser celles avec les tags que vous souhaitez</item>
-        <item quantity="other">%1$d tags dans la liste de tri. Cela ajoute une option dans la bibliothèque pour trier par une liste de tag basée sur la priorité, ce qui signifie que les séries seront triées de manière à prioriser celles avec les tags que vous souhaitez</item>
-    </plurals>
-    <plurals name="migrate_entry">
-        <item quantity="one">Migrer %1$d%2$s série ?</item>
-        <item quantity="many">Migrer %1$d%2$s séries ?</item>
-        <item quantity="other">Migrer %1$d%2$s séries ?</item>
-    </plurals>
-    <plurals name="copy_entry">
-        <item quantity="one">Copie %1$d%2$s série ?</item>
-        <item quantity="many">Copie %1$d%2$s séries ?</item>
-        <item quantity="other">Copie %1$d%2$s séries ?</item>
-    </plurals>
-    <plurals name="entry_migrated">
-        <item quantity="one">%d série migrée</item>
-        <item quantity="many">%d séries migrées</item>
-        <item quantity="other">%d séries migrées</item>
-    </plurals>
     <!-- Extra gallery info -->
     <plurals name="num_pages">
         <item quantity="one">%1$d page</item>
@@ -37,11 +17,6 @@
         <item quantity="other">%1$d pages</item>
     </plurals>
     <!-- Enhanced E/ExHentai Browse View -->
-    <plurals name="browse_language_and_pages">
-        <item quantity="one">%2$s %1$d page</item>
-        <item quantity="many">%2$s %1$d pages</item>
-        <item quantity="other">%2$s %1$d pages</item>
-    </plurals>
     <!-- Humanize time -->
     <plurals name="humanize_year">
         <item quantity="one">%1$d an auparavant</item>
@@ -82,10 +57,5 @@
         <item quantity="one">Réessai %1$d page échouée…</item>
         <item quantity="many">Réessai %1$d pages échouées…</item>
         <item quantity="other">Réessai %1$d pages échouées…</item>
-    </plurals>
-    <plurals name="row_count">
-        <item quantity="one">%d ligne</item>
-        <item quantity="many">%d lignes</item>
-        <item quantity="other">%d lignes</item>
     </plurals>
 </resources>

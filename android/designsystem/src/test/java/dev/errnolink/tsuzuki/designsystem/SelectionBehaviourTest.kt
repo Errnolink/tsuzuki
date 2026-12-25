@@ -76,9 +76,9 @@ class SelectionBehaviourTest {
     }
 
     @Test
-    fun `the selected capsule squares off and the pad tightens`() {
+    fun `the selected capsule stays round and the pad tightens`() {
         val rest = chipRestRadius(minHeight = 40.dp)
-        assertTrue(ChipSelectedRadius < rest, "selected corner must be tighter than the capsule")
+        assertEquals(rest, chipSelectedRadius(40.dp))
         assertEquals(10.dp, chipSelectedPadStart(selected = true, base = 12.dp))
         assertEquals(12.dp, chipSelectedPadStart(selected = false, base = 12.dp))
     }

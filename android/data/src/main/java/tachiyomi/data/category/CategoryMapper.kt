@@ -14,6 +14,7 @@ object CategoryMapper {
         uid: Long,
         version: Long,
         lastModifiedAt: Long,
+        icon: String?,
     ): Category {
         return Category(
             id = id,
@@ -26,6 +27,7 @@ object CategoryMapper {
             uid = uid,
             version = version,
             lastModifiedAt = lastModifiedAt,
+            icon = icon,
         )
     }
 }

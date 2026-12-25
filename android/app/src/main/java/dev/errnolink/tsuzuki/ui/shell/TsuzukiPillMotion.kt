@@ -354,6 +354,8 @@ class TsuzukiPillMotion(scope: CoroutineScope?, initialIndex: Int) {
         rest: () -> Size,
         lifted: () -> Size,
         centerPx: () -> Offset,
+        /** The tabs stand under each other, so the pill stretches downwards. */
+        vertical: Boolean = false,
         stretch: () -> Float = { 0f },
     ): Modifier = Modifier.layout { measurable, constraints ->
         val restSize = rest()
@@ -367,8 +369,8 @@ class TsuzukiPillMotion(scope: CoroutineScope?, initialIndex: Int) {
                 translationY = center.y - height / 2f
                 transformOrigin = TransformOrigin(0.5f, 0.5f)
                 val live = liveSize(restSize, lifted())
-                scaleX = pillStretchScale(live.width / width, stretch())
-                scaleY = live.height / height
+                scaleX = if (vertical) live.width / width else pillStretchScale(live.width / width, stretch())
+                scaleY = if (vertical) live.height / height * (1f + stretch()) else live.height / height
             }
         }
     }

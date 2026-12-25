@@ -6,13 +6,13 @@
 The same library, the same categories, the same page, on your phone and your PC.
 
 [![Download for Android](https://img.shields.io/badge/Download-Android-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Errnolink/tsuzuki/releases/latest/download/tsuzuki-arm64-v8a.apk)
-[![Download for Windows](https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Errnolink/tsuzuki/releases/download/v0.2.2/TsuzukiReader-win-Setup.exe)
+[![Download for Windows](https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Errnolink/tsuzuki/releases/latest/download/TsuzukiReader-win-Setup.exe)
 
 [![Latest release](https://img.shields.io/github/v/release/Errnolink/tsuzuki?style=flat-square&label=release)](https://github.com/Errnolink/tsuzuki/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Errnolink/tsuzuki/total?style=flat-square)](https://github.com/Errnolink/tsuzuki/releases)
 [![License](https://img.shields.io/github/license/Errnolink/tsuzuki?style=flat-square)](LICENSE)
 
-<img src="docs/images/android.png" alt="Tsuzuki on Android: library, title page, paged reader and webtoon reader" width="100%">
+<img src="docs/images/android.png" alt="Tsuzuki on Android: Library, Feed and Browse" width="100%">
 
 </div>
 
@@ -26,24 +26,24 @@ The same library, the same categories, the same page, on your phone and your PC.
 
 ## Windows
 
-A native WinUI 3 reader that is also the sync hub.
+A native WinUI 3 manga reader. It works on its own, and it is also the sync hub for your phone.
 
 <div align="center">
-<img src="docs/images/windows.png" alt="Tsuzuki on Windows: home screen with Up next and Continue reading" width="100%">
+<img src="docs/images/windows.png" alt="Tsuzuki on Windows: Home with Continue reading and New chapters" width="100%">
 </div>
 
 ## Install
 
 | Platform | File | Notes |
 |---|---|---|
-| Android 8+ | [`tsuzuki-arm64-v8a.apk`](https://github.com/Errnolink/tsuzuki/releases/latest/download/tsuzuki-arm64-v8a.apk) | Almost every phone from the last few years. For other CPUs use [`tsuzuki-universal.apk`](https://github.com/Errnolink/tsuzuki/releases/latest/download/tsuzuki-universal.apk). Android asks once to allow installs from your browser or file manager. The app updates itself and keeps your library. |
-| Windows 10 / 11 (64-bit) | [`TsuzukiReader-win-Setup.exe`](https://github.com/Errnolink/tsuzuki/releases/download/v0.2.2/TsuzukiReader-win-Setup.exe) | The installer is not code-signed, so SmartScreen asks once: **More info**, then **Run anyway**. Allow Tsuzuki on private networks on first run so your phone can reach it. Updates install on restart. |
+| Android 10+ | [`tsuzuki-arm64-v8a.apk`](https://github.com/Errnolink/tsuzuki/releases/latest/download/tsuzuki-arm64-v8a.apk) | Almost every phone from the last few years. For other CPUs use [`tsuzuki-universal.apk`](https://github.com/Errnolink/tsuzuki/releases/latest/download/tsuzuki-universal.apk). Android asks once to allow installs from your browser or file manager. The app updates itself and keeps your library. |
+| Windows 10 / 11 (64-bit) | [`TsuzukiReader-win-Setup.exe`](https://github.com/Errnolink/tsuzuki/releases/latest/download/TsuzukiReader-win-Setup.exe) | The installer is not code-signed, so SmartScreen asks once: **More info**, then **Run anyway**. Allow Tsuzuki on private networks on first run so your phone can reach it. Updates install on restart. |
 
 All releases: [Releases page](https://github.com/Errnolink/tsuzuki/releases). What changed in each: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Pairing
 
-1. **Windows:** Settings > Sync > **Pair a phone**. A QR code appears.
+1. **Windows:** open **Devices** in the sidebar. A QR code appears.
 2. **Android:** scan it with the camera and confirm **Pair**, or scan it from Settings > Backup & sync. You can also type the address and key shown on the PC.
 
 Both devices need the same network, and Windows must treat it as Private. Tailscale works too. The protocol is in [`docs/SYNC.md`](docs/SYNC.md).

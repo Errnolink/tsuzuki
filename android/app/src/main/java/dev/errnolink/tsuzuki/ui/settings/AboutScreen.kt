@@ -11,7 +11,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,6 +43,7 @@ import dev.errnolink.tsuzuki.update.AppDownloadWorker
 import dev.errnolink.tsuzuki.update.AppUpdateChecker
 import dev.errnolink.tsuzuki.update.AppUpdatePermission
 import dev.errnolink.tsuzuki.update.CheckResult
+import dev.errnolink.tsuzuki.update.UpdateNotifier
 import dev.errnolink.tsuzuki.update.UpdatePreferences
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.more.settings.screen.about.OpenSourceLicensesScreen
@@ -82,6 +82,7 @@ object TsuzukiAboutScreen : Screen() {
         val coroutineScope = rememberCoroutineScope()
         var isCheckingUpdate by remember { mutableStateOf(false) }
         var updateStatus by remember { mutableStateOf<String?>(null) }
+        var needsNewerAndroid by remember { mutableStateOf<String?>(null) }
 
         SettingsScaffold(
             title = stringResource(MR.strings.pref_category_about),
@@ -125,15 +126,14 @@ object TsuzukiAboutScreen : Screen() {
                         title = stringResource(MR.strings.version),
                         value = BuildConfig.VERSION_NAME,
                         chevron = false,
-                        divider = true,
                         onClick = {
                             context.copyToClipboard(BuildConfig.VERSION_NAME, BuildConfig.VERSION_NAME)
                         },
                     )
                     GroupedRow(
                         title = stringResource(MR.strings.check_for_updates),
+                        subtitle = needsNewerAndroid,
                         value = if (isCheckingUpdate) null else updateStatus,
-                        divider = true,
                         leading = if (isCheckingUpdate) {
                             { ProgressMark(progress = 0f, label = stringResource(MR.strings.check_for_updates)) }
                         } else {
@@ -144,13 +144,18 @@ object TsuzukiAboutScreen : Screen() {
                             if (isCheckingUpdate) return@GroupedRow
                             isCheckingUpdate = true
                             updateStatus = null
+                            needsNewerAndroid = null
                             coroutineScope.launch {
                                 try {
                                     when (val result = AppUpdateChecker().checkForUpdate(isUserPrompt = true)) {
                                         is CheckResult.NewUpdate -> {
                                             updateStatus = "${result.candidate.versionName} · " +
                                                 context.stringResource(MR.strings.update_check_notification_download_in_progress)
-                                            AppDownloadWorker.start(context, result.candidate.downloadUrl)
+                                            AppDownloadWorker.start(context, result.candidate)
+                                        }
+                                        is CheckResult.NeedsNewerAndroid -> {
+                                            needsNewerAndroid = UpdateNotifier.needsNewerAndroidText(context, result)
+                                            updatePreferences.saidNeedsSdk().set(result.sdk)
                                         }
                                         is CheckResult.NoNewUpdate -> {
                                             updateStatus = context.stringResource(MR.strings.update_check_no_new_updates)
@@ -175,7 +180,6 @@ object TsuzukiAboutScreen : Screen() {
                                 AppUpdatePermission.openInstallPermissionSettings(context)
                             }
                         },
-                        divider = false,
                     )
                 }
             }
@@ -185,7 +189,6 @@ object TsuzukiAboutScreen : Screen() {
                         title = stringResource(MR.strings.licenses),
                         value = null,
                         chevron = true,
-                        divider = false,
                         onClick = { navigator.push(OpenSourceLicensesScreen()) },
                     )
                 }

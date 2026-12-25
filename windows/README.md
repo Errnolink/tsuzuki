@@ -1,6 +1,6 @@
 # Tsuzuki for Windows
 
-A manga reader for Windows that keeps the Tsuzuki Android app in step: same library, same categories, same page. One app; there is no separate server to install.
+A manga reader for Windows that works on its own and can keep the Tsuzuki Android app in step: same library, same categories, same page. One app; there is no separate server to install.
 
 - **Library and reading.** MangaDex built in: popular, latest, search, chapters, single-page, two-page and long-strip reading, exact page progress.
 - **Phone sync.** The app is also the sync hub. Pair your phone over Wi-Fi with the QR code; library, categories, read state and page progress move both ways. Titles from other sources show here with their progress and are read on the phone.

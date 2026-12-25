@@ -13,17 +13,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
-import androidx.compose.material3.SnackbarData
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -45,7 +40,6 @@ import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.designsystem.minimumTouchTarget
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
-import kotlinx.coroutines.delay
 
 @Composable
 fun DetailIcon(
@@ -110,29 +104,6 @@ internal fun DetailLabeledAction(
 fun DetailGlassGroup(modifier: Modifier = Modifier, context: GlassContext? = null, content: @Composable RowScope.() -> Unit) {
     GlassSurface(context, modifier) {
         Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically, content = content)
-    }
-}
-
-@Composable
-fun DetailField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    label: String,
-    modifier: Modifier = Modifier,
-    singleLine: Boolean = true,
-    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TsuzukiText(label, style = TsuzukiTheme.typography.footnote, color = TsuzukiTheme.colors.secondary)
-        BasicTextField(
-            value = value, onValueChange = onValueChange, singleLine = singleLine,
-            keyboardOptions = keyboardOptions,
-            textStyle = TsuzukiTheme.typography.body.copy(color = TsuzukiTheme.colors.text),
-            cursorBrush = SolidColor(TsuzukiTheme.colors.accent),
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(TsuzukiCorners.field))
-                .background(TsuzukiTheme.colors.elevated).padding(14.dp)
-                .semantics { contentDescription = label },
-        )
     }
 }
 

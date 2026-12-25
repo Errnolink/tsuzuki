@@ -4,10 +4,12 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import dev.errnolink.tsuzuki.extension.ExtensionApkVerifier
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.tachiyomi.extension.installer.Installer
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
+import eu.kanade.tachiyomi.extension.model.identityKey
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.util.storage.getUriCompat
 import eu.kanade.tachiyomi.util.system.isPackageInstalled
@@ -21,8 +23,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
 import logcat.LogPriority
+import mihon.domain.extension.interactor.GetExtensionStores
+import mihon.domain.extension.model.ExtensionStore
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -36,16 +41,19 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal class ExtensionInstaller(
     private val context: Context,
+    private val extensionInstaller: Preference<BasePreferences.ExtensionInstaller> =
+        Injekt.get<BasePreferences>().extensionInstaller(),
+    private val httpClient: OkHttpClient = Injekt.get<NetworkHelper>().client,
+    private val getApprovedStores: suspend () -> List<ExtensionStore> = {
+        Injekt.get<GetExtensionStores>().get()
+    },
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
 
     // KMK -->
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val activeSteps = ConcurrentHashMap<Long, MutableStateFlow<InstallStep>>()
     // KMK <--
-    private val extensionInstaller = Injekt.get<BasePreferences>().extensionInstaller()
-
-    private val httpClient: OkHttpClient = Injekt.get<NetworkHelper>().client
 
     /**
      * Adds the given extension to the downloads queue and returns an observable containing its
@@ -55,9 +63,8 @@ internal class ExtensionInstaller(
      * @param extension The extension to install.
      */
     fun downloadAndInstall(url: String, extension: Extension): Flow<InstallStep> {
-        val pkgName = extension.pkgName +
-            // KMK -->
-            "_${extension.signatureHash}"
+        // KMK -->
+        val pkgName = extension.identityKey
         val downloadId = pkgName.toDownloadId()
         // KMK <--
         cancelInstall(pkgName)
@@ -87,8 +94,26 @@ internal class ExtensionInstaller(
                         }
                     }
 
+                val installer = extensionInstaller.get()
+                val approvedStores = getApprovedStores()
+                val verification = ExtensionApkVerifier.verify(
+                    context = context,
+                    apkFile = tmpFile,
+                    extension = extension,
+                    approvedStores = approvedStores,
+                    enforceNonDowngrade = installer == BasePreferences.ExtensionInstaller.PRIVATE,
+                )
+                if (verification is ExtensionApkVerifier.VerificationResult.Rejected) {
+                    logcat(LogPriority.ERROR) {
+                        "Rejected extension APK for '${extension.pkgName}' (${verification.reason}): ${verification.message}"
+                    }
+                    tmpFile.delete()
+                    step.value = InstallStep.Error
+                    return@launch
+                }
+
                 step.value = InstallStep.Installing
-                installApk(downloadId, tmpFile)
+                installApk(downloadId, tmpFile, installer, extension, approvedStores)
             } catch (e: Exception) {
                 if (e is InterruptedException) {
                     // Canceled
@@ -117,8 +142,14 @@ internal class ExtensionInstaller(
      *
      * @param tempFile The file of the extension to install. Delete after use.
      */
-    private fun installApk(downloadId: Long, tempFile: File) {
-        when (val installer = extensionInstaller.get()) {
+    private fun installApk(
+        downloadId: Long,
+        tempFile: File,
+        installer: BasePreferences.ExtensionInstaller,
+        extension: Extension,
+        approvedStores: List<ExtensionStore>,
+    ) {
+        when (installer) {
             BasePreferences.ExtensionInstaller.LEGACY -> {
                 val intent = Intent(context, ExtensionInstallActivity::class.java)
                     .setDataAndType(tempFile.getUriCompat(context), APK_MIME)
@@ -128,8 +159,18 @@ internal class ExtensionInstaller(
                 context.startActivity(intent)
             }
             BasePreferences.ExtensionInstaller.PRIVATE -> {
+                val availableStore = (extension as? Extension.Available)?.store
                 try {
-                    if (ExtensionLoader.installPrivateExtensionFile(context, tempFile)) {
+                    if (
+                        ExtensionLoader.installPrivateExtensionFile(
+                            context = context,
+                            file = tempFile,
+                            expectedPkgName = extension.pkgName,
+                            expectedSigningKey = availableStore?.signingKey ?: extension.signatureHash,
+                            expectedStoreIndexUrl = availableStore?.indexUrl,
+                            approvedStores = approvedStores,
+                        )
+                    ) {
                         updateInstallStep(downloadId, InstallStep.Installed)
                     } else {
                         updateInstallStep(downloadId, InstallStep.Error)

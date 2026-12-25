@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 56 % black: white words keep more than 4.5 to 1 on it, even over a white wallpaper. -->
+    <color name="new_chapter_widget_half">#8F000000</color>
+</resources>

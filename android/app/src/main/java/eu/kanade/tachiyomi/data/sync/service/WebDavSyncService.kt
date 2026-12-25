@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.data.sync.service
 
 import android.content.Context
+import dev.errnolink.tsuzuki.sync.SyncRefused
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.tachiyomi.data.backup.models.Backup
 import eu.kanade.tachiyomi.data.sync.SyncNotifier
@@ -94,6 +95,10 @@ class WebDavSyncService(
             .build()
 
         val response = client.newCall(request).await()
+        if (response.code == HttpStatus.SC_UNAUTHORIZED) {
+            response.close()
+            throw SyncRefused("WebDAV sign-in failed (401)")
+        }
         val success = response.isSuccessful || response.code == 405 || response.code == 409
         response.close()
         return success
@@ -107,14 +112,14 @@ class WebDavSyncService(
             val finalSyncData = if (remoteData != null) {
                 assert(etag.isNotEmpty()) { "ETag should never be empty if remote data is not null" }
                 xLogD("Try update remote data with ETag(%s)", etag)
-                mergeSyncData(syncData, remoteData)
+                mergeFile(syncData, remoteData)
             } else {
                 xLogD("Try overwrite remote data with ETag(%s)", etag)
-                syncData
+                toFile(syncData)
             }
 
             pushSyncData(finalSyncData, etag)
-            return SyncResult(requireNotNull(finalSyncData.backup), changed = remoteData != null)
+            return SyncResult(fromFile(requireNotNull(finalSyncData.backup)), changed = remoteData != null)
         } catch (e: Exception) {
             xLogE("WebDAV sync error:", e)
             notifier.showSyncError(e.message)
@@ -149,6 +154,7 @@ class WebDavSyncService(
                     }
                 } else {
                     val body = response.body.string()
+                    if (response.code == HttpStatus.SC_UNAUTHORIZED) throw SyncRefused("Failed to download: $body")
                     throw WebDavException("Failed to download: $body")
                 }
             }
@@ -175,6 +181,7 @@ class WebDavSyncService(
             response.isSuccessful -> {
                 val newETag = response.headers["ETag"]?.trim('"') ?: ""
                 if (newETag.isNotEmpty()) syncPreferences.lastSyncEtag().set(newETag)
+                lastSynced.rememberTitles(backup.backupManga)
                 xLogI("WebDAV sync completed")
             }
             response.code == HttpStatus.SC_PRECONDITION_FAILED -> {

@@ -73,18 +73,17 @@ fun MangaDexLanguageFilter(state: MangaDexChapterPresentation) {
     if (state.languages.size < 2) return
     val selected = state.selected.ifEmpty { state.languages }
     InsetGroupedList(title = "Chapter languages", footer = "Only filters this title's display. Read progress and downloaded chapters stay intact.") {
-        state.languages.forEachIndexed { index, language ->
+        state.languages.forEach { language ->
             val label = MdLang.fromIsoCode(language)?.name?.lowercase()?.replace('_', ' ')?.replaceFirstChar(Char::uppercase) ?: language.uppercase()
             GroupedRow(
                 label,
                 checked = language in selected,
-                divider = index != state.languages.size - 1,
                 onCheckedChange = { checked ->
                     val next = if (checked) selected + language else selected - language
                     if (next.isNotEmpty()) MangaDexPreferences().mangaLanguages(id).set(next)
                 },
             )
         }
-        GroupedRow("Show all languages", divider = false, onClick = { MangaDexPreferences().mangaLanguages(id).delete() })
+        GroupedRow("Show all languages", onClick = { MangaDexPreferences().mangaLanguages(id).delete() })
     }
 }

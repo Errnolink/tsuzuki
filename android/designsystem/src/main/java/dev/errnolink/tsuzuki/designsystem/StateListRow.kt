@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,7 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -58,7 +56,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
@@ -154,12 +151,10 @@ fun StateListRow(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
-    divider: Boolean = false,
-    dividerStart: Dp = if (leading != null) 68.dp else 16.dp,
 ) {
     val colors = TsuzukiTheme.colors
     val rowModifier = modifier
-        .heightIn(min = 56.dp)
+        .heightIn(min = TsuzukiSpacing.rowMin)
         .then(
             when {
                 onClick != null && onLongClick != null -> Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
@@ -168,7 +163,7 @@ fun StateListRow(
             },
         )
     Row(
-        rowModifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        rowModifier.padding(horizontal = TsuzukiSpacing.row, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -192,9 +187,6 @@ fun StateListRow(
         }
         StateRowTrailing(trailing)
     }
-    if (divider) {
-        Spacer(Modifier.padding(start = dividerStart).fillMaxWidth().height(TsuzukiSpacing.hairline).background(colors.separator))
-    }
 }
 
 @Composable
@@ -203,16 +195,14 @@ private fun StateRowTrailing(state: RowState) {
         is RowState.Action -> {
             val colors = TsuzukiTheme.colors
             val interaction = remember { MutableInteractionSource() }
-            val pressState = rememberPressShapeState(interaction, restRadius = 17.dp)
-            val shape = if (pressState.enabled) pressState.shape else CircleShape
             Box(
                 Modifier
-                    .then(if (pressState.enabled) Modifier.pressShapeScale(pressState) else Modifier.pressScale(interaction))
+                    .pressScale(interaction)
                     .minimumInteractiveComponentSize()
                     .defaultMinSize(minWidth = 34.dp, minHeight = 34.dp)
-                    .clip(shape)
+                    .clip(CircleShape)
                     .background(stateRowActionFill(colors, state.destructive))
-                    .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = state.onClick)
+                    .clickable(interactionSource = interaction, indication = hoverIndication(round = true), role = Role.Button, onClick = state.onClick)
                     .padding(horizontal = 14.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -226,16 +216,14 @@ private fun StateRowTrailing(state: RowState) {
         is RowState.Circle -> {
             val colors = TsuzukiTheme.colors
             val interaction = remember { MutableInteractionSource() }
-            val pressState = rememberPressShapeState(interaction, restRadius = 20.dp)
-            val shape = if (pressState.enabled) pressState.shape else CircleShape
             Box(
                 Modifier
-                    .then(if (pressState.enabled) Modifier.pressShapeScale(pressState) else Modifier.pressScale(interaction))
+                    .pressScale(interaction)
                     .minimumInteractiveComponentSize()
                     .size(40.dp)
-                    .clip(shape)
+                    .clip(CircleShape)
                     .background(colors.elevated)
-                    .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = state.onClick),
+                    .clickable(interactionSource = interaction, indication = hoverIndication(round = true), role = Role.Button, onClick = state.onClick),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -430,7 +418,7 @@ private fun SwipeActionButton(
     Box(
         modifier
             .background(action.background)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .clickable(interactionSource = interaction, indication = hoverIndication(round = true), role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
                 contentDescription = action.label
@@ -438,7 +426,12 @@ private fun SwipeActionButton(
         contentAlignment = Alignment.Center,
     ) {
         val ink = if (action.background.luminance() > 0.45f) Color.Black.copy(alpha = 0.87f) else Color.White
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        // Only the words move: the colour behind them fills the row to its edge.
+        Column(
+            Modifier.pressScale(interaction),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
             Icon(action.icon, null, Modifier.size(22.dp), tint = ink)
             TsuzukiText(
                 action.label,

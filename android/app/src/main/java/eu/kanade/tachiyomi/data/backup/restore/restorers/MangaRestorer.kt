@@ -1,7 +1,9 @@
 package eu.kanade.tachiyomi.data.backup.restore.restorers
 
+import android.app.Application
 import dev.errnolink.tsuzuki.data.backup.BackupRestoreHardening
 import dev.errnolink.tsuzuki.mangadex.backup.NekoBackupMapper
+import dev.errnolink.tsuzuki.sync.SyncedCopies
 import kotlinx.serialization.json.JsonObject
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
@@ -11,6 +13,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupHistory
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.models.BackupMergedMangaReference
 import eu.kanade.tachiyomi.data.backup.models.BackupTracking
+import eu.kanade.tachiyomi.data.backup.models.backupTrackMapper
 import exh.EXHMigrations
 import exh.source.MERGED_SOURCE_ID
 import tachiyomi.data.DatabaseHandler
@@ -56,6 +59,8 @@ class MangaRestorer(
 ) {
     private var now = ZonedDateTime.now()
     private var currentFetchWindow = fetchInterval.getWindow(now)
+
+    private val syncedLinks by lazy { SyncedCopies.linksOf(Injekt.get<Application>()).links() }
 
     init {
         now = ZonedDateTime.now()
@@ -236,7 +241,9 @@ class MangaRestorer(
 
                 when {
                     dbChapter == null -> chapter // New chapter
-                    chapter.forComparison() == dbChapter.forComparison() -> null // Same state; skip
+                    // Same state; skip. A sync still takes the higher version, or the next change here would count as an old one.
+                    chapter.forComparison() == dbChapter.forComparison() &&
+                        !(isSync && chapter.version > dbChapter.version) -> null
                     else -> updateChapterBasedOnSyncState(chapter, dbChapter) // Update existed chapter
                 }
             }
@@ -467,11 +474,22 @@ class MangaRestorer(
                 }
 
                 // Update to an existing track
-                dbTrack.copy(
+                val updated = dbTrack.copy(
                     remoteId = track.remoteId,
                     libraryId = track.libraryId,
                     lastChapterRead = max(dbTrack.lastChapterRead, track.lastChapterRead),
                 )
+                when {
+                    !isSync || track.remoteId != dbTrack.remoteId -> updated
+                    // Untouched on this phone since the last sync, so the other side alone changed it.
+                    syncedLinks[SyncedCopies.linkKey(manga.source, manga.url, it.syncId)] == SyncedCopies.print(dbTrack.toBackup()) ->
+                        updated.copy(status = track.status, score = track.score, startDate = track.startDate, finishDate = track.finishDate)
+                    // Both sides may have changed it: the status goes with the further chapter, a rating given here stays.
+                    else -> updated.copy(
+                        status = if (track.lastChapterRead > dbTrack.lastChapterRead) track.status else dbTrack.status,
+                        score = if (dbTrack.score == 0.0) track.score else dbTrack.score,
+                    )
+                }
             }
             .partition { it.id > 0 }
 
@@ -601,6 +619,11 @@ class MangaRestorer(
         return null
     }
     // SY <--
+
+    private fun Track.toBackup() = backupTrackMapper(
+        id, mangaId, trackerId, remoteId, libraryId, title, lastChapterRead, totalChapters, status, score, remoteUrl,
+        startDate, finishDate, private,
+    )
 
     private fun Track.forComparison() = this.copy(id = 0L, mangaId = 0L)
 

@@ -14,24 +14,8 @@ namespace Tsuzuki.App.Next;
 public sealed partial class CoverTile : Button
 {
     private static Style? tileStyle;
-    private static Style? roundStyle;
-    private readonly Border coverFrame;
-    private readonly CoverImage cover;
-    private readonly Border badge;
-    private readonly TextBlock badgeText;
-    private readonly Border phone;
-    private readonly Grid progress;
-    private readonly Grid overlay;
-    private readonly Button continueButton;
-    private readonly Button moreButton;
-    private readonly TextBlock title;
-    private readonly TextBlock caption;
-    private bool hovered;
-    private bool selectionActive;
 
-    public CoverTile()
-    {
-        Style = tileStyle ??= (Style)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+    internal static Style BareStyle => tileStyle ??= (Style)Microsoft.UI.Xaml.Markup.XamlReader.Load(
             """
             <Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Button">
               <Setter Property="Background" Value="Transparent" />
@@ -44,20 +28,42 @@ public sealed partial class CoverTile : Button
               <Setter Property="Template">
                 <Setter.Value>
                   <ControlTemplate TargetType="Button">
-                    <ContentPresenter Content="{TemplateBinding Content}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top" />
+                    <ContentPresenter Content="{TemplateBinding Content}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
                   </ControlTemplate>
                 </Setter.Value>
               </Setter>
             </Style>
             """);
+    private static Style? roundStyle;
+    private readonly Border coverFrame;
+    private readonly CoverImage cover;
+    private readonly CoverSlot coverSlot;
+    private readonly Border badge;
+    private readonly TextBlock badgeText;
+    private readonly Border missing;
+    private readonly Border check;
+    private readonly Grid progress;
+    private readonly Grid overlay;
+    private readonly Button continueButton;
+    private readonly Button moreButton;
+    private readonly TextBlock title;
+    private readonly TextBlock caption;
+    private bool hovered;
+    private readonly TextBlock ghostTitle;
+    private readonly TextBlock overlayTitle;
+    private readonly GradientStop overlayShade = new() { Offset = 1 };
+    private bool selectionActive;
+    private bool selected;
+    private bool showTitle = true;
 
+    public CoverTile()
+    {
+        Style = BareStyle;
         cover = new CoverImage { DecodeWidth = 320 };
-        var aspect = new AspectBox { Ratio = 1.5 };
-        aspect.Children.Add(cover);
 
         badgeText = new TextBlock
         {
-            FontSize = 12,
+            FontSize = Tz.Type.Caption * Tz.RenderScale,
             FontWeight = FontWeights.SemiBold,
             Foreground = LibraryActions.Brush("TextOnAccentFillColorPrimaryBrush"),
             TextLineBounds = TextLineBounds.Tight,
@@ -67,44 +73,59 @@ public sealed partial class CoverTile : Button
         badge = new Border
         {
             Background = LibraryActions.Brush("AccentFillColorDefaultBrush"),
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(6, 0, 6, 0),
-            MinWidth = 22,
-            Height = 20,
+            CornerRadius = Design.Tz.Radius("TzPillRadius"),
+            Padding = new Thickness(Tz.Space.Compact, 0, Tz.Space.Compact, 0),
+            MinWidth = Tz.Size.Badge,
+            MinHeight = Tz.Size.Badge,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 6, 6, 0),
+            Margin = new Thickness(0, Tz.Space.Compact, Tz.Space.Compact, 0),
             Child = badgeText,
         };
 
-        phone = new Border
+        missing = new Border
         {
-            Width = 24,
-            Height = 24,
-            CornerRadius = new CornerRadius(4),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(180, 20, 20, 20)),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(6),
-            Child = new FontIcon { Glyph = "\uE8EA", FontFamily = LibraryActions.Symbols, FontSize = 13, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White) },
+            Margin = new Thickness(0, 0, Tz.Space.XSmall, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new FontIcon { Glyph = Icons.Puzzle, FontFamily = LibraryActions.Symbols, FontSize = Tz.Icon.Medium, Foreground = LibraryActions.Brush("TextFillColorSecondaryBrush") },
         };
-        ToolTipService.SetToolTip(phone, "Reads on your phone only");
-        AutomationProperties.SetName(phone, "Reads on your phone only");
+        ToolTipService.SetToolTip(missing, "Source not on this PC");
+        AutomationProperties.SetName(missing, "Source not on this PC");
+
+        check = new Border
+        {
+            Margin = new Thickness(0, 0, Tz.Space.XSmall, 0),
+            Width = Tz.Size.GlyphBox,
+            Height = Tz.Size.GlyphBox,
+            VerticalAlignment = VerticalAlignment.Center,
+            CornerRadius = Design.Tz.Radius("TzPillRadius"),
+            Background = LibraryActions.Brush("TzAccent"),
+            Visibility = Visibility.Collapsed,
+            Child = new FontIcon
+            {
+                Glyph = Icons.Check,
+                FontFamily = LibraryActions.Symbols,
+                FontSize = Tz.Icon.Small,
+                Foreground = LibraryActions.Brush("TzOnAccent"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        };
 
         progress = new Grid
         {
-            Height = 3,
+            Height = Tz.Size.Progress,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(110, 0, 0, 0)),
+            Background = LibraryActions.Brush("TzOnImageScrim"),
             IsHitTestVisible = false,
             ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition() },
         };
         progress.Children.Add(new Border { Background = LibraryActions.Brush("AccentFillColorDefaultBrush") });
 
-        continueButton = Round("\uE768", "Continue", 34, accent: true);
+        continueButton = Round(Icons.Play, "Continue", Tz.Size.ControlSmall, play: true);
         continueButton.HorizontalAlignment = HorizontalAlignment.Left;
         continueButton.Click += (_, _) => _ = Log.Guard("next-tile-continue", () => Data is { } data ? MangaActions.ContinueAsync(data.MangaId, coverFrame) : Task.CompletedTask);
-        moreButton = Round("\uE712", "More actions", 30, accent: false);
+        moreButton = Round(Icons.More, "More actions", Tz.Size.ControlSmall, play: false);
         moreButton.HorizontalAlignment = HorizontalAlignment.Right;
         moreButton.Click += (_, _) => ShowActions(moreButton, null);
 
@@ -112,63 +133,100 @@ public sealed partial class CoverTile : Button
         {
             Opacity = 0,
             IsHitTestVisible = false,
-            Padding = new Thickness(8, 0, 8, 10),
+            Padding = new Thickness(Tz.Space.Small, 0, Tz.Space.Small, Tz.Space.Small),
             Background = new LinearGradientBrush
             {
                 StartPoint = new Windows.Foundation.Point(0, 0.45),
                 EndPoint = new Windows.Foundation.Point(0, 1),
                 GradientStops =
                 {
-                    new GradientStop { Color = Windows.UI.Color.FromArgb(0, 0, 0, 0), Offset = 0 },
-                    new GradientStop { Color = Windows.UI.Color.FromArgb(170, 0, 0, 0), Offset = 1 },
+                    new GradientStop { Color = Microsoft.UI.Colors.Transparent, Offset = 0 },
+                    overlayShade,
                 },
             },
             OpacityTransition = Motion.Reduced ? null : new ScalarTransition { Duration = TimeSpan.FromMilliseconds(167) },
         };
         overlay.Children.Add(continueButton);
         overlay.Children.Add(moreButton);
+        overlayTitle = new TextBlock
+        {
+            Style = LibraryActions.Style("TzBodyStrong"),
+            Foreground = LibraryActions.Brush("TzOnImage"),
+            FontSize = Tz.Type.Small,
+            LineHeight = Tz.Type.SmallLine,
+            TextWrapping = TextWrapping.Wrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 3,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 0, Tz.Size.ControlSmall + Tz.Space.Compact),
+            Visibility = Visibility.Collapsed,
+        };
+        overlay.Children.Add(overlayTitle);
+        ghostTitle = new TextBlock
+        {
+            Style = LibraryActions.Style("TzBody"),
+            Foreground = LibraryActions.Brush("TextFillColorSecondaryBrush"),
+            TextAlignment = TextAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 4,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(Tz.Space.Small),
+            Visibility = Visibility.Collapsed,
+        };
+        ShadeOverlay();
 
         var coverGrid = new Grid();
-        coverGrid.Children.Add(aspect);
+        coverGrid.Children.Add(ghostTitle);
+        coverGrid.Children.Add(cover);
         coverGrid.Children.Add(overlay);
         coverGrid.Children.Add(progress);
         coverGrid.Children.Add(badge);
-        coverGrid.Children.Add(phone);
 
         coverFrame = new Border
         {
-            CornerRadius = new CornerRadius(6),
+            CornerRadius = Design.Tz.Radius("TzCoverRadius"),
             BorderBrush = LibraryActions.Brush("CardStrokeColorDefaultBrush"),
-            BorderThickness = new Thickness(1),
-            Background = LibraryActions.Brush("CardBackgroundFillColorDefaultBrush"),
+            BorderThickness = new Thickness(Tz.Space.Hairline),
+            Background = LibraryActions.Brush("TzCardBackground"),
             Child = coverGrid,
             TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(167) },
         };
 
+        coverSlot = new CoverSlot(coverFrame, cover);
+
         title = new TextBlock
         {
-            Style = LibraryActions.Style("BodyStrongTextBlockStyle"),
-            FontSize = 13,
-            LineHeight = 18,
-            Height = 36,
+            Style = LibraryActions.Style("TzBodyStrong"),
+            FontSize = Tz.Type.Small * Tz.RenderScale,
+            LineHeight = Tz.Type.SmallLine * Tz.TextScale,
+            MinHeight = Tz.TitleHeight,
             TextWrapping = TextWrapping.Wrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxLines = 2,
-            Margin = new Thickness(0, 8, 0, 0),
+            MaxLines = Tz.TitleLines,
+            Margin = new Thickness(0, Tz.Space.Compact, 0, 0),
         };
         caption = new TextBlock
         {
-            Style = LibraryActions.Style("CaptionTextBlockStyle"),
+            Style = LibraryActions.Style("TzCaption"),
             Foreground = LibraryActions.Brush("TextFillColorSecondaryBrush"),
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 1,
-            Margin = new Thickness(0, 2, 0, 0),
         };
 
+        var marks = new StackPanel { Orientation = Orientation.Horizontal, Children = { check, missing } };
+        var captionRow = new Grid
+        {
+            ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition() },
+        };
+        Grid.SetColumn(caption, 1);
+        captionRow.Children.Add(marks);
+        captionRow.Children.Add(caption);
+
         var root = new StackPanel();
-        root.Children.Add(coverFrame);
+        root.Children.Add(coverSlot);
         root.Children.Add(title);
-        root.Children.Add(caption);
+        root.Children.Add(captionRow);
         Content = root;
 
         PointerEntered += (_, _) => Hover(true);
@@ -195,6 +253,31 @@ public sealed partial class CoverTile : Button
 
     public FrameworkElement CoverElement => coverFrame;
 
+    public bool ShowTitle
+    {
+        get => showTitle;
+        set
+        {
+            if (showTitle == value)
+            {
+                return;
+            }
+            showTitle = value;
+            title.Visibility = caption.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+            overlayTitle.Visibility = ghostTitle.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+            ShadeOverlay();
+        }
+    }
+
+    private void ShadeOverlay()
+    {
+        var shade = (Windows.UI.Color)Application.Current.Resources["TzOnImageScrimBase"];
+        shade.A = showTitle ? (byte)0x73 : (byte)0xD9;
+        overlayShade.Color = shade;
+    }
+
+    public void SetCoverRatio(double ratio) => coverSlot.SetSlotRatio(ratio);
+
     public event EventHandler<CoverTile>? Clicked;
 
     public bool SelectionActive
@@ -203,13 +286,40 @@ public sealed partial class CoverTile : Button
         set
         {
             selectionActive = value;
-            IsHitTestVisible = !value;
-            IsTabStop = !value;
             if (value)
             {
                 Hover(false);
             }
+            else if (selected)
+            {
+                Selected = false;
+            }
+            UpdateSelectionStatus();
         }
+    }
+
+    public bool Selected
+    {
+        get => selected;
+        set
+        {
+            if (selected == value)
+            {
+                return;
+            }
+            selected = value;
+            check.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+            if (value)
+            {
+                Hover(false);
+            }
+            UpdateSelectionStatus();
+        }
+    }
+
+    private void UpdateSelectionStatus()
+    {
+        AutomationProperties.SetItemStatus(this, selected ? "selected" : selectionActive ? "not selected" : string.Empty);
     }
 
     private LibraryEntry? Entry => Data?.Tag as LibraryEntry;
@@ -221,9 +331,11 @@ public sealed partial class CoverTile : Button
             return;
         }
         title.Text = data.Title;
+        overlayTitle.Text = data.Title;
+        ghostTitle.Text = data.Title;
         caption.Text = data.Caption;
         ToolTipService.SetToolTip(title, data.Title);
-        cover.SourceId = data.Source;
+        cover.SourceId = data.CoverSource;
         if (cover.Url != data.ThumbnailUrl)
         {
             cover.Url = data.ThumbnailUrl;
@@ -234,7 +346,8 @@ public sealed partial class CoverTile : Button
         }
         badge.Visibility = data.Badge > 0 ? Visibility.Visible : Visibility.Collapsed;
         badgeText.Text = data.Badge > 999 ? "999+" : data.Badge.ToString();
-        phone.Visibility = data.PhoneOnly ? Visibility.Visible : Visibility.Collapsed;
+        missing.Visibility = data.SourceMissing ? Visibility.Visible : Visibility.Collapsed;
+        coverSlot.FitFrame();
         var (read, total) = Entry is { } entry ? LibraryActions.Progress(entry) : (0, 0);
         if (read > 0 && read < total)
         {
@@ -255,9 +368,9 @@ public sealed partial class CoverTile : Button
         {
             name += ", " + data.Caption;
         }
-        if (data.PhoneOnly)
+        if (data.SourceMissing)
         {
-            name += ", reads on your phone only";
+            name += ", source not on this PC";
         }
         AutomationProperties.SetName(this, name);
         Hover(!selectionActive && (IsPointerOver || FocusState != FocusState.Unfocused));
@@ -301,7 +414,7 @@ public sealed partial class CoverTile : Button
         coverFrame.Translation = on ? new Vector3(0, -3, 16) : Vector3.Zero;
     }
 
-    private static Button Round(string glyph, string label, double size, bool accent)
+    private static Button Round(string glyph, string label, double size, bool play)
     {
         roundStyle ??= (Style)Microsoft.UI.Xaml.Markup.XamlReader.Load(
             """
@@ -312,7 +425,7 @@ public sealed partial class CoverTile : Button
               <Setter Property="Template">
                 <Setter.Value>
                   <ControlTemplate TargetType="Button">
-                    <Grid x:Name="Root" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Background="{TemplateBinding Background}" CornerRadius="999">
+                    <Grid x:Name="Root" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
                       <VisualStateManager.VisualStateGroups>
                         <VisualStateGroup x:Name="CommonStates">
                           <VisualState x:Name="Normal" />
@@ -340,10 +453,11 @@ public sealed partial class CoverTile : Button
             Style = roundStyle,
             Width = size,
             Height = size,
+            CornerRadius = Design.Tz.Radius("TzPillRadius"),
             VerticalAlignment = VerticalAlignment.Bottom,
-            Background = accent ? LibraryActions.Brush("AccentFillColorDefaultBrush") : new SolidColorBrush(Windows.UI.Color.FromArgb(150, 32, 32, 32)),
-            Foreground = accent ? LibraryActions.Brush("TextOnAccentFillColorPrimaryBrush") : new SolidColorBrush(Microsoft.UI.Colors.White),
-            Content = LibraryActions.Glyph(glyph, accent ? 14 : 16),
+            Background = play ? LibraryActions.Brush("TzText") : LibraryActions.Brush("TzOnImageScrim"),
+            Foreground = play ? LibraryActions.Brush("TzBackground") : LibraryActions.Brush("TzOnImage"),
+            Content = LibraryActions.Glyph(glyph, play ? Tz.Icon.Small : Tz.Icon.Medium),
         };
         AutomationProperties.SetName(button, label);
         ToolTipService.SetToolTip(button, label);

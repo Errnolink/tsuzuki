@@ -8,8 +8,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.dp
 import dev.errnolink.tsuzuki.designsystem.GroupedRow
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import eu.kanade.presentation.more.settings.Preference
@@ -19,7 +17,6 @@ fun MultiSelectListPreferenceWidget(
     preference: Preference.PreferenceItem.MultiSelectListPreference,
     values: Set<String>,
     onValuesChange: (Set<String>) -> Unit,
-    divider: Boolean = true,
 ) {
     var isDialogShown by remember { mutableStateOf(false) }
 
@@ -29,7 +26,6 @@ fun MultiSelectListPreferenceWidget(
         subtitle = preference.subtitleProvider(values, preference.entries),
         value = null,
         chevron = true,
-        divider = divider,
         leading = preference.icon?.let {
             {
                 Icon(it, null, Modifier.size(PreferenceLeadingIconWidth), tint = TsuzukiTheme.colors.secondary)

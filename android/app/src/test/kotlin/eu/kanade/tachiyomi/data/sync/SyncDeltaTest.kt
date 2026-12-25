@@ -42,6 +42,17 @@ class SyncDeltaTest {
     }
 
     @Test
+    fun `a clock behind the last sync means a full upload, a clock that runs on doesn't`() {
+        fun plan(now: Long, lastFull: Long = 1_000_000, lastPushed: Long = 1_000) =
+            planUpload(now, cursor = 40, fullRequested = false, lastFull = lastFull, lastPushed = lastPushed)
+        plan(1_000_000) shouldBe UploadPlan(full = false, since = 1_000, startedAt = 1_000)
+        plan(1_060_000) shouldBe UploadPlan(full = false, since = 1_000, startedAt = 1_060)
+        plan(990_000) shouldBe UploadPlan(full = true, since = 0, startedAt = 990)
+        plan(1_060_000, lastFull = 2_000_000).full shouldBe true
+        plan(1_000_000 + 25 * 60 * 60 * 1000L) shouldBe UploadPlan(full = true, since = 1_000, startedAt = 1_000 + 25 * 60 * 60)
+    }
+
+    @Test
     fun `boundary equality is retained`() {
         val delta = selectSyncDelta(
             Backup(backupManga = listOf(manga("/edge", lastModifiedAt = 100))),

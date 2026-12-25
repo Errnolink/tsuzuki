@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,17 +26,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.errnolink.tsuzuki.designsystem.M3Motion
-import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
-import dev.errnolink.tsuzuki.designsystem.coverShape
-import dev.errnolink.tsuzuki.designsystem.insetDivider
 import dev.errnolink.tsuzuki.designsystem.Skeleton
 import dev.errnolink.tsuzuki.designsystem.SkeletonClock
 import dev.errnolink.tsuzuki.designsystem.TsuzukiCorners
+import dev.errnolink.tsuzuki.designsystem.TsuzukiLayout
+import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
+import dev.errnolink.tsuzuki.designsystem.coverShape
 import tachiyomi.domain.library.model.LibraryDisplayMode
 
 private val skeletonLineFractions = floatArrayOf(0.85f, 0.62f, 0.74f, 0.5f)
@@ -112,9 +112,7 @@ private fun SkeletonCover(width: Dp, modifier: Modifier = Modifier) {
 
 @Composable
 private fun SkeletonGroupRow(
-    shape: CornerBasedShape,
-    dividerInset: Dp,
-    divider: Boolean,
+    shape: Shape,
     verticalPadding: Dp,
     modifier: Modifier = Modifier,
     horizontalPadding: Dp = 20.dp,
@@ -126,7 +124,6 @@ private fun SkeletonGroupRow(
             .padding(horizontal = horizontalPadding)
             .clip(shape)
             .background(TsuzukiTheme.colors.grouped)
-            .then(if (divider) Modifier.insetDivider(dividerInset) else Modifier)
             .padding(horizontal = 12.dp, vertical = verticalPadding)
             .heightIn(min = TsuzukiTheme.spacing.touchTarget),
         contentAlignment = Alignment.CenterStart,
@@ -137,12 +134,11 @@ private fun SkeletonGroupRow(
 
 @Composable
 fun SourceRowSkeleton(
-    shape: CornerBasedShape,
-    divider: Boolean,
+    shape: Shape,
     index: Int,
     modifier: Modifier = Modifier,
 ) {
-    SkeletonGroupRow(shape, 56.dp, divider, 8.dp, modifier) {
+    SkeletonGroupRow(shape = shape, verticalPadding = 8.dp, modifier = modifier) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Skeleton(Modifier.size(32.dp), shape = RoundedCornerShape(8.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -154,34 +150,12 @@ fun SourceRowSkeleton(
 }
 
 @Composable
-fun HistoryRowSkeleton(
-    shape: CornerBasedShape,
-    divider: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    SkeletonGroupRow(shape, 72.dp, divider, 10.dp, modifier) {
-        Row(horizontalArrangement = Arrangement.spacedBy(TsuzukiTheme.spacing.medium), verticalAlignment = Alignment.CenterVertically) {
-            SkeletonCover(48.dp)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SkeletonLine(0.82f, 15.dp)
-                SkeletonLine(0.45f, 11.dp)
-            }
-            Skeleton(
-                Modifier.width(64.dp).height(28.dp),
-                shape = RoundedCornerShape(TsuzukiCorners.capsulePercent),
-            )
-        }
-    }
-}
-
-@Composable
 fun UpdateRowSkeleton(
-    shape: CornerBasedShape,
-    divider: Boolean,
+    shape: Shape,
     index: Int,
     modifier: Modifier = Modifier,
 ) {
-    SkeletonGroupRow(shape, 64.dp, divider, 8.dp, modifier) {
+    SkeletonGroupRow(shape = shape, verticalPadding = 8.dp, modifier = modifier) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             SkeletonCover(40.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -189,28 +163,6 @@ fun UpdateRowSkeleton(
                 SkeletonLine(skeletonLineFraction(index), 12.dp)
             }
             Skeleton(Modifier.size(24.dp), shape = CircleShape)
-        }
-    }
-}
-
-@Composable
-fun DownloadRowSkeleton(
-    shape: CornerBasedShape,
-    divider: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    SkeletonGroupRow(shape, 56.dp, divider, 12.dp, modifier, horizontalPadding = TsuzukiTheme.spacing.gutter) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(TsuzukiTheme.spacing.medium),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Skeleton(Modifier.size(24.dp), shape = RoundedCornerShape(6.dp))
-            SkeletonCover(40.dp)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SkeletonLine(0.78f, 13.dp)
-                SkeletonLine(0.58f, 11.dp)
-                SkeletonLine(0.35f, 10.dp)
-            }
         }
     }
 }
@@ -275,11 +227,11 @@ fun FeedSectionSkeleton(modifier: Modifier = Modifier) {
 @Composable
 fun CoverRowSkeleton(modifier: Modifier = Modifier) {
     Row(
-        modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier.fillMaxWidth().padding(horizontal = TsuzukiLayout.gridEdge, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(TsuzukiLayout.gridColumnGap),
     ) {
         repeat(3) { card ->
-            Column(Modifier.width(120.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.width(TsuzukiLayout.searchCover), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Skeleton(
                     Modifier.fillMaxWidth().aspectRatio(2f / 3f),
                     shape = coverShape(),

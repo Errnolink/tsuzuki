@@ -11,22 +11,26 @@ namespace Tsuzuki.App.Controls;
 
 public delegate void TileAction(MangaTile tile);
 
-public sealed record TileData(long MangaId, string Title, string? ThumbnailUrl, string Caption, int Badge, bool PhoneOnly, bool Merged, object? Tag = null, bool InLibrary = false, TileAction? AddAction = null, long Source = 0);
+public sealed record TileData(long MangaId, string Title, string? ThumbnailUrl, string Caption, int Badge, bool SourceMissing, bool Merged, object? Tag = null, bool InLibrary = false, TileAction? AddAction = null, long Source = 0)
+{
+    public long CoverSource { get; init; } = Source;
+}
 
 public sealed partial class MangaTile : Button
 {
     private static Style? tileStyle;
     private static Style? addButtonStyle;
     private readonly Border coverFrame;
+    private readonly CoverSlot slot;
     private readonly CoverImage cover;
     private readonly Border badge;
     private readonly TextBlock badgeText;
     private readonly StackPanel marks;
     private readonly TextBlock title;
     private readonly TextBlock caption;
+    private readonly FontIcon inLibrary;
     private readonly Grid coverGrid;
     private Button? add;
-    private FontIcon? addIcon;
     private MenuFlyout? addMenu;
     private bool addShown;
     private string marksShown = "|";
@@ -54,43 +58,41 @@ public sealed partial class MangaTile : Button
             """);
 
         cover = new CoverImage { DecodeWidth = 320 };
-        var aspect = new AspectBox { Ratio = 1.5 };
-        aspect.Children.Add(cover);
 
-        badgeText = new TextBlock { FontSize = 11, FontWeight = FontWeights.Bold, Foreground = Design.Theme.Brush("TzOnAccent"), TextLineBounds = TextLineBounds.Tight, VerticalAlignment = VerticalAlignment.Center };
+        badgeText = new TextBlock { FontSize = Tz.Type.Micro, FontWeight = FontWeights.Bold, Foreground = Design.Theme.Brush("TzOnAccent"), TextLineBounds = TextLineBounds.Tight, VerticalAlignment = VerticalAlignment.Center };
         badge = new Border
         {
             Background = Design.Theme.Brush("TzAccent"),
             BorderBrush = Design.Theme.Brush("TzBackground"),
-            BorderThickness = new Thickness(1.5),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(6, 1, 6, 1),
-            MinWidth = 24,
-            Height = 20,
+            BorderThickness = new Thickness(Tz.Space.Tiny),
+            CornerRadius = Design.Tz.Radius("TzPillRadius"),
+            Padding = new Thickness(Tz.Space.Compact, Tz.Space.Hairline, Tz.Space.Compact, Tz.Space.Hairline),
+            MinWidth = Tz.Size.Badge,
+            Height = Tz.Size.Badge,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 8, 8, 0),
+            Margin = new Thickness(0, Tz.Space.Small, Tz.Space.Small, 0),
             Child = badgeText,
         };
         marks = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 4,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(8),
+            Spacing = Tz.Space.XSmall,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(Tz.Space.Small),
         };
 
         coverGrid = new Grid();
-        coverGrid.Children.Add(aspect);
+        coverGrid.Children.Add(cover);
         coverGrid.Children.Add(badge);
         coverGrid.Children.Add(marks);
 
         coverFrame = new Border
         {
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = Design.Tz.Radius("TzCoverRadius"),
             BorderBrush = Design.Theme.Brush("TzStrokeStrong"),
-            BorderThickness = new Thickness(1),
+            BorderThickness = new Thickness(Tz.Space.Hairline),
             Child = coverGrid,
             TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(220) },
             ScaleTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(220) },
@@ -99,19 +101,28 @@ public sealed partial class MangaTile : Button
         title = new TextBlock
         {
             Style = Res<Style>("TzBodyStrong"),
-            FontSize = 13,
-            LineHeight = 17,
-            Height = 36,
+            FontSize = Tz.Type.Small * Tz.RenderScale,
+            LineHeight = Tz.Type.SmallLine * Tz.TextScale,
+            MinHeight = Tz.TitleHeight,
             TextWrapping = TextWrapping.Wrap,
-            MaxLines = 2,
-            Margin = new Thickness(2, 10, 2, 0),
+            MaxLines = Tz.TitleLines,
+            Margin = new Thickness(Tz.Space.Tiny, Tz.Space.Small, Tz.Space.Tiny, 0),
         };
-        caption = new TextBlock { Style = Res<Style>("TzCaption"), Margin = new Thickness(2, 3, 2, 0), MaxLines = 1 };
+        caption = new TextBlock { Style = Res<Style>("TzCaption"), MaxLines = 1 };
+        Grid.SetColumn(caption, 1);
+        inLibrary = new FontIcon { Glyph = Icons.Check, FontFamily = Res<FontFamily>("TzIconFont"), FontSize = Tz.Icon.Small, Foreground = Design.Theme.Brush("TzAccent"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, Tz.Space.XSmall, 0) };
+        ToolTipService.SetToolTip(inLibrary, "In your library");
+        var captionRow = new Grid { Margin = new Thickness(Tz.Space.Tiny, Tz.Space.Tiny, Tz.Space.Tiny, 0) };
+        captionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        captionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        captionRow.Children.Add(inLibrary);
+        captionRow.Children.Add(caption);
 
         var root = new StackPanel();
-        root.Children.Add(coverFrame);
+        slot = new CoverSlot(coverFrame, cover);
+        root.Children.Add(slot);
         root.Children.Add(title);
-        root.Children.Add(caption);
+        root.Children.Add(captionRow);
         Content = root;
 
         PointerEntered += (_, _) => { Lift(true); ShowAddPointer(true); };
@@ -149,7 +160,7 @@ public sealed partial class MangaTile : Button
         title.Text = data.Title;
         caption.Text = data.Caption;
         var url = data.ThumbnailUrl;
-        cover.SourceId = data.Source;
+        cover.SourceId = data.CoverSource;
         if (cover.Url != url)
         {
             cover.Url = url;
@@ -158,27 +169,25 @@ public sealed partial class MangaTile : Button
         {
             cover.Reload();
         }
+        slot.FitFrame();
         badge.Visibility = data.Badge > 0 ? Visibility.Visible : Visibility.Collapsed;
         badgeText.Text = data.Badge > 99 ? "99+" : data.Badge.ToString();
-        var marksKey = $"{data.InLibrary}|{data.Merged}|{data.PhoneOnly}";
+        inLibrary.Visibility = data.InLibrary ? Visibility.Visible : Visibility.Collapsed;
+        var marksKey = $"{data.Merged}|{data.SourceMissing}";
         if (marksKey != marksShown)
         {
             marksShown = marksKey;
             marks.Children.Clear();
-            if (data.InLibrary)
-            {
-                marks.Children.Add(Mark(Icons.Check, "In your library"));
-            }
             if (data.Merged)
             {
                 marks.Children.Add(Mark(Icons.Layers, "Merged from several sources"));
             }
-            if (data.PhoneOnly)
+            if (data.SourceMissing)
             {
-                marks.Children.Add(Mark(Icons.Smartphone, "This source reads on your phone only"));
+                marks.Children.Add(Mark(Icons.Puzzle, "Source not on this PC"));
             }
         }
-        AutomationProperties.SetName(this, data.Title);
+        AutomationProperties.SetName(this, data.InLibrary ? data.Title + ", in your library" : data.Title);
         BindAddButton(data);
         coverFrame.Translation = Vector3.Zero;
         coverFrame.Scale = Vector3.One;
@@ -223,7 +232,7 @@ public sealed partial class MangaTile : Button
         {
             return;
         }
-        addIcon = new FontIcon { Glyph = Icons.Plus, FontFamily = Res<FontFamily>("TzIconFont"), FontSize = 16 };
+        var addIcon = new FontIcon { Glyph = Icons.Plus, FontFamily = Res<FontFamily>("TzIconFont"), FontSize = Tz.Icon.Large };
         add = new Button
         {
             Style = addButtonStyle ??= (Style)Microsoft.UI.Xaml.Markup.XamlReader.Load(
@@ -231,14 +240,14 @@ public sealed partial class MangaTile : Button
                 <Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="Button">
                   <Setter Property="Background" Value="{ThemeResource TzTileAction}" />
                   <Setter Property="Foreground" Value="{ThemeResource TzTileActionIcon}" />
-                  <Setter Property="BorderBrush" Value="{ThemeResource TzStroke}" />
+                  <Setter Property="BorderBrush" Value="{ThemeResource TzOnImageStroke}" />
                   <Setter Property="BorderThickness" Value="1" />
                   <Setter Property="Padding" Value="0" />
                   <Setter Property="IsTabStop" Value="False" />
                   <Setter Property="Template">
                     <Setter.Value>
                       <ControlTemplate TargetType="Button">
-                        <Grid Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="16">
+                        <Grid Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
                           <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Foreground="{TemplateBinding Foreground}" />
                         </Grid>
                       </ControlTemplate>
@@ -246,14 +255,17 @@ public sealed partial class MangaTile : Button
                   </Setter>
                 </Style>
                 """),
-            Width = 36,
-            Height = 36,
+            Width = Tz.Size.CoverAction,
+            Height = Tz.Size.CoverAction,
+            CornerRadius = new CornerRadius(Tz.Size.CoverAction / 2),
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(6),
+            Margin = new Thickness(Tz.Space.Small),
             Content = addIcon,
             IsHitTestVisible = false,
         };
+        AutomationProperties.SetName(add, "Add to library");
+        ToolTipService.SetToolTip(add, "Add to library");
         add.Click += OnAddClick;
         Motion.VisualOf(add).Opacity = 0f;
         coverGrid.Children.Add(add);
@@ -262,11 +274,7 @@ public sealed partial class MangaTile : Button
 
     private void ApplyAdd(TileData data)
     {
-        add!.Visibility = Visibility.Visible;
-        addIcon!.Glyph = data.InLibrary ? Icons.Check : Icons.Plus;
-        add.IsEnabled = !data.InLibrary;
-        AutomationProperties.SetName(add, data.InLibrary ? "In your library" : "Add to library");
-        ToolTipService.SetToolTip(add, data.InLibrary ? "In your library" : "Add to library");
+        add!.Visibility = data.InLibrary ? Visibility.Collapsed : Visibility.Visible;
         HideAdd();
         if (DevHarness.HoverForced || IsPointerOver || FocusState != FocusState.Unfocused)
         {
@@ -303,7 +311,7 @@ public sealed partial class MangaTile : Button
         }
     }
 
-    private void ShowAddPointer(bool on)
+    internal void ShowAddPointer(bool on)
     {
         if (on)
         {
@@ -350,11 +358,11 @@ public sealed partial class MangaTile : Button
     {
         var b = new Border
         {
-            Width = 24,
-            Height = 24,
-            CornerRadius = new CornerRadius(12),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(170, 16, 17, 20)),
-            Child = new FontIcon { Glyph = glyph, FontFamily = Res<FontFamily>("TzIconFont"), FontSize = 13, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White) },
+            Width = Tz.Size.Chip,
+            Height = Tz.Size.Chip,
+            CornerRadius = Design.Tz.Radius("TzPillRadius"),
+            Background = Design.Theme.Brush("TzOnImageScrim"),
+            Child = new FontIcon { Glyph = glyph, FontFamily = Res<FontFamily>("TzIconFont"), FontSize = Tz.Icon.Medium, Foreground = Design.Theme.Brush("TzOnImage") },
         };
         ToolTipService.SetToolTip(b, tip);
         return b;

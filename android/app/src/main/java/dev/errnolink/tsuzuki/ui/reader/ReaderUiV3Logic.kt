@@ -3,61 +3,6 @@ package dev.errnolink.tsuzuki.ui.reader
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/**
- * Updates the "Return to p.N" anchor after a non-adjacent navigation jump.
- *
- * Keeps any existing anchor while the user continues jumping around, clears it when returning to
- * the origin page, and only creates a new anchor once a jump spans at least [threshold] pages.
- */
-fun recordPageJumpOrigin(
-    currentOriginPage: Int?,
-    fromPage: Int,
-    toPage: Int,
-    threshold: Int = 3,
-): Int? {
-    if (toPage <= 0 || fromPage <= 0) return currentOriginPage
-    if (currentOriginPage != null) {
-        return if (toPage == currentOriginPage) null else currentOriginPage
-    }
-    return if (abs(toPage - fromPage) >= threshold) fromPage else null
-}
-
-/** Normalized horizontal slice `[startFraction, startFraction + widthFraction]` inside `0f..1f`. */
-data class StoryboardWindow(
-    val startFraction: Float,
-    val widthFraction: Float,
-)
-
-/**
- * Computes the Webtoon storyboard viewport indicator window inside `[0f, 1f]` so the active
- * region stays bounded inside the ribbon at both ends.
- */
-fun computeStoryboardViewportWindow(
-    progress: Float,
-    viewportFraction: Float,
-): StoryboardWindow {
-    val width = viewportFraction.coerceIn(0.12f, 0.42f)
-    val start = progress.coerceIn(0f, 1f) * (1f - width)
-    return StoryboardWindow(startFraction = start, widthFraction = width)
-}
-
-/**
- * Selects up to [maxSamples] evenly distributed 0-based page indices spanning `[0, totalPages - 1]`
- * for the Webtoon storyboard ribbon.
- */
-fun computeStoryboardSampleIndices(
-    totalPages: Int,
-    maxSamples: Int = 12,
-): List<Int> {
-    if (totalPages <= 0 || maxSamples <= 0) return emptyList()
-    if (totalPages <= maxSamples) return (0 until totalPages).toList()
-    if (maxSamples == 1) return listOf(0)
-    val last = totalPages - 1
-    return (0 until maxSamples).map { slot ->
-        ((slot.toFloat() / (maxSamples - 1)) * last).roundToInt().coerceIn(0, last)
-    }
-}
-
 /** Maps a horizontal fraction `0f..1f` along the storyboard ribbon to a 0-based page index. */
 fun resolveWebtoonTargetPageFromFraction(fraction: Float, totalPages: Int): Int {
     if (totalPages <= 1) return 0
@@ -89,66 +34,41 @@ fun resolveWebtoonMinimapPosition(
     return WebtoonMinimapPosition(centerIdx, inPage, effectiveProgress)
 }
 
-data class VerticalViewportRibbonLayout(
-    val stackOffsetYPx: Float,
-    val lensTopPx: Float,
-    val lensHeightPx: Float,
+data class SplitSubPageTarget(
+    val chunkIndex: Int,
+    val chunkFraction: Float,
 )
 
 /**
- * Computes vertical stack translation and zoomed viewport lens position inside a vertical strip of
- * [stripHeightPx] across arbitrary surrounding [pageHeightsPx] where [currentSlotIndex] marks
- * the active page. Continuous across page boundaries.
+ * Combines a `SplitPage` chunk index and its within-chunk scroll fraction into a continuous
+ * whole-page fraction `0f..1f`.
  */
-fun computeMultiPageVerticalRibbonLayout(
-    pageHeightsPx: List<Float>,
-    currentSlotIndex: Int,
-    inPageFraction: Float,
-    stripHeightPx: Float,
-    lensHeightPx: Float,
-): VerticalViewportRibbonLayout {
-    val clampedStripH = stripHeightPx.coerceAtLeast(1f)
-    if (pageHeightsPx.isEmpty()) {
-        val effectiveLensH = lensHeightPx.coerceIn(24f, clampedStripH)
-        return VerticalViewportRibbonLayout(0f, 0f, effectiveLensH)
-    }
-    val safeIdx = currentSlotIndex.coerceIn(0, pageHeightsPx.lastIndex)
-    val precedingH = pageHeightsPx.take(safeIdx).sumOf { it.coerceAtLeast(0f).toDouble() }.toFloat()
-    val currH = pageHeightsPx[safeIdx].coerceAtLeast(0f)
-    val totalStackH = pageHeightsPx.sumOf { it.coerceAtLeast(0f).toDouble() }.toFloat().coerceAtLeast(1f)
-    val effectiveLensH = lensHeightPx.coerceIn(24f, clampedStripH)
-    val maxLensTopInStack = (totalStackH - effectiveLensH).coerceAtLeast(0f)
-    val lensTopInStack = (precedingH + inPageFraction.coerceIn(0f, 1f) * currH)
-        .coerceIn(0f, maxLensTopInStack)
-    val idealScroll = (lensTopInStack + effectiveLensH / 2f) - clampedStripH / 2f
-    val scrollY = idealScroll.coerceIn(0f, (totalStackH - clampedStripH).coerceAtLeast(0f))
-    val stackOffsetYPx = -scrollY
-    val lensTopPx = (lensTopInStack - scrollY).coerceIn(0f, (clampedStripH - effectiveLensH).coerceAtLeast(0f))
-    return VerticalViewportRibbonLayout(
-        stackOffsetYPx = stackOffsetYPx,
-        lensTopPx = lensTopPx,
-        lensHeightPx = effectiveLensH,
-    )
+fun resolveSplitInPageFraction(
+    chunkIndex: Int,
+    totalChunks: Int,
+    chunkFraction: Float,
+): Float {
+    if (totalChunks <= 1) return chunkFraction.coerceIn(0f, 1f)
+    val safeChunk = chunkIndex.coerceIn(0, totalChunks - 1)
+    return ((safeChunk + chunkFraction.coerceIn(0f, 1f)) / totalChunks.toFloat()).coerceIn(0f, 1f)
 }
 
 /**
- * Computes the vertical translation of `[prev, curr, next]` zoomed webtoon pages and the active
- * viewport lens position inside a strip of [stripHeightPx]. Continuous across page boundaries.
+ * Splits a whole-page fraction `0f..1f` back into the matching `SplitPage` chunk index and
+ * within-chunk scroll fraction.
  */
-fun computeVerticalViewportRibbonLayout(
-    prevHeightPx: Float,
-    currHeightPx: Float,
-    nextHeightPx: Float,
+fun resolveSplitSubPageTarget(
     inPageFraction: Float,
-    stripHeightPx: Float,
-    lensHeightPx: Float,
-): VerticalViewportRibbonLayout = computeMultiPageVerticalRibbonLayout(
-    pageHeightsPx = listOf(prevHeightPx, currHeightPx, nextHeightPx),
-    currentSlotIndex = 1,
-    inPageFraction = inPageFraction,
-    stripHeightPx = stripHeightPx,
-    lensHeightPx = lensHeightPx,
-)
+    totalChunks: Int,
+): SplitSubPageTarget {
+    if (totalChunks <= 1) {
+        return SplitSubPageTarget(chunkIndex = 0, chunkFraction = inPageFraction.coerceIn(0f, 0.999f))
+    }
+    val scaled = inPageFraction.coerceIn(0f, 0.9999f) * totalChunks
+    val chunkIndex = scaled.toInt().coerceIn(0, totalChunks - 1)
+    val chunkFraction = (scaled - chunkIndex).coerceIn(0f, 0.999f)
+    return SplitSubPageTarget(chunkIndex = chunkIndex, chunkFraction = chunkFraction)
+}
 
 private const val WARM_AMBER_R = 255
 private const val WARM_AMBER_G = 166

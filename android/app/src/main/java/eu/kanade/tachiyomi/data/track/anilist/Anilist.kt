@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.data.track.anilist
 
+import dev.errnolink.tsuzuki.data.track.TrackerPerson
+import dev.errnolink.tsuzuki.data.track.nullIfNotFound
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.tachiyomi.R
@@ -9,7 +11,6 @@ import eu.kanade.tachiyomi.data.track.DeletableTracker
 import eu.kanade.tachiyomi.data.track.anilist.dto.ALOAuth
 import eu.kanade.tachiyomi.data.track.model.TrackMangaMetadata
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
-import exh.log.xLogW
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -39,7 +40,7 @@ class Anilist(id: Long) : BaseTracker(id, "AniList"), DeletableTracker {
 
     private val json: Json by injectLazy()
 
-    private val interceptor by lazy { AnilistInterceptor(this, getPassword()) }
+    private val interceptor by lazy { AnilistInterceptor(this) }
 
     private val api by lazy { AnilistApi(client, interceptor) }
 
@@ -229,22 +230,22 @@ class Anilist(id: Long) : BaseTracker(id, "AniList"), DeletableTracker {
     override suspend fun login(username: String, password: String) = login(password)
 
     suspend fun login(token: String) {
-        try {
-            val oauth = api.createOAuth(token)
-            interceptor.setAuth(oauth)
-            val currentUser = api.getCurrentUser()
+        // Tsuzuki: a sign-in that fails leaves the old login, if there is one, as it was
+        interceptor.signIn(
+            token = { api.createOAuth(token) },
+            profile = api::getCurrentUser,
+            person = { TrackerPerson(it.name, setOf(TrackerPerson.id(it.id))) },
+        ) { oauth, currentUser ->
             scorePreference.set(currentUser.mediaListOptions.scoreFormat)
             saveCredentials(currentUser.id.toString(), oauth.accessToken)
-        } catch (e: Throwable) {
-            logout()
-            throw e
         }
     }
 
     override fun logout() {
-        super.logout()
-        trackPreferences.trackToken(this).delete()
-        interceptor.setAuth(null)
+        interceptor.signOut {
+            super.logout()
+            trackPreferences.trackToken(this).delete()
+        }
     }
 
     override suspend fun getMangaMetadata(track: DomainTrack): TrackMangaMetadata {
@@ -253,12 +254,9 @@ class Anilist(id: Long) : BaseTracker(id, "AniList"), DeletableTracker {
 
     // SY -->
     override suspend fun searchById(id: String): TrackSearch? {
-        return try {
-            api.searchById(id)
-        } catch (e: Exception) {
-            xLogW("Error during searchById '$id': ${e.message}", e)
-            null
-        }
+        val searchId = id.toIntOrNull() ?: return null
+        // Tsuzuki: only the site's own "not found" is null, an outage throws
+        return nullIfNotFound { api.searchById(searchId) }
     }
     // SY <--
 

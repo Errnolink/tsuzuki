@@ -9,7 +9,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.dp
 import dev.errnolink.tsuzuki.designsystem.GroupedRow
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 
@@ -20,7 +19,6 @@ fun EditTextPreferenceWidget(
     icon: ImageVector?,
     value: String,
     widget: @Composable (() -> Unit)? = null,
-    divider: Boolean = true,
     allowBlank: Boolean = false,
     onConfirm: suspend (String) -> Boolean,
 ) {
@@ -34,7 +32,6 @@ fun EditTextPreferenceWidget(
         },
         value = null,
         chevron = widget == null,
-        divider = divider,
         leading = icon?.let {
             {
                 Icon(it, null, Modifier.size(PreferenceLeadingIconWidth), tint = TsuzukiTheme.colors.secondary)

@@ -21,6 +21,7 @@ import eu.kanade.tachiyomi.network.jsonMime
 import eu.kanade.tachiyomi.network.parseAs
 import eu.kanade.tachiyomi.util.PkceUtil
 import dev.errnolink.tsuzuki.data.track.TrackerOAuth
+import dev.errnolink.tsuzuki.data.track.readingToken
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -256,7 +257,7 @@ class ComickApi(
                     throw ComickMissingScopesException("Permission for ongoing synchronisation is required.")
                 }
 
-                val oauth = json.decodeFromString<ComickOAuth>(body)
+                val oauth = readingToken { json.decodeFromString<ComickOAuth>(body) }
                 if (!oauth.scope.contains(LIBRARY_WRITE_SCOPE)) {
                     // Users may forget to enable this since it's off by default
                     throw ComickMissingScopesException("Permission to add/remove manga from your library is required.")

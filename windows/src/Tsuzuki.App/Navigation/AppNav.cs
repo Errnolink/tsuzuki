@@ -18,6 +18,8 @@ public static class AppNav
     public static Task OpenReaderAsync(long mangaId, long chapterId, int page, FrameworkElement? origin) =>
         ReaderPage.OpenAsync(mangaId, chapterId, page, TransitionOrigin.From(origin));
 
+    public static Task OpenSearchAsync(string text) => App.MainWindow.Nav.PushAsync(new GlobalSearchPage(text, AppHost.ListedSources()));
+
     public static async Task OpenBrowseAsync(long sourceId, string? search = null)
     {
         var window = App.MainWindow;

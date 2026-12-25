@@ -10,11 +10,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Collections
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Save
-import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
@@ -24,7 +19,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import dev.errnolink.tsuzuki.designsystem.DetentSheet
+import dev.errnolink.tsuzuki.designsystem.Image
+import dev.errnolink.tsuzuki.designsystem.Images
+import dev.errnolink.tsuzuki.designsystem.Save
 import dev.errnolink.tsuzuki.designsystem.SheetDetent
+import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import tachiyomi.i18n.MR
@@ -74,7 +73,7 @@ fun ReaderPageActionsSheet(
             if (hasExtraPage) {
                 ActionRow(
                     title = stringResource(MR.strings.tsuzuki_share_second_page),
-                    icon = Icons.Outlined.Share,
+                    icon = TsuzukiIcons.Share,
                     onClick = {
                         onActionClicked(ReaderPageAction.ShareSecondPage)
                         onDismiss()
@@ -82,7 +81,7 @@ fun ReaderPageActionsSheet(
                 )
                 ActionRow(
                     title = stringResource(MR.strings.tsuzuki_save_second_page),
-                    icon = Icons.Outlined.Save,
+                    icon = TsuzukiIcons.Save,
                     onClick = {
                         onActionClicked(ReaderPageAction.SaveSecondPage)
                         onDismiss()
@@ -90,7 +89,7 @@ fun ReaderPageActionsSheet(
                 )
                 ActionRow(
                     title = stringResource(MR.strings.tsuzuki_set_second_page_as_cover),
-                    icon = Icons.Outlined.Image,
+                    icon = TsuzukiIcons.Image,
                     onClick = {
                         onActionClicked(ReaderPageAction.SetSecondPageAsCover)
                         onDismiss()
@@ -104,7 +103,7 @@ fun ReaderPageActionsSheet(
 
                 ActionRow(
                     title = stringResource(MR.strings.tsuzuki_share_first_page),
-                    icon = Icons.Outlined.Share,
+                    icon = TsuzukiIcons.Share,
                     onClick = {
                         onActionClicked(ReaderPageAction.ShareFirstPage)
                         onDismiss()
@@ -112,7 +111,7 @@ fun ReaderPageActionsSheet(
                 )
                 ActionRow(
                     title = stringResource(MR.strings.tsuzuki_save_first_page),
-                    icon = Icons.Outlined.Save,
+                    icon = TsuzukiIcons.Save,
                     onClick = {
                         onActionClicked(ReaderPageAction.SaveFirstPage)
                         onDismiss()
@@ -120,7 +119,7 @@ fun ReaderPageActionsSheet(
                 )
                 ActionRow(
                     title = stringResource(MR.strings.tsuzuki_set_first_page_as_cover),
-                    icon = Icons.Outlined.Image,
+                    icon = TsuzukiIcons.Image,
                     onClick = {
                         onActionClicked(ReaderPageAction.SetFirstPageAsCover)
                         onDismiss()
@@ -134,7 +133,7 @@ fun ReaderPageActionsSheet(
 
                 ActionRow(
                     title = stringResource(MR.strings.tsuzuki_share_combined_pages),
-                    icon = Icons.Outlined.Collections,
+                    icon = TsuzukiIcons.Images,
                     onClick = {
                         onActionClicked(ReaderPageAction.ShareCombinedPages)
                         onDismiss()
@@ -142,7 +141,7 @@ fun ReaderPageActionsSheet(
                 )
                 ActionRow(
                     title = stringResource(MR.strings.tsuzuki_save_combined_pages),
-                    icon = Icons.Outlined.Collections,
+                    icon = TsuzukiIcons.Images,
                     onClick = {
                         onActionClicked(ReaderPageAction.SaveCombinedPages)
                         onDismiss()
@@ -151,7 +150,7 @@ fun ReaderPageActionsSheet(
             } else {
                 ActionRow(
                     title = stringResource(MR.strings.action_share),
-                    icon = Icons.Outlined.Share,
+                    icon = TsuzukiIcons.Share,
                     onClick = {
                         onActionClicked(ReaderPageAction.Share)
                         onDismiss()
@@ -159,7 +158,7 @@ fun ReaderPageActionsSheet(
                 )
                 ActionRow(
                     title = stringResource(MR.strings.action_save),
-                    icon = Icons.Outlined.Save,
+                    icon = TsuzukiIcons.Save,
                     onClick = {
                         onActionClicked(ReaderPageAction.Save)
                         onDismiss()
@@ -167,7 +166,7 @@ fun ReaderPageActionsSheet(
                 )
                 ActionRow(
                     title = stringResource(MR.strings.set_as_cover),
-                    icon = Icons.Outlined.Image,
+                    icon = TsuzukiIcons.Image,
                     onClick = {
                         onActionClicked(ReaderPageAction.SetAsCover)
                         onDismiss()

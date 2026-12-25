@@ -183,6 +183,7 @@ public sealed partial class CoverImage : Grid
             if (bitmap.PixelWidth > 0 && bitmap.PixelHeight > 0)
             {
                 Ratios[url] = (double)bitmap.PixelWidth / bitmap.PixelHeight;
+                Services.Engine?.Covers.Ratios?.Put(CoverRatioStore.CanonicalKey(url), (double)bitmap.PixelHeight / bitmap.PixelWidth);
             }
             var source = new SoftwareBitmapSource();
             await source.SetBitmapAsync(bitmap);

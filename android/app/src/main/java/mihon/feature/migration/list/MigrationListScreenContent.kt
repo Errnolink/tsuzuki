@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,8 +29,6 @@ import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,10 +45,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import dev.errnolink.tsuzuki.designsystem.Check
+import dev.errnolink.tsuzuki.designsystem.Copy
+import dev.errnolink.tsuzuki.designsystem.PullDownMenu
+import dev.errnolink.tsuzuki.designsystem.PullDownMenuItem
+import dev.errnolink.tsuzuki.designsystem.Search
+import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
+import dev.errnolink.tsuzuki.designsystem.X
+import dev.errnolink.tsuzuki.designsystem.menuMorphSource
+import dev.errnolink.tsuzuki.designsystem.rememberMenuMorphSource
+import dev.errnolink.tsuzuki.ui.shell.ShellContentScaffold
+import dev.errnolink.tsuzuki.ui.shell.ShellTopAction
+import dev.icerock.moko.resources.StringResource
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.manga.components.MangaCover
@@ -64,8 +76,6 @@ import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.Badge
 import tachiyomi.presentation.core.components.BadgeGroup
 import tachiyomi.presentation.core.components.FastScrollLazyColumn
-import dev.errnolink.tsuzuki.ui.shell.ShellContentScaffold
-import dev.errnolink.tsuzuki.ui.shell.ShellTopAction
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.components.material.topSmallPaddingValues
 import tachiyomi.presentation.core.i18n.stringResource
@@ -161,7 +171,7 @@ fun MigrationListScreenContent(
                     )
 
                     MigrationListItemAction(
-                        modifier = Modifier.weight(0.2f),
+                        modifier = Modifier.width(48.dp),
                         result = result,
                         onSearchManually = { onSearchManually(item) },
                         onSkip = { onSkip(item.manga.id) },
@@ -340,46 +350,37 @@ private fun MigrationListItemAction(
                 }
             }
             MigratingManga.SearchResult.NotFound, is MigratingManga.SearchResult.Success -> {
-                IconButton(onClick = { menuExpanded = true }) {
-                    Icon(
-                        imageVector = Icons.Outlined.MoreVert,
-                        contentDescription = null,
-                    )
-                }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = closeMenu,
-                    offset = DpOffset(8.dp, (-56).dp),
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(MR.strings.migrationListScreen_searchManuallyActionLabel)) },
-                        onClick = {
-                            closeMenu()
-                            onSearchManually()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(MR.strings.migrationListScreen_skipActionLabel)) },
-                        onClick = {
-                            closeMenu()
-                            onSkip()
-                        },
-                    )
-                    if (result is MigratingManga.SearchResult.Success) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(MR.strings.migrationListScreen_migrateNowActionLabel)) },
+                val source = rememberMenuMorphSource(borderless = true)
+                val more = stringResource(MR.strings.label_more)
+                Box(Modifier.menuMorphSource(source)) {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = more,
+                        )
+                    }
+                    PullDownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = closeMenu,
+                        paneTitle = more,
+                        morphSource = source,
+                    ) {
+                        @Composable
+                        fun Entry(label: StringResource, icon: ImageVector, action: () -> Unit) = PullDownMenuItem(
+                            text = stringResource(label),
+                            icon = icon,
+                            modifier = Modifier.heightIn(min = 48.dp),
                             onClick = {
                                 closeMenu()
-                                onMigrate()
+                                action()
                             },
                         )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(MR.strings.migrationListScreen_copyNowActionLabel)) },
-                            onClick = {
-                                closeMenu()
-                                onCopy()
-                            },
-                        )
+                        Entry(MR.strings.migrationListScreen_searchManuallyActionLabel, TsuzukiIcons.Search, onSearchManually)
+                        Entry(MR.strings.migrationListScreen_skipActionLabel, TsuzukiIcons.X, onSkip)
+                        if (result is MigratingManga.SearchResult.Success) {
+                            Entry(MR.strings.migrationListScreen_migrateNowActionLabel, TsuzukiIcons.Check, onMigrate)
+                            Entry(MR.strings.migrationListScreen_copyNowActionLabel, TsuzukiIcons.Copy, onCopy)
+                        }
                     }
                 }
             }

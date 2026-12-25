@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.data.track.myanimelist
 
+import dev.errnolink.tsuzuki.data.track.TrackerPerson
+import dev.errnolink.tsuzuki.data.track.nullIfNotFound
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.database.models.Track
@@ -141,21 +143,19 @@ class MyAnimeList(id: Long) : BaseTracker(id, "MyAnimeList"), DeletableTracker {
     }
 
     override suspend fun login(username: String, password: String) {
-        try {
-            val oauth = api.getAccessToken(authCode = password, codeVerifier = username)
-            interceptor.setAuth(oauth)
-            val username = api.getCurrentUser()
-            saveCredentials(username, oauth.accessToken)
-        } catch (e: Throwable) {
-            logout()
-            throw e
-        }
+        // Tsuzuki: a sign-in that fails leaves the old login, if there is one, as it was
+        interceptor.signIn(
+            token = { api.getAccessToken(authCode = password, codeVerifier = username) },
+            profile = api::getProfile,
+            person = { TrackerPerson(it.name, setOfNotNull(it.id?.let(TrackerPerson::id), TrackerPerson.name(it.name))) },
+        ) { oauth, user -> saveCredentials(user.name, oauth.accessToken) }
     }
 
     override fun logout() {
-        super.logout()
-        trackPreferences.trackToken(this).delete()
-        interceptor.setAuth(null)
+        interceptor.signOut {
+            super.logout()
+            trackPreferences.trackToken(this).delete()
+        }
     }
 
     override suspend fun getMangaMetadata(track: DomainTrack): TrackMangaMetadata {
@@ -169,22 +169,10 @@ class MyAnimeList(id: Long) : BaseTracker(id, "MyAnimeList"), DeletableTracker {
                 xLogW("Invalid ID format for searchById: $id")
                 return null
             }
-        return try {
-            api.getMangaDetails(searchId)
-        } catch (e: Exception) {
-            xLogW("Error during searchById '$id': ${e.message}", e)
-            null
-        }
+        // Tsuzuki: only the site's own "not found" is null, an outage throws
+        return nullIfNotFound { api.getMangaDetails(searchId) }
     }
     // SY <--
-
-    fun getIfAuthExpired(): Boolean {
-        return trackPreferences.trackAuthExpired(this).get()
-    }
-
-    fun setAuthExpired() {
-        trackPreferences.trackAuthExpired(this).set(true)
-    }
 
     fun saveOAuth(oAuth: MALOAuth?) {
         trackPreferences.trackToken(this).set(json.encodeToString(oAuth))

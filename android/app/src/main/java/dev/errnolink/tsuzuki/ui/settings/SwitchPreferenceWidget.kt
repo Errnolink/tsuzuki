@@ -7,7 +7,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.unit.dp
 import dev.errnolink.tsuzuki.designsystem.GroupedRow
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 
@@ -21,7 +20,6 @@ fun SwitchPreferenceWidget(
     checked: Boolean = false,
     enabled: Boolean = true,
     onCheckedChanged: (Boolean) -> Unit,
-    divider: Boolean = true,
 ) {
     val subtitleText = when (subtitle) {
         null -> null
@@ -35,7 +33,6 @@ fun SwitchPreferenceWidget(
         checked = checked,
         onCheckedChange = onCheckedChanged,
         enabled = enabled,
-        divider = divider,
         leading = icon?.let {
             {
                 when (it) {

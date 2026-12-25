@@ -1,0 +1,134 @@
+-- Queries for reading, updating and downloading converted Neko-style merged titles.
+-- Never executed while MergeUseSwitch.enabled is false.
+
+convertedJournalByMangaId:
+SELECT manga_id, title
+FROM merge_journal
+WHERE manga_id = :mangaId;
+
+convertedMangaIds:
+SELECT manga_id
+FROM merge_journal;
+
+activeOriginsByMangaId:
+SELECT _id, manga_id, source, url, role, title, legacy_manga_id, source_dir, title_dir, priority, `update`, download, last_fetch
+FROM merge_origin
+WHERE manga_id = :mangaId AND role != 'detached'
+ORDER BY CASE WHEN role = 'primary' THEN 0 ELSE 1 END, priority, source, url;
+
+allOriginsByMangaId:
+SELECT _id, manga_id, source, url, role, title, legacy_manga_id, source_dir, title_dir, priority, `update`, download, last_fetch
+FROM merge_origin
+WHERE manga_id = :mangaId
+ORDER BY CASE WHEN role = 'primary' THEN 0 ELSE 1 END, priority, source, url;
+
+originById:
+SELECT _id, manga_id, source, url, role, title, legacy_manga_id, source_dir, title_dir, priority, `update`, download, last_fetch
+FROM merge_origin
+WHERE _id = :originId;
+
+chaptersByConvertedMangaId:
+SELECT C.*
+FROM chapters C
+JOIN merge_origin O ON O._id = C.origin_id
+JOIN mangas M ON C.manga_id = M._id
+LEFT JOIN excludedScanlatorsView ES
+ON C.manga_id = ES.manga_id
+AND C.scanlator = ES.scanlator
+WHERE C.manga_id = :mangaId
+AND O.role != 'detached'
+AND (
+    :applyFilter = 0
+    OR (
+        ES.scanlator IS NULL
+        AND ((M.chapter_flags & :bookmarkUnmask) = 0 OR C.bookmark = 0)
+        AND ((M.chapter_flags & :bookmarkMask) = 0 OR C.bookmark = 1)
+    )
+)
+ORDER BY O.priority, C.origin_id, C.source_order;
+
+-- The three queries above for several titles at once, read in one batch where the library asks title by title.
+convertedJournalsByMangaIds:
+SELECT manga_id, title
+FROM merge_journal
+WHERE manga_id IN :mangaIds;
+
+allOriginsByMangaIds:
+SELECT _id, manga_id, source, url, role, title, legacy_manga_id, source_dir, title_dir, priority, `update`, download, last_fetch
+FROM merge_origin
+WHERE manga_id IN :mangaIds
+ORDER BY manga_id, CASE WHEN role = 'primary' THEN 0 ELSE 1 END, priority, source, url;
+
+chaptersByConvertedMangaIds:
+SELECT C.*
+FROM chapters C
+JOIN merge_origin O ON O._id = C.origin_id
+JOIN mangas M ON C.manga_id = M._id
+LEFT JOIN excludedScanlatorsView ES
+ON C.manga_id = ES.manga_id
+AND C.scanlator = ES.scanlator
+WHERE C.manga_id IN :mangaIds
+AND O.role != 'detached'
+AND (
+    :applyFilter = 0
+    OR (
+        ES.scanlator IS NULL
+        AND ((M.chapter_flags & :bookmarkUnmask) = 0 OR C.bookmark = 0)
+        AND ((M.chapter_flags & :bookmarkMask) = 0 OR C.bookmark = 1)
+    )
+)
+ORDER BY C.manga_id, O.priority, C.origin_id, C.source_order;
+
+chaptersByOriginId:
+SELECT *
+FROM chapters
+WHERE manga_id = :mangaId
+AND origin_id = :originId
+ORDER BY source_order;
+
+scanlatorsByConvertedMangaId:
+SELECT C.scanlator
+FROM chapters C
+JOIN merge_origin O ON O._id = C.origin_id
+WHERE C.manga_id = :mangaId
+AND O.role != 'detached';
+
+insertChapterWithOrigin:
+INSERT INTO chapters(manga_id, origin_id, url, name, scanlator, read, bookmark, last_page_read, chapter_number, source_order, date_fetch, date_upload, last_modified_at, version, is_syncing, memo)
+VALUES (:mangaId, :originId, :url, :name, :scanlator, :read, :bookmark, :lastPageRead, :chapterNumber, :sourceOrder, :dateFetch, :dateUpload, strftime('%s', 'now'), :version, 0, :memo);
+
+updateOriginLastFetch:
+UPDATE merge_origin
+SET last_fetch = :lastFetch
+WHERE _id = :originId;
+
+updateOriginTitle:
+UPDATE merge_origin
+SET title = :title
+WHERE _id = :originId;
+
+updateOriginDirs:
+UPDATE merge_origin
+SET source_dir = :sourceDir, title_dir = :titleDir
+WHERE _id = :originId;
+
+chapterIdsWithHistory:
+SELECT chapter_id
+FROM history
+WHERE chapter_id IN :chapterIds;
+
+historyByChapterId:
+SELECT last_read, time_read
+FROM history
+WHERE chapter_id = :chapterId;
+
+deleteHistoryOfChapter:
+DELETE FROM history
+WHERE chapter_id = :chapterId;
+
+upsertHistoryMaxUse:
+INSERT INTO history(chapter_id, last_read, time_read)
+VALUES (:chapterId, :lastRead, :timeRead)
+ON CONFLICT(chapter_id) DO UPDATE SET
+    last_read = MAX(IFNULL(history.last_read, 0), IFNULL(excluded.last_read, 0)),
+    time_read = MAX(history.time_read, excluded.time_read);

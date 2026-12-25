@@ -1,194 +1,182 @@
 package eu.kanade.domain.manga.interactor
 
-import android.app.Application
-import eu.kanade.domain.manga.model.copyFrom
-import eu.kanade.domain.manga.model.toSManga
+import dev.errnolink.tsuzuki.data.merge.edit.AttachResult
+import dev.errnolink.tsuzuki.data.merge.edit.DetachResult
+import dev.errnolink.tsuzuki.data.merge.edit.MergeEdit
+import dev.errnolink.tsuzuki.data.merge.edit.MergeEditRefusedException
+import dev.errnolink.tsuzuki.data.merge.use.isMergeUseEnabled
 import exh.source.MERGED_SOURCE_ID
-import tachiyomi.core.common.i18n.stringResource
-import tachiyomi.core.common.util.lang.withNonCancellableContext
-import tachiyomi.domain.category.interactor.GetCategories
-import tachiyomi.domain.category.interactor.SetMangaCategories
-import tachiyomi.domain.manga.interactor.DeleteByMergeId
-import tachiyomi.domain.manga.interactor.DeleteMangaById
-import tachiyomi.domain.manga.interactor.GetManga
-import tachiyomi.domain.manga.interactor.GetMergedReferencesById
-import tachiyomi.domain.manga.interactor.InsertMergedReference
-import tachiyomi.domain.manga.interactor.NetworkToLocalManga
+import tachiyomi.data.Database
+import tachiyomi.data.DatabaseHandler
+import tachiyomi.data.Mangas
+import tachiyomi.data.manga.MangaMapper
+import tachiyomi.data.manga.MergedMangaMapper
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MergedMangaReference
-import tachiyomi.i18n.sy.SYMR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
 class SmartSearchMerge(
-    private val getManga: GetManga = Injekt.get(),
-    private val getMergedReferencesById: GetMergedReferencesById = Injekt.get(),
-    private val insertMergedReference: InsertMergedReference = Injekt.get(),
-    private val networkToLocalManga: NetworkToLocalManga = Injekt.get(),
-    private val deleteMangaById: DeleteMangaById = Injekt.get(),
-    private val deleteByMergeId: DeleteByMergeId = Injekt.get(),
-    private val getCategories: GetCategories = Injekt.get(),
-    private val setMangaCategories: SetMangaCategories = Injekt.get(),
-    private val updateManga: UpdateManga = Injekt.get(),
+    private val handler: DatabaseHandler,
+    private val mergeEdit: MergeEdit? = null,
 ) {
-    /**
-     * @param originalMangaId ID of the existed merged entry or the original manga which will be used to create the new merged entry
-     * @param manga The manga which will be merged into existed merged entry or the new merged entry (newly created by using [originalMangaId])
-     */
+    private fun editorOrNull(): MergeEdit? = mergeEdit ?: runCatching { Injekt.get<MergeEdit>() }.getOrNull()
+
     suspend fun smartSearchMerge(manga: Manga, originalMangaId: Long): Manga {
-        // KMK -->
-        val context = Injekt.get<Application>()
-        // KMK <--
-        val originalManga = getManga.await(originalMangaId)
-            ?: throw IllegalArgumentException(context.stringResource(SYMR.strings.merge_unknown_entry, originalMangaId))
-        if (originalManga.source == MERGED_SOURCE_ID) {
-            val children = getMergedReferencesById.await(originalMangaId)
-            if (children.any { it.mangaSourceId == manga.source && it.mangaUrl == manga.url }) {
-                // Merged already
-                return originalManga
-            }
+        val id = attach(originalMangaId, listOf(manga.id))
+        return handler.awaitOne { mangasQueries.getMangaById(id, MangaMapper::mapManga) }
+    }
 
-            val mangaReferences = mutableListOf(
-                MergedMangaReference(
-                    id = -1,
-                    isInfoManga = false,
-                    getChapterUpdates = true,
-                    chapterSortMode = 0,
-                    chapterPriority = 0,
-                    downloadChapters = true,
-                    mergeId = originalManga.id,
-                    mergeUrl = originalManga.url,
-                    mangaId = manga.id,
-                    mangaUrl = manga.url,
-                    mangaSourceId = manga.source,
-                ),
-            )
-
-            if (children.isEmpty() || children.all { it.mangaSourceId != MERGED_SOURCE_ID }) {
-                mangaReferences += MergedMangaReference(
-                    id = -1,
-                    isInfoManga = false,
-                    getChapterUpdates = false,
-                    chapterSortMode = 0,
-                    chapterPriority = -1,
-                    downloadChapters = false,
-                    mergeId = originalManga.id,
-                    mergeUrl = originalManga.url,
-                    mangaId = originalManga.id,
-                    mangaUrl = originalManga.url,
-                    mangaSourceId = MERGED_SOURCE_ID,
-                )
-            }
-
-            // todo
-            insertMergedReference.awaitAll(mangaReferences)
-
-            if (manga.favorite) {
-                updateManga.awaitUpdateFavorite(manga.id, false)
-                setMangaCategories.await(manga.id, emptyList())
-            }
-            return originalManga
-        } else {
-            if (manga.id == originalMangaId) {
-                // Merged already
-                return originalManga
-            }
-            var mergedManga = Manga.create()
-                .copy(
-                    url = originalManga.url,
-                    ogTitle = originalManga.title,
-                    source = MERGED_SOURCE_ID,
-                )
-                .copyFrom(originalManga.toSManga())
-                .copy(
-                    favorite = true,
-                    lastUpdate = originalManga.lastUpdate,
-                    viewerFlags = originalManga.viewerFlags,
-                    chapterFlags = originalManga.chapterFlags,
-                    dateAdded = System.currentTimeMillis(),
-                )
-
-            var existingManga = getManga.await(mergedManga.url, mergedManga.source)
-            while (existingManga != null) {
-                if (existingManga.favorite) {
-                    // Duplicate entry found -> use it instead
-                    mergedManga = existingManga
-                    break
-                } else {
-                    withNonCancellableContext {
-                        existingManga?.id?.let {
-                            deleteByMergeId.await(it)
-                            deleteMangaById.await(it)
-                        }
-                    }
+    // Read ownership inside the write transaction: a second tap can carry an old child ID.
+    suspend fun attach(originalId: Long, candidates: List<Long>): Long {
+        if (isMergeUseEnabled()) {
+            val editor = editorOrNull()
+            if (editor != null && editor.shouldHandleAttach(originalId)) {
+                return when (val result = editor.attach(originalId, candidates)) {
+                    is AttachResult.Success -> result.ownerId
+                    is AttachResult.Refused -> throw MergeEditRefusedException(result.reason)
                 }
-                // Remove previously merged entry from database (user already removed from favorites)
-                existingManga = getManga.await(mergedManga.url, mergedManga.source)
             }
-
-            mergedManga = networkToLocalManga(mergedManga)
-
-            getCategories.await(originalMangaId)
-                .let { categories ->
-                    setMangaCategories.await(mergedManga.id, categories.map { it.id })
-                }
-
-            val originalMangaReference = MergedMangaReference(
-                id = -1,
-                isInfoManga = true,
-                getChapterUpdates = true,
-                chapterSortMode = 0,
-                chapterPriority = 0,
-                downloadChapters = true,
-                mergeId = mergedManga.id,
-                mergeUrl = mergedManga.url,
-                mangaId = originalManga.id,
-                mangaUrl = originalManga.url,
-                mangaSourceId = originalManga.source,
-            )
-
-            val newMangaReference = MergedMangaReference(
-                id = -1,
-                isInfoManga = false,
-                getChapterUpdates = true,
-                chapterSortMode = 0,
-                chapterPriority = 0,
-                downloadChapters = true,
-                mergeId = mergedManga.id,
-                mergeUrl = mergedManga.url,
-                mangaId = manga.id,
-                mangaUrl = manga.url,
-                mangaSourceId = manga.source,
-            )
-
-            val mergedMangaReference = MergedMangaReference(
-                id = -1,
-                isInfoManga = false,
-                getChapterUpdates = false,
-                chapterSortMode = 0,
-                chapterPriority = -1,
-                downloadChapters = false,
-                mergeId = mergedManga.id,
-                mergeUrl = mergedManga.url,
-                mangaId = mergedManga.id,
-                mangaUrl = mergedManga.url,
-                mangaSourceId = MERGED_SOURCE_ID,
-            )
-
-            insertMergedReference.awaitAll(listOf(originalMangaReference, newMangaReference, mergedMangaReference))
-
-            if (originalManga.favorite) {
-                updateManga.awaitUpdateFavorite(originalManga.id, false)
-                setMangaCategories.await(originalManga.id, emptyList())
-            }
-            if (manga.favorite && manga.id != originalMangaId) {
-                updateManga.awaitUpdateFavorite(manga.id, false)
-                setMangaCategories.await(manga.id, emptyList())
-            }
-
-            return mergedManga
         }
+        return handler.await(inTransaction = true) {
+        val original = mangasQueries.getMangaById(originalId).executeAsOne()
+        val additions = candidates.distinct().filterNot { it == originalId }
+        if (additions.isEmpty()) return@await originalId
+        val parent = if (original.source == MERGED_SOURCE_ID) {
+            original
+        } else {
+            val owner = mergedQueries.activeParent(originalId).executeAsOneOrNull()
+            if (owner != null) mangasQueries.getMangaById(owner).executeAsOne() else containerFor(original)
+        }
+        val refs = mergedQueries.selectByMergeId(parent._id, MergedMangaMapper::map).executeAsList()
+        if (refs.none { it.mangaSourceId == MERGED_SOURCE_ID }) {
+            addReference(parent, parent, main = false, priority = -1)
+        }
+        val children = refs.filterNot { it.mangaSourceId == MERGED_SOURCE_ID }
+        val keys = children.mapTo(mutableSetOf()) { it.mangaSourceId to it.mangaUrl }
+        var priority = (children.maxOfOrNull { it.chapterPriority } ?: -1) + 1L
+        val childIds = children.mapNotNullTo(mutableSetOf()) { it.mangaId }
+        fun attachChild(child: Mangas) {
+            if (isMergeUseEnabled()) {
+                val hasLiveJournal = merge_editQueries.journalByMangaId(child._id).executeAsOneOrNull() != null &&
+                    merge_editQueries.hasActiveOrigin(child._id).executeAsOne()
+                val liveOrigin = merge_storeQueries.liveOriginByKey(child.source, child.url).executeAsOneOrNull()
+                if (hasLiveJournal || liveOrigin != null) {
+                    throw MergeEditRefusedException(MergeEdit.UPDATE_MERGED_FIRST_REASON)
+                }
+            }
+            if (child.source == MERGED_SOURCE_ID) {
+                throw MergeEditRefusedException("Cannot merge two merged titles.")
+            }
+            val owner = mergedQueries.activeParent(child._id).executeAsOneOrNull()
+            if (owner != null && owner != parent._id) {
+                throw MergeEditRefusedException("This title already belongs to another merged title.")
+            }
+            if (keys.add(child.source to child.url)) {
+                addReference(parent, child, main = keys.size == 1, priority = priority++)
+            }
+            childIds.add(child._id)
+        }
+        if (original.source != MERGED_SOURCE_ID) attachChild(original)
+        additions.forEach { attachChild(mangasQueries.getMangaById(it).executeAsOne()) }
+        if (!parent.favorite) {
+            mergedQueries.setMembership(true, original.date_added.takeIf { it > 0 } ?: System.currentTimeMillis(), parent._id)
+        }
+        if (original.source != MERGED_SOURCE_ID) {
+            mergedQueries.transferTrackers(target = parent._id, origin = originalId)
+        }
+        childIds.forEach { id -> hideChild(id, parent._id) }
+        parent._id
+        }
+    }
 
-        // Note that if the manga are merged in a different order, this won't trigger, but I don't care lol
+    /** A non-null result is the original title the details screen should now display. */
+    suspend fun detach(reference: MergedMangaReference): Long? {
+        if (isMergeUseEnabled()) {
+            val editor = editorOrNull()
+            val ownerId = reference.mergeId
+            if (editor != null && ownerId != null && editor.isConverted(ownerId)) {
+                return when (val result = editor.detach(ownerId, reference.id)) {
+                    is DetachResult.Success -> null
+                    is DetachResult.Refused -> throw MergeEditRefusedException(result.reason)
+                }
+            }
+        }
+        return handler.await(inTransaction = true) {
+        val id = reference.mergeId ?: return@await null
+        val children = mergedQueries.selectByMergeId(id, MergedMangaMapper::map).executeAsList()
+            .filterNot { it.mangaSourceId == MERGED_SOURCE_ID }.sortedBy { it.chapterPriority }
+        val removed = children.firstOrNull { it.id == reference.id && it.mangaSourceId == reference.mangaSourceId && it.mangaUrl == reference.mangaUrl }
+            ?: return@await null
+        val parent = mangasQueries.getMangaById(id).executeAsOne()
+        val remaining = children.filterNot { it.mangaSourceId == removed.mangaSourceId && it.mangaUrl == removed.mangaUrl }
+        require(remaining.isNotEmpty())
+        if (parent.favorite) children.mapNotNull { it.mangaId }.distinct().forEach { hideChild(it, id) }
+        if (remaining.size == 1) {
+            val survivor = requireNotNull(remaining.single().mangaId)
+            mergedQueries.deleteByMergeId(id)
+            mangasQueries.archiveMerged(id)
+            if (parent.favorite) {
+                mergedQueries.setMembership(true, parent.date_added, survivor)
+                transferCategories(id, survivor)
+            }
+            mergedQueries.transferTrackers(target = survivor, origin = id)
+            return@await survivor
+        }
+        children.filterNot { it in remaining }.forEach { mergedQueries.deleteById(it.id) }
+        if (remaining.none { it.isInfoManga }) {
+            val main = remaining.firstOrNull { it.mangaId != null } ?: remaining.first()
+            mergedQueries.updateSettingsById(
+                id = main.id, infoManga = true, getChapterUpdates = null,
+                downloadChapters = null, chapterPriority = null, chapterSortMode = null,
+            )
+        }
+        null
+        }
+    }
+
+    private fun Database.containerFor(original: Mangas): Mangas {
+        // Dissolution deliberately keeps the aggregate as a sync tombstone. Reuse its identity.
+        val existing = mangasQueries.getMangaByUrlAndSource(original.url, MERGED_SOURCE_ID).executeAsOneOrNull()
+        if (existing != null) {
+            val refs = mergedQueries.selectByMergeId(existing._id).executeAsList()
+            require(refs.isEmpty() || refs.any { it.manga_id == original._id })
+            return existing
+        }
+        mangasQueries.insert(
+            source = MERGED_SOURCE_ID, url = original.url, artist = original.artist, author = original.author,
+            description = original.description, genre = original.genre, title = original.title, status = original.status,
+            thumbnailUrl = original.thumbnail_url, favorite = true, lastUpdate = original.last_update,
+            nextUpdate = original.next_update, initialized = original.initialized, viewerFlags = original.viewer,
+            chapterFlags = original.chapter_flags, coverLastModified = original.cover_last_modified,
+            dateAdded = original.date_added.takeIf { it > 0 } ?: System.currentTimeMillis(),
+            updateStrategy = original.update_strategy, calculateInterval = original.calculate_interval,
+            version = 0, notes = original.notes, memo = original.memo,
+        )
+        return mangasQueries.getMangaById(mangasQueries.selectLastInsertedRowId().executeAsOne()).executeAsOne()
+    }
+
+    private fun Database.addReference(parent: Mangas, child: Mangas, main: Boolean, priority: Long) {
+        val self = parent._id == child._id
+        mergedQueries.insert(
+            infoManga = main, getChapterUpdates = !self,
+            chapterSortMode = if (self) MergedMangaReference.CHAPTER_SORT_PRIORITY.toLong() else 0L,
+            chapterPriority = priority,
+            downloadChapters = !self, mergeId = parent._id, mergeUrl = parent.url,
+            mangaId = child._id, mangaUrl = child.url, mangaSource = child.source,
+        )
+    }
+
+    private fun Database.hideChild(id: Long, parent: Long) {
+        val child = mangasQueries.getMangaById(id).executeAsOneOrNull() ?: return
+        if (child.favorite) {
+            transferCategories(id, parent)
+            mergedQueries.setMembership(false, child.date_added, id)
+        }
+    }
+
+    private fun Database.transferCategories(origin: Long, target: Long) {
+        mergedQueries.transferCategories(target = target, origin = origin)
+        mangas_categoriesQueries.deleteMangaCategoryByMangaId(origin)
     }
 }

@@ -1,6 +1,9 @@
 package eu.kanade.tachiyomi.data.track.shikimori
 
-import eu.kanade.tachiyomi.BuildConfig
+import dev.errnolink.tsuzuki.data.track.TrackerApps
+import dev.errnolink.tsuzuki.data.track.TrackerOwner
+import dev.errnolink.tsuzuki.data.track.TrackerPerson
+import dev.errnolink.tsuzuki.data.track.TrackerTokens
 import eu.kanade.tachiyomi.data.track.shikimori.dto.SMOAuth
 import eu.kanade.tachiyomi.data.track.shikimori.dto.isExpired
 import kotlinx.serialization.json.Json
@@ -8,42 +11,36 @@ import okhttp3.Interceptor
 import okhttp3.Response
 import uy.kohesive.injekt.injectLazy
 
-class ShikimoriInterceptor(private val shikimori: Shikimori) : Interceptor {
+class ShikimoriInterceptor(shikimori: Shikimori) : Interceptor {
 
     private val json: Json by injectLazy()
 
-    /**
-     * OAuth object used for authenticated requests.
-     */
-    private var oauth: SMOAuth? = shikimori.restoreToken()
+    private val tokens = TrackerTokens(
+        tracker = shikimori,
+        owner = TrackerOwner(shikimori) { setOf(TrackerPerson.id(it)) },
+        app = { TrackerApps.current.shikimori },
+        load = shikimori::restoreToken,
+        save = shikimori::saveToken,
+        isExpired = SMOAuth::isExpired,
+        refresh = { app, oauth -> ShikimoriApi.refreshTokenRequest(app, oauth.refreshToken!!) },
+        parse = { body, old ->
+            json.decodeFromString<SMOAuth>(body).let { it.copy(refreshToken = it.refreshToken ?: old.refreshToken, clientId = old.clientId) }
+        },
+    )
 
-    override fun intercept(chain: Interceptor.Chain): Response {
-        val originalRequest = chain.request()
-
-        val currAuth = oauth ?: throw Exception("Not authenticated with Shikimori")
-
-        val refreshToken = currAuth.refreshToken!!
-
-        // Refresh access token if expired.
-        if (currAuth.isExpired()) {
-            val response = chain.proceed(ShikimoriApi.refreshTokenRequest(refreshToken))
-            if (response.isSuccessful) {
-                newAuth(json.decodeFromString<SMOAuth>(response.body.string()))
-            } else {
-                response.close()
-            }
-        }
-        // Add the authorization header to the original request.
-        val authRequest = originalRequest.newBuilder()
-            .addHeader("Authorization", "Bearer ${oauth!!.accessToken}")
-            .header("User-Agent", "Komikku v${BuildConfig.VERSION_NAME} (${BuildConfig.APPLICATION_ID})")
+    override fun intercept(chain: Interceptor.Chain): Response = tokens.proceed(chain) { request, oauth ->
+        request.newBuilder()
+            .addHeader("Authorization", "Bearer ${oauth.accessToken}")
+            .header("User-Agent", tokens.userAgent(oauth))
             .build()
-
-        return chain.proceed(authRequest)
     }
 
-    fun newAuth(oauth: SMOAuth?) {
-        this.oauth = oauth
-        shikimori.saveToken(oauth)
-    }
+    suspend fun <P> signIn(
+        token: suspend () -> SMOAuth,
+        profile: suspend (SMOAuth) -> P,
+        person: (P) -> TrackerPerson,
+        keep: (SMOAuth, P) -> Unit,
+    ) = tokens.signIn(token, profile, person, keep)
+
+    fun signOut(clear: () -> Unit) = tokens.signOut(clear)
 }

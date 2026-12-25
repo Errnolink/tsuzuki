@@ -18,6 +18,8 @@ public interface ISyncHub
     HubStatus Status { get; }
     Task StartAsync(CancellationToken ct = default);
     Task StopAsync();
+    /// <summary>Listens while a phone is being paired or one already is, and closes the port otherwise.</summary>
+    Task FollowPhoneAsync(bool pairing, CancellationToken ct = default);
     PairingInfo GetPairing();
     Task<PairingInfo> RegenerateKeyAsync(CancellationToken ct = default);
     Task<IReadOnlyList<SyncDevice>> GetDevicesAsync(CancellationToken ct = default);

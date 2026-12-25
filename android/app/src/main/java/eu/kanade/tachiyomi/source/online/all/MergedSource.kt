@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.source.online.all
 
+import dev.errnolink.tsuzuki.data.library.PartialMergeUpdate
 import eu.kanade.domain.manga.model.toSManga
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.source.Source
@@ -9,6 +10,7 @@ import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import eu.kanade.tachiyomi.source.model.copy
 import eu.kanade.tachiyomi.source.online.HttpSource
+import exh.md.handlers.MangaDexDynamicCovers
 import exh.source.MERGED_SOURCE_ID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -21,6 +23,7 @@ import mihon.domain.source.interactor.UpdateMangaFromRemote
 import okhttp3.Response
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.model.NoChaptersException
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.interactor.GetMergedReferencesById
 import tachiyomi.domain.manga.interactor.NetworkToLocalManga
@@ -28,6 +31,7 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MergedMangaReference
 import tachiyomi.domain.source.service.SourceManager
 import uy.kohesive.injekt.injectLazy
+
 
 class MergedSource : HttpSource() {
     private val getManga: GetManga by injectLazy()
@@ -92,7 +96,10 @@ class MergedSource : HttpSource() {
             }
             (dbManga ?: mergedManga.toSManga()).copy(
                 url = manga.url,
-            )
+            ).also { info ->
+                // Tsuzuki: a cover that follows the chapters stays, whichever source gives the details
+                MangaDexDynamicCovers.followed(mergedManga.id)?.let { info.thumbnail_url = it }
+            }
         }
     }
 
@@ -103,7 +110,7 @@ class MergedSource : HttpSource() {
         }
 
         val semaphore = Semaphore(5)
-        var exception: Exception? = null
+        val failures = java.util.concurrent.ConcurrentLinkedQueue<Exception>()
         return supervisorScope {
             mangaReferences
                 .groupBy(MergedMangaReference::mangaSourceId)
@@ -113,8 +120,9 @@ class MergedSource : HttpSource() {
                         semaphore.withPermit {
                             values.flatMap {
                                 try {
+                                    if (!it.getChapterUpdates) return@flatMap emptyList()
                                     val (source, loadedManga, reference) = it.load()
-                                    if (loadedManga != null && reference.getChapterUpdates) {
+                                    if (loadedManga != null) {
                                         val results = updateMangaFromRemote(
                                             source = source,
                                             manga = loadedManga,
@@ -127,6 +135,7 @@ class MergedSource : HttpSource() {
                                                 downloadManager.downloadChapters(
                                                     loadedManga,
                                                     chaptersToDownload,
+                                                    asked = false,
                                                 )
                                             }
                                         }
@@ -136,7 +145,7 @@ class MergedSource : HttpSource() {
                                     }
                                 } catch (e: Exception) {
                                     if (e is CancellationException) throw e
-                                    exception = e
+                                    failures.add(e)
                                     emptyList()
                                 }
                             }
@@ -145,8 +154,12 @@ class MergedSource : HttpSource() {
                 }
                 .awaitAll()
                 .flatten()
-        }.also {
-            exception?.let { throw it }
+        }.also { chapters ->
+            // A site that did not answer says more than an empty list, which can be all there is.
+            (failures.firstOrNull { it !is NoChaptersException } ?: failures.peek())?.let { error ->
+                if (chapters.isEmpty()) throw error
+                throw PartialMergeUpdate(chapters, error)
+            }
         }
     }
 

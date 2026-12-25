@@ -1,6 +1,7 @@
 using Google.Protobuf;
 using Microsoft.Data.Sqlite;
 using Tsuzuki.Core.Library;
+using Tsuzuki.Core.Merging.Graph;
 using Tsuzuki.Core.Proto;
 using Tsuzuki.Core.Sync;
 using BackupMessage = Tsuzuki.Core.Proto.Backup;
@@ -83,6 +84,22 @@ internal sealed class ItemStore
         };
     }
 
+    public ILookup<string, (long SyncId, long? RemoteId)> LoadRemovedLinks(SqliteConnection db) =>
+        db.Query("""
+            SELECT m.source, m.url, r.sync_id, r.remote_id, 1 AS named FROM track_removed r JOIN manga m ON m.id = r.manga_id
+            UNION ALL
+            SELECT m.source, m.url, u.sync_id, 0, 0 FROM track_unlinked u JOIN manga m ON m.id = u.manga_id
+            WHERE NOT EXISTS(SELECT 1 FROM track_removed r WHERE r.manga_id = u.manga_id AND r.sync_id = u.sync_id)
+            """ + (_db.MergeStore ? """
+
+            UNION ALL
+            SELECT 6969, t.parent_url, r.sync_id, r.remote_id, 1 FROM track_removed r JOIN merge_title t ON t.manga_id = r.manga_id
+            UNION ALL
+            SELECT 6969, t.parent_url, u.sync_id, 0, 0 FROM track_unlinked u JOIN merge_title t ON t.manga_id = u.manga_id
+            WHERE NOT EXISTS(SELECT 1 FROM track_removed r WHERE r.manga_id = u.manga_id AND r.sync_id = u.sync_id)
+            """ : "")).ToLookup(r => SyncRows.MangaKey(r.Long("source"), r.Text("url")),
+            r => (r.Long("sync_id"), r.Bool("named") ? r.Long("remote_id") : (long?)null));
+
     private static bool SameRefs(IReadOnlyList<string> a, IReadOnlyList<string> b)
     {
         if (a.Count != b.Count) return false;
@@ -97,14 +114,46 @@ internal sealed class ItemStore
             var (sql, parameters) = MangaKeyFilter(chunk);
             rows.AddRange(db.Query("SELECT * FROM manga WHERE " + sql, parameters));
         }
-        return MangaItems(db, rows);
+        var wanted = keys.ToHashSet(StringComparer.Ordinal);
+        return MangaItems(db, rows, title => wanted.Contains(title.ParentText));
     }
 
-    private List<SyncItem> MangaItems(SqliteConnection db, List<SqliteRow> rows)
+    private List<SyncItem> MangaItems(SqliteConnection db, List<SqliteRow> rows, Func<MergedRow, bool> parents)
     {
-        if (rows.Count == 0) return new List<SyncItem>();
+        var titles = _db.MergeStore ? MergeTitles.All(db) : [];
+        if (rows.Count == 0 && titles.Count == 0) return new List<SyncItem>();
         var refsByManga = CategoryRefsByManga(db, rows.Select(r => r.Long("id")).ToList());
         var nameKeys = NameKeyedCategories(db);
+        var parentItems = new List<SyncItem>();
+        if (titles.Count > 0)
+        {
+            var stored = db.Query("SELECT uid FROM category").Select(r => r.Long("uid")).ToHashSet();
+            List<long> Known(LegacyMessage record) => record.Items<long>("categories").Where(stored.Contains).ToList();
+            var owners = titles.Select(title => title.MangaId).ToHashSet();
+            foreach (var row in rows)
+            {
+                var id = row.Long("id");
+                if (MergeTitles.Original(db, id) is not { } original) continue;
+                var listing = MergeTitles.LegacyListing(MergeTitles.Record(db, row), original, owners.Contains(id));
+                row["payload"] = MergeTitles.Payload(listing);
+                refsByManga[id] = Known(listing);
+            }
+            foreach (var title in titles.Where(parents))
+            {
+                var parent = MergeTitles.LegacyParent(title, MergeTitles.Record(db, title.MangaId)!);
+                parentItems.Add(new SyncItem
+                {
+                    Kind = SyncKind.Manga,
+                    Key = title.ParentText,
+                    Version = title.Version,
+                    ModifiedAt = title.ModifiedAt,
+                    Refs = Known(parent).Select(uid => uid != 0 ? "uid:" + uid : nameKeys.GetValueOrDefault(uid, "uid:0")).ToList(),
+                    Payload = MergeTitles.Payload(parent),
+                    Seq = title.Seq,
+                    Origin = title.Origin,
+                });
+            }
+        }
         var items = new List<SyncItem>(rows.Count);
         foreach (var row in rows)
         {
@@ -129,8 +178,26 @@ internal sealed class ItemStore
                 Origin = row.TextOrNull("origin"),
             });
         }
+        items.AddRange(parentItems);
         return items;
     }
+
+    private List<SyncItem> RecoveryItems(SqliteConnection db, Func<SyncItem, bool> wanted) => !_db.MergeStore ? [] :
+        db.Query("SELECT t.parent_url, r.* FROM merge_recovery r JOIN merge_title t ON t.manga_id = r.manga_id").Select(row =>
+        {
+            var parent = SyncRows.MangaKey(6969, row.Text("parent_url"));
+            return new SyncItem
+            {
+                Kind = SyncKind.Chapter,
+                Key = SyncRows.ChapterKey(parent, row.Text("url")),
+                ParentKey = parent,
+                Version = row.Long("version"),
+                ModifiedAt = row.Long("last_modified_at"),
+                Payload = row.Blob("payload"),
+                Seq = row.Long("seq"),
+                Origin = row.TextOrNull("origin"),
+            };
+        }).Where(wanted).ToList();
 
     private static Dictionary<long, List<long>> CategoryRefsByManga(SqliteConnection db, List<long> ids)
     {
@@ -178,6 +245,7 @@ internal sealed class ItemStore
             var (sql, parameters) = InFilter("ch.manga_id", chunk.Cast<object>().ToList());
             items.AddRange(ChapterItems(db, sql, parameters));
         }
+        items.AddRange(RecoveryItems(db, item => parentKeys.Contains(item.ParentKey)));
         return items;
     }
 
@@ -204,6 +272,7 @@ internal sealed class ItemStore
                 "(m.source, m.url, ch.url) IN (VALUES " + string.Join(", ", values) + ")",
                 parameters.ToArray()));
         }
+        items.AddRange(RecoveryItems(db, item => keys.Contains(item.Key)));
         return items;
     }
 
@@ -259,8 +328,9 @@ internal sealed class ItemStore
 
     public List<SyncItem> ItemsSince(SqliteConnection db, long cursor)
     {
-        var items = MangaItems(db, db.Query("SELECT * FROM manga WHERE seq > $c", ("$c", cursor)));
+        var items = MangaItems(db, db.Query("SELECT * FROM manga WHERE seq > $c", ("$c", cursor)), title => title.Seq > cursor);
         items.AddRange(ChapterItems(db, "ch.seq > $c", ("$c", cursor)));
+        items.AddRange(RecoveryItems(db, item => item.Seq > cursor));
         items.AddRange(LoadAllCategories(db));
         items.AddRange(db.Query("SELECT * FROM section WHERE seq > $c", ("$c", cursor))
             .Select(row => SectionItem(row, KindFromName(row.Text("kind")))));
@@ -269,8 +339,9 @@ internal sealed class ItemStore
 
     public List<SyncItem> AllItems(SqliteConnection db)
     {
-        var items = MangaItems(db, db.Query("SELECT * FROM manga m WHERE " + SyncedManga));
+        var items = MangaItems(db, db.Query("SELECT * FROM manga m WHERE " + SyncedManga), _ => true);
         items.AddRange(ChapterItems(db, SyncedManga));
+        items.AddRange(RecoveryItems(db, _ => true));
         items.AddRange(LoadAllCategories(db));
         items.AddRange(db.Query("SELECT * FROM section")
             .Select(row => SectionItem(row, KindFromName(row.Text("kind")))));
@@ -302,27 +373,17 @@ internal sealed class ItemStore
             if (!chaptersByManga.TryGetValue(parentKey, out var list)) chaptersByManga[parentKey] = list = new List<BackupChapter>();
             list.Add(chapter);
         });
+        foreach (var group in RecoveryItems(db, _ => true).GroupBy(item => item.ParentKey))
+        {
+            chaptersByManga[group.Key] = group.Select(item => BackupChapter.Parser.ParseFrom(item.Payload)).ToList();
+        }
 
-        var mangaRows = db.Query("SELECT * FROM manga m WHERE " + SyncedManga);
-        var refsByManga = CategoryRefsByManga(db, mangaRows.Select(r => r.Long("id")).ToList());
-        var nameKeys = NameKeyedCategories(db);
         var sourceIds = new HashSet<long>();
         var mangaItems = new List<(string Key, BackupManga Manga, List<string> Refs)>();
-        foreach (var row in mangaRows)
+        foreach (var item in MangaItems(db, db.Query("SELECT * FROM manga m WHERE " + SyncedManga), _ => true))
         {
-            var id = row.Long("id");
-            var refs = new List<string>();
-            if (refsByManga.TryGetValue(id, out var uids))
-            {
-                foreach (var uid in uids)
-                {
-                    refs.Add(uid != 0 ? "uid:" + uid : nameKeys.GetValueOrDefault(uid, "uid:0"));
-                }
-            }
-            var key = SyncRows.MangaKey(row.Long("source"), row.Text("url"));
-            var manga = BackupManga.Parser.ParseFrom(row.Blob("payload"));
-            if (SyncRows.MangaKeyParts(key) is { } parts) sourceIds.Add(parts.Source);
-            mangaItems.Add((key, manga, refs));
+            if (SyncRows.MangaKeyParts(item.Key) is { } parts) sourceIds.Add(parts.Source);
+            mangaItems.Add((item.Key, BackupManga.Parser.ParseFrom(item.Payload), [.. item.Refs]));
         }
         foreach (var (key, manga, refs) in mangaItems.OrderBy(m => m.Key, StringComparer.Ordinal))
         {
@@ -346,10 +407,11 @@ internal sealed class ItemStore
     private const string ChapterItemSelect =
         "SELECT ch.url, ch.version, ch.last_modified_at, ch.seq, ch.origin, ch.payload, m.source AS m_source, m.url AS m_url FROM chapter ch JOIN manga m ON m.id = ch.manga_id";
 
-    private const string SyncedManga =
-        "(m.favorite = 1 OR m.version > 0 OR m.origin IS NOT NULL OR EXISTS(SELECT 1 FROM merged_ref r WHERE r.child_source = m.source AND r.child_url = m.url))";
+    private string SyncedManga =>
+        "(m.favorite = 1 OR m.version > 0 OR m.origin IS NOT NULL OR EXISTS(SELECT 1 FROM merged_ref r WHERE r.child_source = m.source AND r.child_url = m.url)"
+        + (_db.MergeStore ? " OR EXISTS(SELECT 1 FROM merge_title t WHERE t.manga_id = m.id))" : ")");
 
-    private const string ChapterPayloadSelect =
+    private string ChapterPayloadSelect =>
         "SELECT ch.payload, m.source AS m_source, m.url AS m_url FROM chapter ch CROSS JOIN manga m ON m.id = ch.manga_id WHERE " + SyncedManga;
 
     /// <summary>Applies merge writes and tombstones. Caller bumps and stores the seq.</summary>
@@ -368,7 +430,7 @@ internal sealed class ItemStore
             if (WriteManga(db, item, manga, newSeq, origin) is { } id)
             {
                 mangaIds.Add(id);
-                writtenManga.Add((item, manga, id));
+                if (!_db.MergeStore || MergedParent(db, item.Key) is null) writtenManga.Add((item, manga, id));
             }
         }
         var visible = VisibleLibraryMangaIds(db);
@@ -379,6 +441,11 @@ internal sealed class ItemStore
         foreach (var item in chapterWrites)
         {
             var url = SyncRows.ChapterKeyParts(item.Key)?.Url;
+            if (url != null && _db.MergeStore && MergedParent(db, item.ParentKey) is { } merged)
+            {
+                WriteRecovery(db, merged.MangaId, url, item, newSeq, origin);
+                continue;
+            }
             if (url == null || !mangaIdByKey.TryGetValue(item.ParentKey, out var mangaId)) continue;
             var chapter = BackupChapter.Parser.ParseFrom(item.Payload);
             BindChapter(chapterCmd, item, mangaId, url, chapter, newSeq, origin);
@@ -521,7 +588,8 @@ internal sealed class ItemStore
         if (incoming.Tracking.Count == 0) return false;
         var stored = db.Query("SELECT payload FROM manga WHERE source = $s AND url = $u", ("$s", source), ("$u", url)).FirstOrDefault();
         if (stored == null) return false;
-        var existing = BackupManga.Parser.ParseFrom(stored.Blob("payload")).Tracking.ToDictionary(t => t.SyncId);
+        var existing = BackupManga.Parser.ParseFrom(stored.Blob("payload")).Tracking
+            .GroupBy(t => t.SyncId).ToDictionary(g => g.Key, g => g.MaxBy(t => t.LastChapterRead)!);
         var changed = false;
         foreach (var track in incoming.Tracking)
         {
@@ -548,6 +616,21 @@ internal sealed class ItemStore
     public long? WriteManga(SqliteConnection db, SyncItem item, BackupManga manga, long seq, string? origin)
     {
         if (SyncRows.MangaKeyParts(item.Key) is not { } keyParts) return null;
+        if (_db.MergeStore && MergedParent(db, item.Key) is { } merged)
+        {
+            var incoming = MergeTitles.Manga(item.Payload).Set("categories", Uids(db, item));
+            MergeTitles.WriteParent(db, merged, incoming, manga.Version, manga.LastModifiedAt, seq, origin);
+            return merged.MangaId;
+        }
+        if (_db.MergeStore && db.Scalar<long?>("""
+            SELECT m.id FROM manga m JOIN merge_title t ON t.manga_id = m.id WHERE m.source = $s AND m.url = $u
+            """, ("$s", keyParts.Source), ("$u", keyParts.Url)) is { } ownerId)
+        {
+            MergeTitles.WriteOwnerListing(db, ownerId, MergeTitles.Manga(item.Payload).Set("categories", Uids(db, item)));
+            db.ExecuteNonQuery("UPDATE manga SET version = $v, last_modified_at = $lm, seq = $seq, origin = $o WHERE id = $id",
+                ("$v", manga.Version), ("$lm", manga.LastModifiedAt), ("$seq", seq), ("$o", origin), ("$id", ownerId));
+            return ownerId;
+        }
         var favourite = !manga.HasFavorite || manga.Favorite;
         var payloadBytes = KeepTrackingProgress(db, keyParts.Source, keyParts.Url, manga) ? manga.ToByteArray() : item.Payload;
         db.ExecuteNonQuery("""
@@ -592,7 +675,23 @@ internal sealed class ItemStore
                 ("$m", id), ("$cs", reference.MangaSourceId), ("$cu", reference.MangaUrl),
                 ("$info", reference.IsInfoManga), ("$prio", reference.ChapterPriority));
         }
+        if (_db.MergeStore) MergeTitles.Attach(db, keyParts.Source, keyParts.Url);
         return id;
+    }
+
+    private static MergedRow? MergedParent(SqliteConnection db, string key) =>
+        SyncRows.MangaKeyParts(key) is { } parts ? MergeTitles.OfParent(db, new(parts.Source, parts.Url)) : null;
+
+    private List<long> Uids(SqliteConnection db, SyncItem item) =>
+        item.Refs.Select(reference => ResolveCategoryUid(db, reference)).OfType<long>().Distinct().Order().ToList();
+
+    private static void WriteRecovery(SqliteConnection db, long mangaId, string url, SyncItem item, long seq, string? origin)
+    {
+        var chapter = BackupChapter.Parser.ParseFrom(item.Payload);
+        db.ExecuteNonQuery("""
+            INSERT INTO merge_recovery(manga_id, url, payload, version, last_modified_at, seq, origin) VALUES ($m, $u, $p, $v, $lm, $seq, $o)
+            ON CONFLICT(manga_id, url) DO UPDATE SET payload = $p, version = $v, last_modified_at = $lm, seq = $seq, origin = $o
+            """, ("$m", mangaId), ("$u", url), ("$p", item.Payload), ("$v", chapter.Version), ("$lm", chapter.LastModifiedAt), ("$seq", seq), ("$o", origin));
     }
 
     public void WriteCategory(SqliteConnection db, SyncItem item, long seq, string? origin)
@@ -693,6 +792,7 @@ internal sealed class ItemStore
     {
         Kind = kind,
         Key = row.Text("key"),
+        ParentKey = kind == SyncKind.SourcePref ? SyncRows.SourceOfPrefKey(row.Text("key")) : string.Empty,
         Payload = row.Blob("payload"),
         Seq = row.Long("seq"),
         Origin = row.TextOrNull("origin"),

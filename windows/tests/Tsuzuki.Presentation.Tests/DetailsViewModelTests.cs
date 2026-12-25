@@ -127,23 +127,4 @@ public sealed class DetailsViewModelTests : IDisposable
         await Until(() => model.Chapters.Count == 6);
     }
 
-    private sealed class SerialUi : IUiThread, IDisposable
-    {
-        private readonly BlockingCollection<Action> work = [];
-
-        public SerialUi()
-        {
-            new Thread(() =>
-            {
-                foreach (var item in work.GetConsumingEnumerable())
-                {
-                    item();
-                }
-            }) { IsBackground = true }.Start();
-        }
-
-        public void Post(Action action) => work.Add(action);
-
-        public void Dispose() => work.CompleteAdding();
-    }
 }

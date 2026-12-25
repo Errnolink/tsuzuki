@@ -18,7 +18,6 @@ import dev.errnolink.tsuzuki.designsystem.PillButton
 import dev.errnolink.tsuzuki.designsystem.ProgressMark
 import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
 import dev.errnolink.tsuzuki.designsystem.TsuzukiSpacing
-import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.designsystem.TsuzukiSize
 import eu.kanade.tachiyomi.extension.model.Extension
@@ -43,7 +42,6 @@ fun RestoreExtensionsSection(
             RestoreExtensionsState.Checking -> InsetGroupedList(title = "Extensions this backup needs") {
                 GroupedRow(
                     title = "Checking your extension repos…",
-                    divider = false,
                     leading = { ProgressMark(0f, "Checking extension repos") },
                 )
             }
@@ -56,7 +54,7 @@ fun RestoreExtensionsSection(
                     footer = "Install these before restoring so every title links to its source. " +
                         "Titles restored without them link up on their own once you install the extension.",
                 ) {
-                    state.matches.forEachIndexed { index, match ->
+                    state.matches.forEach { match ->
                         val extension = match.extension
                         val step = extension?.let { state.steps[it.pkgName] }
                         val titles = "${match.needed.titles} ${if (match.needed.titles == 1) "title" else "titles"}"
@@ -67,7 +65,6 @@ fun RestoreExtensionsSection(
                                 step == InstallStep.Error -> "$titles · Download failed. Check the connection or try again later"
                                 else -> "$titles · ${extension.storeName}"
                             },
-                            divider = index < state.matches.lastIndex || unavailable.isNotEmpty(),
                             trailing = {
                                 if (extension != null) InstallAccessory(state.steps[extension.pkgName]) { onInstall(extension) }
                             },
@@ -78,7 +75,6 @@ fun RestoreExtensionsSection(
                             title = "Add an extension repo",
                             subtitle = "For sources none of your repos have",
                             chevron = true,
-                            divider = false,
                             onClick = onOpenRepos,
                         )
                     }

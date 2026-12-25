@@ -21,12 +21,15 @@ public sealed record CatalogEntry(ExtensionStore Store, StoreExtension Extension
 
 public sealed record SyncedStore(string IndexUrl, string Name);
 
+public sealed record SourceOffer(CatalogEntry Entry, bool NewStore);
+
 public sealed class ExtensionManager : IAsyncDisposable
 {
     private readonly string root;
     private readonly HttpClient http;
     private readonly LibraryDatabase db;
     private readonly IExtensionSourceSink sink;
+    private readonly Func<string, SitePace?>? paceOf;
     private readonly ExtensionHost host;
     private readonly SemaphoreSlim installGate = new(1, 1);
     private readonly ConcurrentDictionary<string, int> loadedIn = new();
@@ -36,12 +39,13 @@ public sealed class ExtensionManager : IAsyncDisposable
     private List<InstalledExtension> installed;
     private IReadOnlyDictionary<string, StoreIndex> indexes = new Dictionary<string, StoreIndex>();
 
-    public ExtensionManager(string dataRoot, HttpClient http, LibraryDatabase db, IExtensionSourceSink sink, string hostJar)
+    public ExtensionManager(string dataRoot, HttpClient http, LibraryDatabase db, IExtensionSourceSink sink, string hostJar, Func<string, SitePace?>? paceOf = null)
     {
         root = Path.Combine(dataRoot, "extensions");
         this.http = http;
         this.db = db;
         this.sink = sink;
+        this.paceOf = paceOf;
         Runtime = new ExtensionRuntime(Path.Combine(root, "runtime"), hostJar);
         host = new ExtensionHost(Runtime, root);
         TempRoot = Path.Combine(root, "tmp");
@@ -186,6 +190,51 @@ public sealed class ExtensionManager : IAsyncDisposable
         return entries;
     }
 
+    public async Task<SourceOffer?> FindSourceAsync(long sourceId, CancellationToken ct = default)
+    {
+        HttpRequestException? unreachable = null;
+        try
+        {
+            var known = await CatalogAsync(refresh: false, ct).ConfigureAwait(false);
+            if (known.FirstOrDefault(e => e.Extension.Sources.Any(s => s.Id == sourceId)) is { } entry)
+            {
+                return new SourceOffer(entry, NewStore: false);
+            }
+        }
+        catch (HttpRequestException e)
+        {
+            unreachable = e;
+        }
+        foreach (var synced in await SyncedStoresAsync(ct).ConfigureAwait(false))
+        {
+            try
+            {
+                var index = await ExtensionStores.FetchAsync(http, new Uri(synced.IndexUrl), ct, Path.Combine(root, "indexes"), refresh: false).ConfigureAwait(false);
+                if (index.Extensions.FirstOrDefault(e => e.Sources.Any(s => s.Id == sourceId)) is { } extension)
+                {
+                    return new SourceOffer(new CatalogEntry(new ExtensionStore(synced.IndexUrl, synced.Name, index.BadgeLabel, index.SigningKey), extension, null), NewStore: true);
+                }
+            }
+            catch (HttpRequestException e)
+            {
+                unreachable = e;
+            }
+            catch (InvalidDataException)
+            {
+            }
+        }
+        return unreachable is null ? null : throw unreachable;
+    }
+
+    public async Task AcceptAsync(SourceOffer offer, IProgress<RuntimeProgress>? progress, CancellationToken ct = default)
+    {
+        if (offer.NewStore)
+        {
+            await AddStoreAsync(offer.Entry.Store.IndexUrl, ct).ConfigureAwait(false);
+        }
+        await InstallAsync(offer.Entry.Store, offer.Entry.Extension, progress, ct).ConfigureAwait(false);
+    }
+
     public async Task InstallAsync(ExtensionStore store, StoreExtension extension, IProgress<RuntimeProgress>? progress, CancellationToken ct = default)
     {
         if (!IsSupportedLib(extension.Lib))
@@ -224,7 +273,8 @@ public sealed class ExtensionManager : IAsyncDisposable
                     source["name"]?.GetValue<string>() ?? extension.Name,
                     source["lang"]?.GetValue<string>() ?? "all",
                     source["supportsLatest"]?.GetValue<bool>() ?? false,
-                    source["baseUrl"]?.GetValue<string>() ?? string.Empty));
+                    source["baseUrl"]?.GetValue<string>() ?? string.Empty,
+                    source["configurable"]?.GetValue<bool>()));
             }
             var record = new InstalledExtension(extension.Package, extension.Name, extension.VersionName, extension.VersionCode, store.IndexUrl, Path.GetFileName(apk),
                 extension.IconUrl is { Length: > 0 } icon ? new Uri(new Uri(store.IndexUrl), icon).ToString() : null, extension.Warning, sources);
@@ -272,12 +322,29 @@ public sealed class ExtensionManager : IAsyncDisposable
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
+    public async Task UpdateRuntimeAsync(CancellationToken ct = default)
+    {
+        if (Runtime.Installed || Installed.Count == 0)
+        {
+            return;
+        }
+        await installGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (!Runtime.Installed)
+            {
+                await Runtime.InstallAsync(http, null, ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            installGate.Release();
+        }
+    }
+
     public async Task<JsonNode?> CallSourceAsync(string package, string op, JsonObject args, CancellationToken ct)
     {
-        if (!Runtime.Installed)
-        {
-            throw new ExtensionHostException("Extension support isn't installed on this PC yet.", "runtime");
-        }
+        await UpdateRuntimeAsync(ct).ConfigureAwait(false);
         Directory.CreateDirectory(TempRoot);
         var generation = await host.StartAsync(ct).ConfigureAwait(false);
         if (!loadedIn.TryGetValue(package, out var loadedGeneration) || loadedGeneration != generation)
@@ -302,6 +369,8 @@ public sealed class ExtensionManager : IAsyncDisposable
         return await host.CallAsync(op, args, ct).ConfigureAwait(false);
     }
 
+    internal void ReloadOnNextCall(string package) => loadedIn.TryRemove(package, out _);
+
     private string ApkPath(InstalledExtension extension) => Path.Combine(root, "apks", extension.ApkFile);
 
     public static bool IsSupportedLib(string lib) =>
@@ -316,7 +385,7 @@ public sealed class ExtensionManager : IAsyncDisposable
             {
                 continue;
             }
-            sink.Register(new JvmSource(this, extension.Package, source.Id, source.Name, source.Lang, source.SupportsLatest, source.BaseUrl, memos));
+            sink.Register(new JvmSource(this, extension.Package, source.Id, source.Name, source.Lang, source.SupportsLatest, source.BaseUrl, source.Configurable ?? true, memos, paceOf?.Invoke(source.BaseUrl)));
         }
     }
 

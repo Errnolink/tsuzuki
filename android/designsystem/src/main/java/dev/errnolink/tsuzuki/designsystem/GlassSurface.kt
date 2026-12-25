@@ -5,48 +5,47 @@ import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.ui.graphics.Shape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import kotlin.math.abs
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.effect
 import com.kyant.backdrop.effects.lens
+import dev.chrisbanes.haze.HazeInputScale
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-import dev.chrisbanes.haze.HazeInputScale
-import androidx.compose.ui.graphics.graphicsLayer
 
 val LocalInsideGlass = staticCompositionLocalOf { false }
 val LocalNavigationMotion = compositionLocalOf { false }
@@ -77,7 +76,6 @@ class GlassContext internal constructor(
     internal val sourceView: android.view.View? = null,
 ) {
     var navigationMinimized by mutableStateOf(false)
-    var isScrolling by mutableStateOf(false)
     var scrollDeltaListener: ((Float) -> Unit)? = null
 
     /** A top search field is open: the bar holds its expanded shape while it lasts (Kasane `is-searching`). */
@@ -87,11 +85,30 @@ class GlassContext internal constructor(
 
     val liquidBackdrop: LayerBackdrop? get() = backdrop
 
+    /** Where the page has brought a bar that leans with it; see [foldLeanPx]. */
+    var foldPull by mutableStateOf(FoldPull())
+        private set
+
+    /** Page travel that sends a leaning bar to its other side; 0 keeps the flip of the watcher. */
+    var foldLeanPx: Float = 0f
+
+    private fun lean(travelDownPx: Float, atTop: Boolean) {
+        foldPull = if (searchActive) FoldPull() else foldPull.scrolled(travelDownPx, atTop, foldLeanPx)
+        navigationMinimized = foldPull.folded
+    }
+
+    /** The page rests: a bar that only leaned stands up again. */
+    fun settleFold() {
+        if (foldPull.pulledPx > 0f) foldPull = foldPull.copy(pulledPx = 0f)
+    }
+
+    /** The whole bar, with nothing left of what the page pulled at it. */
     fun expandNavigation() {
+        if (navigationMinimized) morphLockUntilMillis = SystemClock.uptimeMillis() + MorphLockMillis
+        foldPull = FoldPull()
         navigationMinimized = false
         watcher.reset()
         pendingFoldDirection = 0
-        morphLockUntilMillis = SystemClock.uptimeMillis() + MorphLockMillis
     }
 
     private var lastScrollMillis = 0L
@@ -99,13 +116,6 @@ class GlassContext internal constructor(
     private var pendingFoldDirection = 0
 
     internal val navigationScroll = object : NestedScrollConnection {
-        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if (source == NestedScrollSource.UserInput || source == NestedScrollSource.SideEffect) {
-                isScrolling = true
-            }
-            return Offset.Zero
-        }
-
         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
             val user = source == NestedScrollSource.UserInput
             // Compose reports reading down (finger up, toward the content's end) as a NEGATIVE
@@ -123,6 +133,10 @@ class GlassContext internal constructor(
                 // a long gap does too. At-top comes from the unconsumed remainder, so a fling
                 // or programmatic scroll that arrives at the top reports it as well.
                 val atTop = listAtTop(available.y)
+                if (foldLeanPx > 0f) {
+                    lean(travelDownPx, atTop)
+                    return Offset.Zero
+                }
                 if (elapsed > GestureGapMillis) watcher.reset()
                 val decision = navigationFoldFrame(
                     flipped = watcher.update(if (atTop) 0f else travelDownPx, atTop),
@@ -135,15 +149,7 @@ class GlassContext internal constructor(
                     if (decision.applyDirection != 0) applyFold(decision.applyDirection, now)
                 }
             }
-            if (consumed == Offset.Zero && available == Offset.Zero) {
-                isScrolling = false
-            }
             return Offset.Zero
-        }
-
-        override suspend fun onPostFling(consumed: androidx.compose.ui.unit.Velocity, available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
-            isScrolling = false
-            return super.onPostFling(consumed, available)
         }
     }
 
@@ -163,6 +169,29 @@ class GlassContext internal constructor(
         val MorphLockMillis = M3Motion.Medium1 + 50L
     }
 }
+
+/**
+ * The one rule for a bar that makes room: the side it stands on, and how far the page has pulled it
+ * off that side. It leans with the page a little; after the same short distance on every page, either
+ * way, it goes over, and how long that takes is up to its spring and not to the speed of the page.
+ */
+@androidx.compose.runtime.Immutable
+data class FoldPull(val folded: Boolean = false, val pulledPx: Float = 0f) {
+    fun scrolled(travelDownPx: Float, atTop: Boolean, distancePx: Float): FoldPull {
+        if (atTop) return FoldPull()
+        val pulled = (pulledPx + if (folded) -travelDownPx else travelDownPx).coerceAtLeast(0f)
+        return if (pulled >= distancePx) FoldPull(!folded) else FoldPull(folded, pulled)
+    }
+
+    /** Where the bar wants to be, 0 whole and 1 folded. */
+    fun progress(distancePx: Float): Float {
+        val lean = if (distancePx > 0f) FoldLean * pulledPx / distancePx else 0f
+        return if (folded) 1f - lean else lean
+    }
+}
+
+/** How far the bar goes with the page before it goes over. */
+private const val FoldLean = 0.2f
 
 /**
  * Kasane's directional scroll accumulator (kasane/src/js/components.js `watchDirection`): a few
@@ -283,6 +312,8 @@ fun GlassSurface(
     glassAlpha: (() -> Float)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    @Suppress("NAME_SHADOWING")
+    val shape = pillShape(shape)
     val colors = TsuzukiTheme.colors
     val nested = LocalInsideGlass.current
     val opaque = LocalOpaqueGlass.current || material == GlassMaterial.Opaque
@@ -369,10 +400,7 @@ fun GlassSurface(
     val probed = modifier.glassSourceProbe(context) { insideSource = it }
     // A liquid outline changes every frame: the layer block re-reads it, the clip follows.
     val liquidClip = liquid?.let { geometry ->
-        Modifier.graphicsLayer {
-            this.shape = LiquidGlassShape(geometry())
-            clip = true
-        }
+        Modifier.graphicsLayer { clipToLiquid(geometry()) }
     }
     val provided: @Composable BoxScope.() -> Unit = {
         CompositionLocalProvider(
@@ -420,3 +448,16 @@ fun GlassSurface(
         }
     }
 }
+
+/** Capsules and circles take the app's own button shape; every other shape is meant as drawn. */
+private fun pillShape(shape: Shape): Shape =
+    if (shape == CircleShape || shape == RoundedCornerShape(100)) TsuzukiCorners.pill else shape
+
+/** The container of a small control. */
+@Composable
+fun ControlSurface(
+    glass: GlassContext?,
+    modifier: Modifier = Modifier,
+    shape: Shape = CircleShape,
+    content: @Composable BoxScope.() -> Unit,
+) = GlassSurface(glass, modifier, shape = shape, material = GlassMaterial.Thick, content = content)

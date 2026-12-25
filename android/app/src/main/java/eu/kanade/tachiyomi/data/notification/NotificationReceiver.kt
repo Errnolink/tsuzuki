@@ -1,11 +1,13 @@
 package eu.kanade.tachiyomi.data.notification
 
+import dev.errnolink.tsuzuki.data.library.UpdatedChapterTargets
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.net.toUri
+import eu.kanade.domain.chapter.interactor.SetReadStatus
 import eu.kanade.tachiyomi.data.backup.restore.BackupRestoreJob
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
@@ -24,16 +26,11 @@ import tachiyomi.core.common.Constants
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChapter
-import tachiyomi.domain.chapter.interactor.UpdateChapter
 import tachiyomi.domain.chapter.model.Chapter
-import tachiyomi.domain.chapter.model.toChapterUpdate
-import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
-import tachiyomi.domain.source.service.SourceManager
+import tachiyomi.domain.manga.repository.MergeOriginRepository
 import tachiyomi.i18n.MR
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 import eu.kanade.tachiyomi.BuildConfig.APPLICATION_ID as ID
 
@@ -47,17 +44,18 @@ class NotificationReceiver : BroadcastReceiver() {
 
     private val getManga: GetManga by injectLazy()
     private val getChapter: GetChapter by injectLazy()
-    private val updateChapter: UpdateChapter by injectLazy()
+    private val setReadStatus: SetReadStatus by injectLazy()
     private val downloadManager: DownloadManager by injectLazy()
+    private val mergeOriginRepository: MergeOriginRepository by injectLazy()
 
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             // Dismiss notification
             ACTION_DISMISS_NOTIFICATION -> dismissNotification(context, intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1))
             // Resume the download service
-            ACTION_RESUME_DOWNLOADS -> downloadManager.startDownloads()
+            ACTION_RESUME_DOWNLOADS -> downloadManager.resumeDownloads(onScreen = false)
             // Pause the download service
-            ACTION_PAUSE_DOWNLOADS -> downloadManager.pauseDownloads()
+            ACTION_PAUSE_DOWNLOADS -> downloadManager.pauseDownloadsByReader()
             // Clear the download queue
             ACTION_CLEAR_DOWNLOADS -> downloadManager.clearQueue()
             // Launch share activity and dismiss notification
@@ -86,28 +84,27 @@ class NotificationReceiver : BroadcastReceiver() {
                     intent.getLongExtra(EXTRA_CHAPTER_ID, -1),
                 )
             }
-            // Mark updated manga chapters as read
-            ACTION_MARK_AS_READ -> {
+            ACTION_MARK_AS_READ, ACTION_DOWNLOAD_CHAPTER -> {
+                val targets = UpdatedChapterTargets(
+                    intent.getStringArrayExtra(EXTRA_CHAPTER_URL) ?: return,
+                    intent.getLongArrayExtra(EXTRA_CHAPTER_OWNERS) ?: return,
+                    intent.getLongArrayExtra(EXTRA_CHAPTER_IDS) ?: LongArray(0),
+                )
                 val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
                 if (notificationId > -1) {
                     dismissNotification(context, notificationId, intent.getIntExtra(EXTRA_GROUP_ID, 0))
                 }
-                val urls = intent.getStringArrayExtra(EXTRA_CHAPTER_URL) ?: return
-                val mangaId = intent.getLongExtra(EXTRA_MANGA_ID, -1)
-                if (mangaId > -1) {
-                    markAsRead(urls, mangaId)
-                }
-            }
-            // Download manga chapters
-            ACTION_DOWNLOAD_CHAPTER -> {
-                val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
-                if (notificationId > -1) {
-                    dismissNotification(context, notificationId, intent.getIntExtra(EXTRA_GROUP_ID, 0))
-                }
-                val urls = intent.getStringArrayExtra(EXTRA_CHAPTER_URL) ?: return
-                val mangaId = intent.getLongExtra(EXTRA_MANGA_ID, -1)
-                if (mangaId > -1) {
-                    downloadChapters(urls, mangaId)
+                goAsyncRun {
+                    val chapters = targets.resolve(getChapter, mergeOriginRepository)
+                    if (intent.action == ACTION_MARK_AS_READ) {
+                        setReadStatus.await(read = true, chapters = chapters.toTypedArray())
+                    } else {
+                        for ((ownerId, batch) in chapters.groupBy { it.mangaId }) {
+                            val currentOwnerId = mergeOriginRepository.currentMangaId(ownerId)
+                            val owner = getManga.await(currentOwnerId) ?: continue
+                            downloadManager.downloadChapters(owner, batch)
+                        }
+                    }
                 }
             }
         }
@@ -150,8 +147,12 @@ class NotificationReceiver : BroadcastReceiver() {
      * @param chapterId id of chapter
      */
     private fun openChapter(context: Context, mangaId: Long, chapterId: Long) {
-        val manga = runBlocking { getManga.await(mangaId) }
+        val resolvedMangaId = runBlocking { mergeOriginRepository.currentMangaId(mangaId) }
         val chapter = runBlocking { getChapter.await(chapterId) }
+        val manga = runBlocking {
+            getManga.await(resolvedMangaId)
+                ?: chapter?.mangaId?.takeIf { it != resolvedMangaId }?.let { getManga.await(it) }
+        }
         if (manga != null && chapter != null) {
             val intent = ReaderActivity.newIntent(context, manga.id, chapter.id).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -195,56 +196,12 @@ class NotificationReceiver : BroadcastReceiver() {
             try {
                 block()
             } catch (e: Exception) {
-                logcat(LogPriority.ERROR, e) { "Failed to cancel job from notification" }
+                logcat(LogPriority.ERROR, e) { "Failed to handle notification action" }
             } finally {
                 pendingResult.finish()
             }
         }
     }
-
-    /**
-     * Method called when user wants to mark manga chapters as read
-     *
-     * @param chapterUrls URLs of chapter to mark as read
-     * @param mangaId id of manga
-     */
-    private fun markAsRead(chapterUrls: Array<String>, mangaId: Long) {
-        val downloadPreferences: DownloadPreferences = Injekt.get()
-        val sourceManager: SourceManager = Injekt.get()
-
-        launchIO {
-            val toUpdate = chapterUrls.mapNotNull { getChapter.await(it, mangaId) }
-                .map {
-                    val chapter = it.copy(read = true)
-                    if (downloadPreferences.removeAfterMarkedAsRead().get()) {
-                        val manga = getManga.await(mangaId)
-                        if (manga != null) {
-                            val source = sourceManager.get(manga.source)
-                            if (source != null) {
-                                downloadManager.deleteChapters(listOf(it), manga, source)
-                            }
-                        }
-                    }
-                    chapter.toChapterUpdate()
-                }
-            updateChapter.awaitAll(toUpdate)
-        }
-    }
-
-    /**
-     * Method called when user wants to download chapters
-     *
-     * @param chapterUrls URLs of chapter to download
-     * @param mangaId id of manga
-     */
-    private fun downloadChapters(chapterUrls: Array<String>, mangaId: Long) {
-        launchIO {
-            val manga = getManga.await(mangaId) ?: return@launchIO
-            val chapters = chapterUrls.mapNotNull { getChapter.await(it, mangaId) }
-            downloadManager.downloadChapters(manga, chapters)
-        }
-    }
-
 
     companion object {
         private const val NAME = "NotificationReceiver"
@@ -276,6 +233,8 @@ class NotificationReceiver : BroadcastReceiver() {
         private const val EXTRA_MANGA_ID = "$ID.$NAME.EXTRA_MANGA_ID"
         private const val EXTRA_CHAPTER_ID = "$ID.$NAME.EXTRA_CHAPTER_ID"
         private const val EXTRA_CHAPTER_URL = "$ID.$NAME.EXTRA_CHAPTER_URL"
+        private const val EXTRA_CHAPTER_OWNERS = "$ID.$NAME.EXTRA_CHAPTER_OWNERS"
+        private const val EXTRA_CHAPTER_IDS = "$ID.$NAME.EXTRA_CHAPTER_IDS"
 
         /**
          * Returns a [PendingIntent] that resumes the download of a chapter
@@ -454,13 +413,14 @@ class NotificationReceiver : BroadcastReceiver() {
         internal fun markAsReadPendingBroadcast(
             context: Context,
             manga: Manga,
-            chapters: Array<Chapter>,
+            targets: UpdatedChapterTargets,
             groupId: Int,
         ): PendingIntent {
             val newIntent = Intent(context, NotificationReceiver::class.java).apply {
                 action = ACTION_MARK_AS_READ
-                putExtra(EXTRA_CHAPTER_URL, chapters.map { it.url }.toTypedArray())
-                putExtra(EXTRA_MANGA_ID, manga.id)
+                putExtra(EXTRA_CHAPTER_URL, targets.urls)
+                putExtra(EXTRA_CHAPTER_OWNERS, targets.ownerIds)
+                putExtra(EXTRA_CHAPTER_IDS, targets.chapterIds)
                 putExtra(EXTRA_NOTIFICATION_ID, manga.id.hashCode())
                 putExtra(EXTRA_GROUP_ID, groupId)
             }
@@ -481,13 +441,14 @@ class NotificationReceiver : BroadcastReceiver() {
         internal fun downloadChaptersPendingBroadcast(
             context: Context,
             manga: Manga,
-            chapters: Array<Chapter>,
+            targets: UpdatedChapterTargets,
             groupId: Int,
         ): PendingIntent {
             val newIntent = Intent(context, NotificationReceiver::class.java).apply {
                 action = ACTION_DOWNLOAD_CHAPTER
-                putExtra(EXTRA_CHAPTER_URL, chapters.map { it.url }.toTypedArray())
-                putExtra(EXTRA_MANGA_ID, manga.id)
+                putExtra(EXTRA_CHAPTER_URL, targets.urls)
+                putExtra(EXTRA_CHAPTER_OWNERS, targets.ownerIds)
+                putExtra(EXTRA_CHAPTER_IDS, targets.chapterIds)
                 putExtra(EXTRA_NOTIFICATION_ID, manga.id.hashCode())
                 putExtra(EXTRA_GROUP_ID, groupId)
             }

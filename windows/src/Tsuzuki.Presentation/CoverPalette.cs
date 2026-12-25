@@ -65,7 +65,30 @@ public sealed record CoverTint(Rgb Accent, Rgb Card, Rgb Glass);
 public static class CoverPalette
 {
     public const double TextContrast = 4.5;
+    public const double FooterSecondary = 0.8;
+    public static readonly Rgb NeutralFooter = new(68, 70, 76);
     private const double Margin = 0.1;
+    private const int FooterPeak = 95;
+
+    // The card footer continues the lowest fifth of the cover, dark enough for white text.
+    public static Rgb Footer(ReadOnlySpan<byte> bgra)
+    {
+        long r = 0, g = 0, b = 0;
+        var count = 0;
+        for (var i = bgra.Length / 4 * 4 / 5 * 4; i + 3 < bgra.Length; i += 4)
+        {
+            b += bgra[i];
+            g += bgra[i + 1];
+            r += bgra[i + 2];
+            count++;
+        }
+        if (count == 0)
+        {
+            return NeutralFooter;
+        }
+        var scale = Math.Min(1.0 / count, FooterPeak / (double)Math.Max(1, Math.Max(r, Math.Max(g, b))));
+        return new Rgb((byte)(r * scale), (byte)(g * scale), (byte)(b * scale));
+    }
 
     public static Rgb? Dominant(ReadOnlySpan<byte> bgra)
     {

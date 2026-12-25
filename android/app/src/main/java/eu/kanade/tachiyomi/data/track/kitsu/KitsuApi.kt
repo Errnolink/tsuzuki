@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.data.track.kitsu
 
 import androidx.core.net.toUri
+import dev.errnolink.tsuzuki.data.track.readingToken
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.kitsu.dto.KitsuAddMangaResult
 import eu.kanade.tachiyomi.data.track.kitsu.dto.KitsuAlgoliaSearchResult
@@ -243,7 +244,7 @@ class KitsuApi(private val client: OkHttpClient, interceptor: KitsuInterceptor) 
             with(json) {
                 client.newCall(POST(LOGIN_URL, body = formBody))
                     .awaitSuccess()
-                    .parseAs()
+                    .let { readingToken { it.parseAs<KitsuOAuth>() } }
             }
         }
     }

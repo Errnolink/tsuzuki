@@ -8,15 +8,26 @@ namespace Tsuzuki.Core.Storage;
 public sealed class SqliteMergeEditor(LibraryDatabase db, SqliteLibraryStore store) : IMergeEditor
 {
     private const long MergedSource = LibraryRefresher.MergedSourceId;
+    private readonly ConvertedTitles converted = new(db, store);
 
     public async Task<long> MergeAsync(long mangaId, long candidateId, CancellationToken ct = default)
     {
         var result = await db.WriteAsync(conn =>
         {
+            if (converted.Find(conn, mangaId) is { } title)
+            {
+                var edited = converted.Attach(conn, title, candidateId);
+                return (ParentId: edited.MangaId, edited.Touched);
+            }
+            if (db.MergeStore && (MergeTitles.IsHeld(conn, mangaId) || MergeTitles.IsHeld(conn, candidateId)))
+            {
+                throw new InvalidOperationException("This title already holds its other sources and can't be merged again here.");
+            }
             var original = Load(conn, mangaId);
             var candidate = Load(conn, candidateId);
             if (candidate.Manga.Source == MergedSource)
             {
+                if (db.MergeStore) throw new OldMergedTitleException();
                 throw new InvalidOperationException("A merged title can't be merged into another title.");
             }
             if (candidateId == mangaId)
@@ -24,6 +35,18 @@ public sealed class SqliteMergeEditor(LibraryDatabase db, SqliteLibraryStore sto
                 throw new InvalidOperationException("A title can't be merged with itself.");
             }
             var touched = new List<long> { mangaId, candidateId };
+            if (db.MergeStore)
+            {
+                var old = original.Manga.Source == MergedSource ? mangaId : converted.OldTitleOf(conn, mangaId);
+                if (converted.OldTitleOf(conn, candidateId) is { } other && other != old) throw new OldMergedTitleException();
+                if (old is { } parentId)
+                {
+                    touched.Add(parentId);
+                    return AddChild(conn, Load(conn, parentId), candidate, touched);
+                }
+                var made = converted.Merge(conn, mangaId, candidateId);
+                return (ParentId: made.MangaId, made.Touched);
+            }
             if (original.Manga.Source == MergedSource)
             {
                 return AddChild(conn, original, candidate, touched);
@@ -44,7 +67,7 @@ public sealed class SqliteMergeEditor(LibraryDatabase db, SqliteLibraryStore sto
     }
 
     public Task SetInfoSourceAsync(long parentId, MergedRef child, CancellationToken ct = default) =>
-        Edit(parentId, (conn, parent) =>
+        Edit(parentId, (conn, title) => converted.SetInfo(conn, title, KeyOf(child)), (conn, parent) =>
         {
             var target = Find(parent.Manga, child) ?? throw new InvalidOperationException("That title is not part of this merge.");
             foreach (var reference in parent.Manga.MergedMangaReferences)
@@ -55,7 +78,7 @@ public sealed class SqliteMergeEditor(LibraryDatabase db, SqliteLibraryStore sto
         });
 
     public Task ReorderAsync(long parentId, IReadOnlyList<MergedRef> children, CancellationToken ct = default) =>
-        Edit(parentId, (_, parent) =>
+        Edit(parentId, (conn, title) => converted.Reorder(conn, title, [.. children.Select(KeyOf)]), (_, parent) =>
         {
             var ordered = children.Select(c => Find(parent.Manga, c)).OfType<BackupMergedMangaReference>().Distinct().ToList();
             ordered.AddRange(Children(parent.Manga).Where(r => !ordered.Contains(r)));
@@ -69,8 +92,16 @@ public sealed class SqliteMergeEditor(LibraryDatabase db, SqliteLibraryStore sto
             }
         });
 
+    public Task SetUpdatesAsync(long mangaId, MergedRef child, bool on, CancellationToken ct = default) =>
+        Edit(mangaId, (conn, title) => converted.SetFollowing(conn, title, KeyOf(child), on, null),
+            (_, parent) => (Find(parent.Manga, child) ?? throw new InvalidOperationException("That title is not part of this merge.")).GetChapterUpdates = on);
+
+    public Task SetDownloadsAsync(long mangaId, MergedRef child, bool on, CancellationToken ct = default) =>
+        Edit(mangaId, (conn, title) => converted.SetFollowing(conn, title, KeyOf(child), null, on),
+            (_, parent) => (Find(parent.Manga, child) ?? throw new InvalidOperationException("That title is not part of this merge.")).DownloadChapters = on);
+
     public Task RemoveAsync(long parentId, MergedRef child, CancellationToken ct = default) =>
-        Edit(parentId, (conn, parent) =>
+        Edit(parentId, (conn, title) => converted.Detach(conn, title, KeyOf(child)), (conn, parent) =>
         {
             var target = Find(parent.Manga, child) ?? throw new InvalidOperationException("That title is not part of this merge.");
             if (Children(parent.Manga).Count() <= 2)
@@ -88,6 +119,7 @@ public sealed class SqliteMergeEditor(LibraryDatabase db, SqliteLibraryStore sto
     public Task UnmergeAsync(long parentId, CancellationToken ct = default) =>
         db.WriteAsync(conn =>
         {
+            if (converted.Find(conn, parentId) is { } title) return converted.Unmerge(conn, title).Touched;
             var parent = Load(conn, parentId);
             if (parent.Manga.Source != MergedSource)
             {
@@ -121,12 +153,16 @@ public sealed class SqliteMergeEditor(LibraryDatabase db, SqliteLibraryStore sto
             parent.Manga.Favorite = false;
             parent.Manga.FavoriteModifiedAt = SqliteLibraryStore.NowSec();
             Save(conn, parent);
+            converted.Rehold(conn, new(MergedSource, parent.Manga.Url));
             return touched;
         }, Raise);
 
-    private Task Edit(long parentId, Action<SqliteConnection, Row> edit) =>
+    private static Merging.Graph.OriginKey KeyOf(MergedRef child) => new(child.Source, child.Url);
+
+    private Task Edit(long parentId, Func<SqliteConnection, MergedRow, ConvertedTitles.Edited> editConverted, Action<SqliteConnection, Row> edit) =>
         db.WriteAsync(conn =>
         {
+            if (converted.Find(conn, parentId) is { } title) return editConverted(conn, title).Touched;
             var parent = Load(conn, parentId);
             if (parent.Manga.Source != MergedSource)
             {
@@ -134,6 +170,7 @@ public sealed class SqliteMergeEditor(LibraryDatabase db, SqliteLibraryStore sto
             }
             edit(conn, parent);
             Save(conn, parent);
+            converted.Rehold(conn, new(MergedSource, parent.Manga.Url));
             var touched = new List<long> { parentId };
             foreach (var reference in Children(parent.Manga))
             {
@@ -158,6 +195,7 @@ public sealed class SqliteMergeEditor(LibraryDatabase db, SqliteLibraryStore sto
             Share(conn, id, seq);
         }
         touched.Add(parent.Id);
+        converted.Rehold(conn, new(MergedSource, parent.Manga.Url));
         return (parent.Id, touched);
     }
 
@@ -269,9 +307,11 @@ public sealed class SqliteMergeEditor(LibraryDatabase db, SqliteLibraryStore sto
 
     private static Row Load(SqliteConnection conn, long id)
     {
-        var row = conn.Query("SELECT payload FROM manga WHERE id = $id", ("$id", id)).FirstOrDefault()
+        var row = conn.Query("SELECT payload, favorite FROM manga WHERE id = $id", ("$id", id)).FirstOrDefault()
             ?? throw new InvalidOperationException("manga not found: " + id);
-        return new Row(id, BackupManga.Parser.ParseFrom(row.Blob("payload")));
+        var manga = BackupManga.Parser.ParseFrom(row.Blob("payload"));
+        manga.Favorite = row.Bool("favorite");
+        return new Row(id, manga);
     }
 
     private long Save(SqliteConnection conn, Row row)

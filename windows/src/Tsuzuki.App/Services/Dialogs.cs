@@ -7,7 +7,9 @@ public static class Dialogs
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
-    private static async Task<ContentDialogResult> ShowAsync(ContentDialog dialog)
+    public static bool Open => Gate.CurrentCount == 0;
+
+    public static async Task<ContentDialogResult> ShowAsync(ContentDialog dialog)
     {
         await Gate.WaitAsync();
         try
@@ -24,7 +26,7 @@ public static class Dialogs
 
     public static async Task<string?> PromptAsync(string title, string placeholder, string confirm)
     {
-        var box = new TextBox { PlaceholderText = placeholder, MinWidth = 320 };
+        var box = new TextBox { PlaceholderText = placeholder, MinWidth = Design.Tz.Measure.Panel };
         var dialog = new ContentDialog
         {
             Title = title,
@@ -37,14 +39,14 @@ public static class Dialogs
         return await ShowAsync(dialog) == ContentDialogResult.Primary ? box.Text : null;
     }
 
-    public static async Task<bool> ConfirmAsync(string title, string body, string confirm)
+    public static async Task<bool> ConfirmAsync(string title, string body, string confirm, string cancel = "Cancel")
     {
         var dialog = new ContentDialog
         {
             Title = title,
-            Content = new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap, MaxWidth = 420 },
+            Content = new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap, MaxWidth = Design.Tz.Measure.Message },
             PrimaryButtonText = confirm,
-            CloseButtonText = "Cancel",
+            CloseButtonText = cancel,
             DefaultButton = ContentDialogButton.Primary,
         };
         return await ShowAsync(dialog) == ContentDialogResult.Primary;
@@ -55,7 +57,7 @@ public static class Dialogs
         var dialog = new ContentDialog
         {
             Title = title,
-            Content = new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap, MaxWidth = 420 },
+            Content = new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap, MaxWidth = Design.Tz.Measure.Message },
             PrimaryButtonText = confirm,
             CloseButtonText = keep,
             DefaultButton = ContentDialogButton.Close,

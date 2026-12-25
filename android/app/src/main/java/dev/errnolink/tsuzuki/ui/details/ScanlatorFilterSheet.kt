@@ -31,7 +31,6 @@ import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.designsystem.X
 import dev.errnolink.tsuzuki.ui.settings.CheckStateOff
 import dev.errnolink.tsuzuki.ui.settings.CheckStateOn
-import dev.errnolink.tsuzuki.ui.settings.GroupDivider
 import kotlinx.collections.immutable.ImmutableSet
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -63,7 +62,7 @@ fun ScanlatorFilterSheet(
             EmptyState(
                 title = stringResource(MR.strings.no_scanlators_found),
                 description = stringResource(MR.strings.tsuzuki_all_scanlators_shown_desc),
-                icon = { Icon(TsuzukiIcons.Info, null, Modifier.size(28.dp), tint = TsuzukiTheme.colors.secondary) },
+                icon = { Icon(TsuzukiIcons.Info, null, Modifier.size(28.dp), tint = TsuzukiTheme.colors.text) },
                 action = {
                     PillButton(
                         label = stringResource(MR.strings.action_cancel),
@@ -73,9 +72,8 @@ fun ScanlatorFilterSheet(
             )
         } else {
             InsetGroupedList {
-                sortedAvailableScanlators.forEachIndexed { index, scanlator ->
+                sortedAvailableScanlators.forEach { scanlator ->
                     val isExcluded = scanlator in mutableExcludedScanlators
-                    if (index > 0) GroupDivider()
                     Row(
                         Modifier
                             .fillMaxWidth()

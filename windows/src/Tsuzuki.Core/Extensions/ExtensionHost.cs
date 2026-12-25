@@ -22,6 +22,7 @@ public sealed class ExtensionHost : IAsyncDisposable
     private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonNode?>> pending = new();
     private readonly List<DateTimeOffset> crashes = [];
     private Process? process;
+    private HostLog? log;
     private Task? ready;
     private long nextId;
 
@@ -130,43 +131,64 @@ public sealed class ExtensionHost : IAsyncDisposable
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var proc = new Process { StartInfo = info, EnableRaisingEvents = true };
         var logPath = Path.Combine(dataRoot, "host.log");
-        var log = new StreamWriter(new FileStream(logPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite)) { AutoFlush = true };
+        var hostLog = new HostLog(logPath);
         proc.ErrorDataReceived += (_, e) =>
         {
             if (e.Data is { } text)
             {
-                lock (log)
-                {
-                    log.WriteLine(text);
-                }
+                hostLog.Write(text);
+            }
+            else
+            {
+                hostLog.Dispose();
             }
         };
         proc.OutputDataReceived += (_, e) => OnLine(e.Data, started);
         proc.Exited += (_, _) =>
         {
-            lock (crashes)
+            if (!started.Task.IsCompletedSuccessfully || !EndedNormally(proc))
             {
-                crashes.Add(DateTimeOffset.UtcNow);
+                lock (crashes)
+                {
+                    crashes.Add(DateTimeOffset.UtcNow);
+                }
             }
             started.TrySetException(new ExtensionHostException("The extension runtime exited while starting. See extensions/host.log.", "runtime"));
             foreach (var call in pending.Values)
             {
                 call.TrySetException(new ExtensionHostException("The extension runtime stopped.", "runtime"));
             }
-            lock (log)
-            {
-                log.Dispose();
-            }
         };
-        if (!proc.Start())
+        try
         {
-            throw new ExtensionHostException("The extension runtime couldn't start.", "runtime");
+            if (!proc.Start())
+            {
+                throw new ExtensionHostException("The extension runtime couldn't start.", "runtime");
+            }
+        }
+        catch
+        {
+            hostLog.Dispose();
+            throw;
         }
         proc.BeginOutputReadLine();
         proc.BeginErrorReadLine();
         process = proc;
+        log = hostLog;
         ready = started.Task;
         Generation++;
+    }
+
+    private static bool EndedNormally(Process ended)
+    {
+        try
+        {
+            return ended.ExitCode == 0;
+        }
+        catch (InvalidOperationException)
+        {
+            return true;
+        }
     }
 
     private void OnLine(string? line, TaskCompletionSource started)
@@ -202,11 +224,19 @@ public sealed class ExtensionHost : IAsyncDisposable
         {
             var kind = obj["kind"]?.GetValue<string>() ?? "source";
             var text = error.GetValue<string>();
-            completion.TrySetException(kind == "network" ? new HttpRequestException(text) : new ExtensionHostException(text, kind));
+            completion.TrySetException(kind == "network" ? new HttpRequestException(text) : new ExtensionHostException(Explain(kind, text), kind));
             return;
         }
         completion.TrySetResult(obj["result"]?.DeepClone());
     }
+
+    private static string Explain(string kind, string text) => kind switch
+    {
+        "outdated" => "This extension needs a newer version of Tsuzuki.",
+        "unsupported" => "This extension uses something Tsuzuki can't run on a PC yet.",
+        "blocked" => "The site asks for a browser check, which Tsuzuki can't answer on a PC yet.",
+        _ => text,
+    };
 
     public async ValueTask DisposeAsync()
     {
@@ -226,5 +256,32 @@ public sealed class ExtensionHost : IAsyncDisposable
             }
         }
         process?.Dispose();
+        log?.Dispose();
+    }
+
+    private sealed class HostLog(string path) : IDisposable
+    {
+        private readonly StreamWriter writer = new(new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite)) { AutoFlush = true };
+        private bool closed;
+
+        public void Write(string line)
+        {
+            lock (writer)
+            {
+                if (!closed)
+                {
+                    writer.WriteLine(line);
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (writer)
+            {
+                closed = true;
+                writer.Dispose();
+            }
+        }
     }
 }

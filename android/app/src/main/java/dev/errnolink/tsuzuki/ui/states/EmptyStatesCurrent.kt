@@ -19,6 +19,7 @@ internal fun CategoryEmptyCurrent(onBrowse: () -> Unit, modifier: Modifier = Mod
     ShellEmpty(
         stringResource(MR.strings.tsuzuki_empty_library_title),
         stringResource(MR.strings.tsuzuki_empty_library_desc),
+        modifier = modifier,
     ) {
         PillButton(stringResource(MR.strings.tsuzuki_browse_manga), onBrowse)
     }
@@ -29,6 +30,7 @@ internal fun InCategoryEmptyCurrent(modifier: Modifier = Modifier) {
     ShellEmpty(
         stringResource(MR.strings.tsuzuki_empty_category_title),
         stringResource(MR.strings.tsuzuki_empty_category_desc),
+        modifier = modifier,
     )
 }
 
@@ -45,6 +47,7 @@ internal fun SearchEmptyCurrent(
             !query.isNullOrEmpty() -> stringResource(MR.strings.tsuzuki_empty_library_search_matches, query)
             else -> stringResource(MR.strings.tsuzuki_no_matching_manga_desc)
         },
+        modifier = modifier,
     )
 }
 
@@ -53,7 +56,8 @@ internal fun FeedEmptyCurrent(description: String, modifier: Modifier = Modifier
     EmptyState(
         stringResource(MR.strings.tsuzuki_feed_empty_title),
         description,
-        icon = { Icon(TsuzukiIcons.Search, null, Modifier.size(36.dp), tint = TsuzukiTheme.colors.secondary) },
+        modifier = modifier,
+        icon = { Icon(TsuzukiIcons.Search, null, Modifier.size(36.dp), tint = TsuzukiTheme.colors.text) },
     )
 }
 
@@ -66,5 +70,6 @@ internal fun HistoryEmptyCurrent(searching: Boolean, modifier: Modifier = Modifi
         } else {
             stringResource(MR.strings.tsuzuki_history_empty_desc)
         },
+        modifier = modifier,
     )
 }

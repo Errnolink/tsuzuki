@@ -1,0 +1,9 @@
+-- One chapter by title and address: sync writes, links and feeds look them up one at a time.
+CREATE INDEX IF NOT EXISTS chapters_manga_id_url_index ON chapters(manga_id, url);
+-- The titles with chapters changed since the last sync, answered from the index alone.
+CREATE INDEX IF NOT EXISTS chapters_manga_id_last_modified_at_index ON chapters(manga_id, last_modified_at);
+
+-- Made again so that it stays the newest: SQLite settles a tie on manga_id for the newest index, and
+-- every other query keeps the plan and the row order it has today.
+DROP INDEX IF EXISTS chapters_manga_date_fetch_index;
+CREATE INDEX chapters_manga_date_fetch_index ON chapters(manga_id, date_fetch);

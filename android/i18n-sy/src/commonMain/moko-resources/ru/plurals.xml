@@ -18,30 +18,6 @@
         <item quantity="many">Повторить всё, для %1$d глав с ошибками…</item>
         <item quantity="other">Повторить всё, для %1$d глав с ошибками…</item>
     </plurals>
-    <plurals name="pref_tag_sorting_desc">
-        <item quantity="one">%1$d тэг в списке сортировки. Это добавляет в библиотеку возможность сортировки по тэгам, основанному на приоритете. Это означает, что будут отображатся только те серии, которые имеют добавленный тэг</item>
-        <item quantity="few">%1$d тэга в списке сортировки. Это добавляет в библиотеку возможность сортировки по тэгам, основанному на приоритете. Это означает, что будут отображатся только те серии, которые имеют добавленные тэги</item>
-        <item quantity="many">%1$d тэгов в списке сортировки. Это добавляет в библиотеку возможность сортировки по тэгам, основанному на приоритете. Это означает, что будут отображатся только те серии, которые имеют добавленные тэги</item>
-        <item quantity="other">%1$d тэгов в списке сортировки. Это добавляет в библиотеку возможность сортировки по тэгам, основанному на приоритете. Это означает, что будут отображатся только те серии, которые имеют добавленные тэги</item>
-    </plurals>
-    <plurals name="migrate_entry">
-        <item quantity="one">Перенести %1$d%2$s серию?</item>
-        <item quantity="few">Перенести %1$d%2$s серии?</item>
-        <item quantity="many">Перенести %1$d%2$s серий?</item>
-        <item quantity="other">Перенести %1$d%2$s серий?</item>
-    </plurals>
-    <plurals name="copy_entry">
-        <item quantity="one">Копировать %1$d%2$s серию?</item>
-        <item quantity="few">Копировать %1$d%2$s серии?</item>
-        <item quantity="many">Копировать %1$d%2$s серий?</item>
-        <item quantity="other">Копировать %1$d%2$s серий?</item>
-    </plurals>
-    <plurals name="entry_migrated">
-        <item quantity="one">%d серию перемещена</item>
-        <item quantity="few">%d серии перемещены</item>
-        <item quantity="many">%d серий перемещено</item>
-        <item quantity="other">%d серий перемещено</item>
-    </plurals>
     <!-- Extra gallery info -->
     <plurals name="num_pages">
         <item quantity="one">%1$d страница</item>
@@ -50,12 +26,6 @@
         <item quantity="other">%1$d страниц</item>
     </plurals>
     <!-- Enhanced E/ExHentai Browse View -->
-    <plurals name="browse_language_and_pages">
-        <item quantity="one">%2$s %1$d страница</item>
-        <item quantity="few">%2$s %1$d страницы</item>
-        <item quantity="many">%2$s %1$d страниц</item>
-        <item quantity="other">%2$s %1$d страниц</item>
-    </plurals>
     <!-- Humanize time -->
     <plurals name="humanize_year">
         <item quantity="one">%1$d год назад</item>
@@ -100,10 +70,4 @@
         <item quantity="other">%1$d секунд назад</item>
     </plurals>
     <!-- Manga preview row counter -->
-    <plurals name="row_count">
-        <item quantity="one">%d ряд</item>
-        <item quantity="few">%d ряда</item>
-        <item quantity="many">%d рядов</item>
-        <item quantity="other">%d рядов</item>
-    </plurals>
 </resources>

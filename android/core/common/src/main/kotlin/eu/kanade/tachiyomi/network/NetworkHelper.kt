@@ -5,6 +5,7 @@ import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
 import exh.log.EHLogLevel
+import exh.log.redactCookies
 import exh.pref.DelegateSourcePreferences
 import logcat.LogPriority
 import okhttp3.Cache
@@ -63,8 +64,9 @@ import kotlin.random.Random
         // KMK -->
         if (EHLogLevel.isExtraLogging()) {
             // KMK <--
-            val httpLoggingInterceptor = HttpLoggingInterceptor().apply {
+            val httpLoggingInterceptor = HttpLoggingInterceptor().redactCookies().apply {
                 level = HttpLoggingInterceptor.Level.HEADERS
+                redactHeader("X-Algolia-API-Key") // Tsuzuki: Kitsu's search key
                 // KMK -->
                 if (preferences.redactSensitiveHeaders().get()) {
                     redactHeader("Authorization")
@@ -72,7 +74,18 @@ import kotlin.random.Random
                 }
                 // KMK <--
             }
-            builder.addNetworkInterceptor(httpLoggingInterceptor)
+            // Tsuzuki: a tracker's token is the account, so it stays out of the log also with the redaction off
+            val trackerLoggingInterceptor = HttpLoggingInterceptor().redactCookies().apply {
+                level = HttpLoggingInterceptor.Level.HEADERS
+                redactHeader("Authorization")
+                redactHeader("X-Algolia-API-Key")
+                redactQueryParams("code", "state", "access_token", "client_secret", "apiKey")
+            }
+            builder.addNetworkInterceptor { chain ->
+                val host = chain.request().url.host
+                val tracker = TRACKER_HOSTS.any { host == it || host.endsWith(".$it") } || "apiKey" in chain.request().url.queryParameterNames
+                (if (tracker) trackerLoggingInterceptor else httpLoggingInterceptor).intercept(chain)
+            }
         }
 
         when (preferences.dohProvider().get()) {
@@ -239,5 +252,9 @@ import kotlin.random.Random
         // KMK -->
         private const val MAX_RETRY = 5
         // KMK <--
+
+        private val TRACKER_HOSTS = listOf(
+            "anilist.co", "myanimelist.net", "shikimori.io", "bgm.tv", "kitsu.app", "kitsu.io", "mangaupdates.com", "comick.dev", "mangadex.org", "mangabaka.org",
+        )
     }
 }

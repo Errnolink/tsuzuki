@@ -18,10 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.outlined.Cloud
-import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -30,8 +26,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.errnolink.tsuzuki.designsystem.Cloud
+import dev.errnolink.tsuzuki.designsystem.Download
 import dev.errnolink.tsuzuki.designsystem.GlassSurface
+import dev.errnolink.tsuzuki.designsystem.TriangleAlert
 import dev.errnolink.tsuzuki.designsystem.TsuzukiButton
+import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.reader.engine.model.ChapterTransitionUiModel
@@ -71,6 +71,7 @@ fun ReaderTransitionPage(
             Modifier
         }
 
+    val tapClaim = LocalTapNavigationClaim.current
     val isPrevWithoutTo = uiModel is ChapterTransitionUiModel.Prev && uiModel.toChapter == null
 
     Box(
@@ -108,7 +109,7 @@ fun ReaderTransitionPage(
                     Modifier.fillMaxWidth()
                         .then(
                             if (onCardClick != null && toChapter != null) {
-                                Modifier.clickable(onClick = onCardClick)
+                                Modifier.claimTapNavigation(tapClaim).clickable(onClick = onCardClick)
                             } else {
                                 Modifier
                             }
@@ -133,6 +134,7 @@ fun ReaderTransitionPage(
                     ChapterPreloadStatusSection(
                         preloadState = toChapter.preloadState,
                         onRetry = onRetry,
+                        tapClaim = tapClaim,
                     )
                 }
             }
@@ -245,7 +247,7 @@ private fun NextChapterTransitionContent(uiModel: ChapterTransitionUiModel.Next)
 @Composable
 private fun DownloadStatusIcon(isDownloaded: Boolean) {
     Icon(
-        imageVector = if (isDownloaded) Icons.Filled.Download else Icons.Outlined.Cloud,
+        imageVector = if (isDownloaded) TsuzukiIcons.Download else TsuzukiIcons.Cloud,
         contentDescription = null,
         tint = TsuzukiTheme.colors.accent,
         modifier = Modifier.size(22.dp),
@@ -270,7 +272,7 @@ private fun MissingChapterWarningSection(missingChaptersCount: Int) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                imageVector = Icons.Outlined.WarningAmber,
+                imageVector = TsuzukiIcons.TriangleAlert,
                 contentDescription = null,
                 tint = TsuzukiTheme.colors.destructive,
                 modifier = Modifier.size(24.dp),
@@ -294,6 +296,7 @@ private fun MissingChapterWarningSection(missingChaptersCount: Int) {
 private fun ChapterPreloadStatusSection(
     preloadState: ChapterTransitionUiModel.PreloadState,
     onRetry: () -> Unit,
+    tapClaim: TapNavigationClaim? = null,
 ) {
     if (preloadState is ChapterTransitionUiModel.PreloadState.Error) {
         Column(
@@ -311,7 +314,11 @@ private fun ChapterPreloadStatusSection(
 
             )
             Spacer(modifier = Modifier.height(8.dp))
-            TsuzukiButton(label = stringResource(MR.strings.action_retry), onClick = onRetry)
+            TsuzukiButton(
+                label = stringResource(MR.strings.action_retry),
+                onClick = onRetry,
+                modifier = Modifier.claimTapNavigation(tapClaim),
+            )
         }
     }
 }

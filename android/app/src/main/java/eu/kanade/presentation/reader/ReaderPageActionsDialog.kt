@@ -1,15 +1,10 @@
 package eu.kanade.presentation.reader
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import dev.errnolink.tsuzuki.designsystem.Copy
 import dev.errnolink.tsuzuki.designsystem.Download
 import dev.errnolink.tsuzuki.designsystem.DetentSheet
@@ -60,7 +55,7 @@ fun ReaderPageActionsDialog(
                 // SY <--
                 onDismissRequest()
             }
-            PageActionRow(stringResource(if (hasExtraPage) SYMR.strings.action_save_first_page else MR.strings.action_save), TsuzukiIcons.Download, divider = false) {
+            PageActionRow(stringResource(if (hasExtraPage) SYMR.strings.action_save_first_page else MR.strings.action_save), TsuzukiIcons.Download) {
                 // SY -->
                 onSave(false)
                 // SY <--
@@ -81,7 +76,7 @@ fun ReaderPageActionsDialog(
                     onShare(false, true)
                     onDismissRequest()
                 }
-                PageActionRow(stringResource(SYMR.strings.action_save_second_page), TsuzukiIcons.Download, divider = false) {
+                PageActionRow(stringResource(SYMR.strings.action_save_second_page), TsuzukiIcons.Download) {
                     onSave(true)
                     onDismissRequest()
                 }
@@ -95,7 +90,7 @@ fun ReaderPageActionsDialog(
                     onShareCombined(false)
                     onDismissRequest()
                 }
-                PageActionRow(stringResource(SYMR.strings.action_save_combined_page), TsuzukiIcons.Download, divider = false) {
+                PageActionRow(stringResource(SYMR.strings.action_save_combined_page), TsuzukiIcons.Download) {
                     onSaveCombined()
                     onDismissRequest()
                 }
@@ -132,7 +127,6 @@ fun ReaderPageActionsDialog(
 private fun PageActionRow(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    divider: Boolean = true,
     onClick: () -> Unit,
 ) {
     GroupedRow(
@@ -141,6 +135,5 @@ private fun PageActionRow(
             androidx.compose.material3.Icon(icon, null, tint = TsuzukiTheme.colors.text)
         },
         onClick = onClick,
-        divider = divider,
     )
 }

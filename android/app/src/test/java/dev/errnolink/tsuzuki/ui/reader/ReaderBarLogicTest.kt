@@ -12,77 +12,9 @@ class ReaderBarLogicTest {
     // 1. Track/fill geometry math
     // ─────────────────────────────────────────────────────────────────────────
 
-    @Test
-    fun `calculateSliderFraction computes correct proportions in LTR`() {
-        val range = 1..10
-        assertEquals(0f, calculateSliderFraction(1, range, reversed = false))
-        assertEquals(1f, calculateSliderFraction(10, range, reversed = false))
-        assertEquals(0.5f, calculateSliderFraction(5, 1..9, reversed = false), 0.001f)
-    }
-
-    @Test
-    fun `calculateSliderFraction inverts proportions in RTL`() {
-        val range = 1..10
-        assertEquals(1f, calculateSliderFraction(1, range, reversed = true))
-        assertEquals(0f, calculateSliderFraction(10, range, reversed = true))
-        assertEquals(0.5f, calculateSliderFraction(5, 1..9, reversed = true), 0.001f)
-    }
-
-    @Test
-    fun `calculateSliderFraction safely handles single page and out of bounds`() {
-        val single = 1..1
-        assertEquals(0f, calculateSliderFraction(1, single, reversed = false))
-        assertEquals(1f, calculateSliderFraction(1, single, reversed = true))
-
-        val range = 1..10
-        assertEquals(0f, calculateSliderFraction(-5, range, reversed = false))
-        assertEquals(1f, calculateSliderFraction(25, range, reversed = false))
-        assertEquals(1f, calculateSliderFraction(-5, range, reversed = true))
-        assertEquals(0f, calculateSliderFraction(25, range, reversed = true))
-    }
-
-    @Test
-    fun `calculateSliderValueAt translates touch position in LTR`() {
-        val range = 1..10
-        val width = 200f
-        val pad = 10f // track spans 10f to 190f (180f wide)
-
-        // At or before start padding
-        assertEquals(1, calculateSliderValueAt(10f, width, pad, range, reversed = false))
-        assertEquals(1, calculateSliderValueAt(0f, width, pad, range, reversed = false))
-
-        // At or after end padding
-        assertEquals(10, calculateSliderValueAt(190f, width, pad, range, reversed = false))
-        assertEquals(10, calculateSliderValueAt(250f, width, pad, range, reversed = false))
-
-        // In exact midpoint (10 + 90 = 100f -> fraction 0.5 -> 1 + 0.5 * 9 = 5.5 -> 6)
-        assertEquals(6, calculateSliderValueAt(100f, width, pad, range, reversed = false))
-    }
-
-    @Test
-    fun `calculateSliderValueAt translates touch position in RTL`() {
-        val range = 1..10
-        val width = 200f
-        val pad = 10f
-
-        // At start padding in RTL is the highest page
-        assertEquals(10, calculateSliderValueAt(10f, width, pad, range, reversed = true))
-        assertEquals(10, calculateSliderValueAt(0f, width, pad, range, reversed = true))
-
-        // At end padding in RTL is page 1
-        assertEquals(1, calculateSliderValueAt(190f, width, pad, range, reversed = true))
-        assertEquals(1, calculateSliderValueAt(250f, width, pad, range, reversed = true))
-    }
-
     // ─────────────────────────────────────────────────────────────────────────
     // 2. Page-chip and chapter text formatting
     // ─────────────────────────────────────────────────────────────────────────
-
-    @Test
-    fun `page count formatting stays numeric`() {
-        assertEquals("1 / 1", formatPageCountText(1, 1))
-        assertEquals("12 / 29", formatPageCountText(12, 29))
-    }
 
     @Test
     fun `formatChapterShortName formats integer and decimal chapters`() {
@@ -179,25 +111,6 @@ class ReaderBarLogicTest {
         assertFalse(rightDisabled.enabled)
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // 5. Bar-style gating on navBarType
-    // ─────────────────────────────────────────────────────────────────────────
-
-    @Test
-    fun `resolveEffectiveBarStyle gates styles on Bottom navigation only`() {
-        // Bottom preserves preference
-        assertEquals(ReaderBarStyle.Classic, resolveEffectiveBarStyle(ReaderBarStyle.Classic, NavBarType.Bottom))
-        assertEquals(ReaderBarStyle.Scrubber, resolveEffectiveBarStyle(ReaderBarStyle.Scrubber, NavBarType.Bottom))
-        assertEquals(ReaderBarStyle.Capsule, resolveEffectiveBarStyle(ReaderBarStyle.Capsule, NavBarType.Bottom))
-
-        // Vertical nav always forces Classic
-        assertEquals(ReaderBarStyle.Classic, resolveEffectiveBarStyle(ReaderBarStyle.Scrubber, NavBarType.VerticalLeft))
-        assertEquals(ReaderBarStyle.Classic, resolveEffectiveBarStyle(ReaderBarStyle.Capsule, NavBarType.VerticalLeft))
-        assertEquals(ReaderBarStyle.Classic, resolveEffectiveBarStyle(ReaderBarStyle.Scrubber, NavBarType.VerticalRight))
-        assertEquals(ReaderBarStyle.Classic, resolveEffectiveBarStyle(ReaderBarStyle.Capsule, NavBarType.VerticalRight))
-        assertEquals(ReaderBarStyle.Classic, resolveEffectiveBarStyle(ReaderBarStyle.Classic, NavBarType.VerticalRight))
-    }
-
     @org.junit.jupiter.api.Test
     fun `chrome shows the page as current over total and nothing before pages load`() {
         org.junit.jupiter.api.Assertions.assertEquals("9 / 30", readerPageCount(9, 30))
@@ -213,5 +126,17 @@ class ReaderBarLogicTest {
         assertTrue(reportsLanding(23, "23-22", 23))
         assertFalse(reportsLanding(12, "12", 23))
         assertFalse(reportsLanding(22, "22-23", 2))
+    }
+
+    @Test
+    fun `formatChapterShortName normalizes volume and chapter prefixes when unrecognized`() {
+        assertEquals(
+            "Vol. 2 · Ch. 10 - Bonus",
+            formatChapterShortName(-1.0, isRecognized = false, name = "Volume 02 Chapter 10 - Bonus", chapterShortPattern = "Ch. %1\$s"),
+        )
+        assertEquals(
+            "Vol. 3 · Ch. 4.5",
+            formatChapterShortName(-1.0, isRecognized = false, name = "vol. 3 ch. 4.5", chapterShortPattern = "Ch. %1\$s"),
+        )
     }
 }

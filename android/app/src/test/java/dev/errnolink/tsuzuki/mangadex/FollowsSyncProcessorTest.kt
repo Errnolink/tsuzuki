@@ -73,6 +73,7 @@ class FollowsSyncProcessorTest {
     @Test
     fun `push follows only unfollowed titles and never overwrites an existing MangaDex status`() = runTest {
         val pushed = mutableListOf<Pair<String, FollowStatus>>()
+        val saved = mutableListOf<Pair<Long, FollowStatus>>()
         val remoteStatuses = mapOf(
             "uuid-reading" to "reading",
             "uuid-plan" to "plan_to_read",
@@ -84,6 +85,7 @@ class FollowsSyncProcessorTest {
             MangaDexLibraryTitle(3L, "uuid-completed", "Completed remotely"),
             MangaDexLibraryTitle(4L, "uuid-absent", "Not followed remotely"),
             MangaDexLibraryTitle(5L, "uuid-absent", "Merged duplicate of absent"),
+            MangaDexLibraryTitle(6L, "uuid-failed", "Rejected update"),
         )
 
         val count = pushReadingStatuses(
@@ -91,12 +93,14 @@ class FollowsSyncProcessorTest {
             remoteStatuses = remoteStatuses,
             push = { uuid, status ->
                 pushed += uuid to status
-                true
+                uuid != "uuid-failed"
             },
+            savePushed = { id, status -> saved += id to status },
         )
 
         assertEquals(1, count)
-        assertEquals(listOf("uuid-absent" to FollowStatus.READING), pushed)
+        assertEquals(listOf("uuid-absent" to FollowStatus.READING, "uuid-failed" to FollowStatus.READING), pushed)
+        assertEquals(listOf(4L to FollowStatus.READING), saved)
     }
 
     @Test

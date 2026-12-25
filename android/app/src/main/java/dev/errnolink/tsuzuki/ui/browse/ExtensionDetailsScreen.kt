@@ -41,6 +41,7 @@ import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.designsystem.animateItemRespectingMotion
+import dev.errnolink.tsuzuki.designsystem.pressScale
 import dev.errnolink.tsuzuki.ui.shell.ShellEmpty
 import dev.errnolink.tsuzuki.ui.shell.ShellTopAction
 import dev.errnolink.tsuzuki.ui.shell.WarningBanner
@@ -49,6 +50,7 @@ import eu.kanade.domain.extension.interactor.ExtensionSourceItem
 import eu.kanade.presentation.browse.components.ExtensionIcon
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.source.ConfigurableSource
+import eu.kanade.tachiyomi.source.displayName
 import eu.kanade.tachiyomi.ui.browse.extension.details.ExtensionDetailsScreenModel
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import eu.kanade.tachiyomi.util.system.copyToClipboard
@@ -295,7 +297,8 @@ private fun HeaderInfo(
     onClick: (() -> Unit)? = null,
 ) {
     val clickable = if (onClick != null) {
-        Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+        val interaction = remember { MutableInteractionSource() }
+        Modifier.clickable(interactionSource = interaction, indication = null, onClick = onClick).pressScale(interaction)
     } else {
         Modifier
     }
@@ -328,7 +331,7 @@ private fun SourceRow(
     InsetGroupedList(modifier = modifier) {
         GroupedRow(
             title = if (source.labelAsName) {
-                source.source.toString()
+                source.source.displayName
             } else {
                 LocaleHelper.getSourceDisplayName(source.source.lang, context)
             },

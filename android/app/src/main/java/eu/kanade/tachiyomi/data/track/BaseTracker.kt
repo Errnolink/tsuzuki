@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.data.track
 
 import android.app.Application
 import androidx.annotation.CallSuper
+import dev.errnolink.tsuzuki.mangadex.UnlinkedTrackers
 import eu.kanade.domain.track.interactor.AddTracks
 import eu.kanade.domain.track.model.toDomainTrack
 import eu.kanade.domain.track.service.TrackPreferences
@@ -22,6 +23,7 @@ import okhttp3.OkHttpClient
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.track.interactor.InsertTrack
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -120,6 +122,8 @@ abstract class BaseTracker(
         item.manga_id = mangaId
         try {
             addTracks.bind(this, item, mangaId)
+            // Tsuzuki: linked by hand, so automatic linking may take care of it again
+            UnlinkedTrackers().remove(Injekt.get<MangaRepository>().getMangaById(mangaId), id)
         } catch (e: Throwable) {
             withUIContext { Injekt.get<Application>().toast(e.message) }
         }
@@ -188,7 +192,11 @@ abstract class BaseTracker(
             track.toDomainTrack(idRequired = false)?.let {
                 insertTrack.await(it)
             }
-        } catch (e: Exception) {
+            // KMK -->
+            // Throwable, not Exception: Komga and Suwayomi update through the extension (its client, its headers),
+            // where an Error (TODO(), a class missing from the app) would crash the app when editing the track
+        } catch (e: Throwable) {
+            // KMK <--
             logcat(LogPriority.ERROR, e) { "Failed to update remote track data id=$id" }
             withUIContext { Injekt.get<Application>().toast(e.message) }
         }

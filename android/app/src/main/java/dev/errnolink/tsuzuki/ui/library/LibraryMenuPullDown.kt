@@ -1,19 +1,13 @@
 package dev.errnolink.tsuzuki.ui.library
 
 import androidx.compose.runtime.Composable
-import dev.errnolink.tsuzuki.designsystem.BookOpen
-import dev.errnolink.tsuzuki.designsystem.ChartLine
-import dev.errnolink.tsuzuki.designsystem.Download
-import dev.errnolink.tsuzuki.designsystem.EyeOff
-import dev.errnolink.tsuzuki.designsystem.Info
-import dev.errnolink.tsuzuki.designsystem.Layers
+import dev.errnolink.tsuzuki.designsystem.MaterialSymbols
+import dev.errnolink.tsuzuki.designsystem.MenuSymbols
 import dev.errnolink.tsuzuki.designsystem.PullDownSectionDivider
 import dev.errnolink.tsuzuki.designsystem.PullDownMenu
 import dev.errnolink.tsuzuki.designsystem.PullDownMenuItem
-import dev.errnolink.tsuzuki.designsystem.Gear
-import dev.errnolink.tsuzuki.designsystem.TriangleAlert
-import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.i18n.stringResource
 
 @Composable
@@ -25,6 +19,8 @@ fun LibraryMenuPullDown(
     onToggleDownloadedOnly: () -> Unit,
     onOpenDownloadQueue: () -> Unit,
     onOpenLibraryUpdateErrors: () -> Unit,
+    /** Null where there is no E-Hentai account to sync with. */
+    onSyncFavorites: (() -> Unit)?,
     onOpenHelp: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenStats: () -> Unit,
@@ -38,7 +34,7 @@ fun LibraryMenuPullDown(
     ) {
         PullDownMenuItem(
             text = stringResource(MR.strings.tsuzuki_incognito),
-            icon = TsuzukiIcons.EyeOff,
+            icon = MenuSymbols.EyeOff,
             selected = incognito,
             onClick = {
                 onToggleIncognito()
@@ -46,7 +42,7 @@ fun LibraryMenuPullDown(
         )
         PullDownMenuItem(
             text = stringResource(MR.strings.label_downloaded_only),
-            icon = TsuzukiIcons.Download,
+            icon = MenuSymbols.Download,
             selected = downloadedOnly,
             onClick = {
                 onToggleDownloadedOnly()
@@ -55,7 +51,7 @@ fun LibraryMenuPullDown(
         PullDownSectionDivider()
         PullDownMenuItem(
             text = stringResource(MR.strings.label_download_queue),
-            icon = TsuzukiIcons.Layers,
+            icon = MenuSymbols.Layers,
             onClick = {
                 onDismissRequest()
                 onOpenDownloadQueue()
@@ -63,16 +59,26 @@ fun LibraryMenuPullDown(
         )
         PullDownMenuItem(
             text = stringResource(MR.strings.tsuzuki_update_errors),
-            icon = TsuzukiIcons.TriangleAlert,
+            icon = MenuSymbols.Warning,
             onClick = {
                 onDismissRequest()
                 onOpenLibraryUpdateErrors()
             },
         )
+        if (onSyncFavorites != null) {
+            PullDownMenuItem(
+                text = stringResource(SYMR.strings.sync_favorites),
+                icon = MenuSymbols.Heart,
+                onClick = {
+                    onDismissRequest()
+                    onSyncFavorites()
+                },
+            )
+        }
         PullDownSectionDivider()
         PullDownMenuItem(
             text = stringResource(MR.strings.label_settings),
-            icon = TsuzukiIcons.Gear,
+            icon = MaterialSymbols.Settings,
             onClick = {
                 onDismissRequest()
                 onOpenSettings()
@@ -80,7 +86,7 @@ fun LibraryMenuPullDown(
         )
         PullDownMenuItem(
             text = stringResource(MR.strings.tsuzuki_stats),
-            icon = TsuzukiIcons.ChartLine,
+            icon = MenuSymbols.Stats,
             onClick = {
                 onDismissRequest()
                 onOpenStats()
@@ -88,7 +94,7 @@ fun LibraryMenuPullDown(
         )
         PullDownMenuItem(
             text = stringResource(MR.strings.pref_category_about),
-            icon = TsuzukiIcons.Info,
+            icon = MenuSymbols.Info,
             onClick = {
                 onDismissRequest()
                 onOpenAbout()
@@ -96,7 +102,7 @@ fun LibraryMenuPullDown(
         )
         PullDownMenuItem(
             text = stringResource(MR.strings.label_help),
-            icon = TsuzukiIcons.BookOpen,
+            icon = MaterialSymbols.MenuBook,
             onClick = {
                 onDismissRequest()
                 onOpenHelp()

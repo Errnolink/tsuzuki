@@ -1,7 +1,10 @@
 package eu.kanade.tachiyomi.data.sync
 
 import android.content.Context
+import dev.errnolink.tsuzuki.data.track.withoutTrackerLogins
 import eu.kanade.domain.sync.SyncPreferences
+import dev.errnolink.tsuzuki.data.library.UpdateFind
+import dev.errnolink.tsuzuki.data.library.broughtTitles
 import eu.kanade.tachiyomi.data.backup.BackupNotifier
 import eu.kanade.tachiyomi.data.backup.create.BackupCreator
 import eu.kanade.tachiyomi.data.backup.create.BackupOptions
@@ -10,10 +13,21 @@ import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.restore.BackupRestorer
 import eu.kanade.tachiyomi.data.backup.restore.RestoreOptions
 import dev.errnolink.tsuzuki.sync.ExtensionSync
+import dev.errnolink.tsuzuki.sync.HubContact
+import dev.errnolink.tsuzuki.sync.HubLan
+import dev.errnolink.tsuzuki.sync.PartialRestore
+import dev.errnolink.tsuzuki.sync.SyncRestoreFailure
+import dev.errnolink.tsuzuki.sync.SyncedCopies
 import dev.errnolink.tsuzuki.sync.UnchangedRemoteManga
 import eu.kanade.tachiyomi.data.SyncStatus
 import eu.kanade.tachiyomi.data.backup.restore.restorers.CategoriesRestorer
 import eu.kanade.tachiyomi.data.sync.service.GoogleDriveSyncService
+import dev.errnolink.tsuzuki.data.merge.graph.OriginKey
+import dev.errnolink.tsuzuki.data.merge.graph.carriedManifest
+import dev.errnolink.tsuzuki.data.merge.store.MergeStoreSwitch
+import eu.kanade.tachiyomi.data.backup.models.BackupManga
+import eu.kanade.tachiyomi.data.sync.merge.MergeWire
+import exh.source.MERGED_SOURCE_ID
 import eu.kanade.tachiyomi.data.sync.service.SyncService as SyncServiceProvider
 import eu.kanade.tachiyomi.data.sync.service.SyncData
 import eu.kanade.tachiyomi.data.sync.service.SyncResult
@@ -26,6 +40,7 @@ import logcat.logcat
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.data.DatabaseHandler
 import tachiyomi.data.manga.MangaMapper.mapManga
+import tachiyomi.domain.manga.interactor.GetLibraryManga
 import tachiyomi.domain.manga.model.Manga
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -39,6 +54,7 @@ import java.util.Date
  */
 class SyncManager(
     private val context: Context,
+    private val userStarted: Boolean,
     private val handler: DatabaseHandler = Injekt.get(),
     private val syncPreferences: SyncPreferences = Injekt.get(),
     private var json: Json = Json {
@@ -47,8 +63,16 @@ class SyncManager(
     },
 ) {
     private val backupCreator: BackupCreator = BackupCreator(context, false)
-    private val notifier: SyncNotifier = SyncNotifier(context)
+    private val notifier: SyncNotifier = SyncNotifier(context, visible = userStarted)
     private val categoriesRestorer: CategoriesRestorer = CategoriesRestorer()
+
+    /** Whether the server has answered in this run, so a later failure isn't just a server that is off. */
+    internal var answered = false
+        private set
+
+    /** Titles of the library for which the other devices sent new chapters. */
+    internal var brought: List<UpdateFind> = emptyList()
+        private set
 
     // KMK -->
     private val syncStatus: SyncStatus = Injekt.get()
@@ -68,25 +92,9 @@ class SyncManager(
         }
     }
 
-    /**
-     * Syncs data with a sync service.
-     *
-     * This function retrieves local data (favorites, manga, extensions, and categories)
-     * from the database using the BackupManager, then synchronizes the data with a sync service.
-     */
-    suspend fun syncData() {
-        // Reset isSyncing in case it was left over or failed syncing during restore.
-        handler.await(inTransaction = true) {
-            mangasQueries.resetIsSyncing()
-            chaptersQueries.resetIsSyncing()
-            // KMK -->
-            categoriesQueries.resetIsSyncing()
-            // KMK <--
-        }
-
+    private fun options(): BackupOptions {
         val syncOptions = syncPreferences.getSyncSettings()
-
-        val backupOptions = BackupOptions(
+        return BackupOptions(
             libraryEntries = syncOptions.libraryEntries,
             categories = syncOptions.categories,
             chapters = syncOptions.chapters,
@@ -104,14 +112,44 @@ class SyncManager(
             // SY <--
         )
 
+    }
+
+    private suspend fun chapterCounts() = Injekt.get<GetLibraryManga>().await().map { it.manga to it.totalChapters }.distinctBy { it.first.id }
+
+    internal suspend fun needsHubSync(seen: HubContact): Boolean {
+        val cursor = syncPreferences.syncCursor().get()
+        return seen.needsSync(cursor) {
+            val work = localSyncWork(options())
+            cursor == 0L && syncPreferences.lastFullSync().get() == 0L ||
+                syncPreferences.fullSyncRequested().get() || work.localStamps || work.digestsChanged || work.tombstonesPending
+        }
+    }
+
+    internal suspend fun syncData(seen: HubContact?) {
+        handler.await(inTransaction = true) {
+            mangasQueries.resetIsSyncing()
+            chaptersQueries.resetIsSyncing()
+            categoriesQueries.resetIsSyncing()
+        }
+        val backupOptions = options()
+
         // Handle sync based on the selected service
         val syncService = when (val syncService = SyncService.fromInt(syncPreferences.syncService().get())) {
             SyncService.SYNCYOMI -> {
+                val sockets = seen?.let {
+                    val lan = HubLan(context)
+                    val active = lan.active()
+                    if (active == null || lan.key(active) != it.network || it.id != syncPreferences.hubId.get() ||
+                        it.address != syncPreferences.clientHost().get()
+                    ) throw java.io.IOException("Hub network changed")
+                    lan.sockets(active)
+                }
                 SyncYomiSyncService(
                     context,
                     json,
                     syncPreferences,
                     notifier,
+                    hubSockets = sockets,
                 )
             }
 
@@ -137,12 +175,13 @@ class SyncManager(
         } ?: return
 
         // KMK -->
-        val identity = if (syncService is SyncYomiSyncService) syncPreferences.prepareSyncIdentity() else ""
+        if (syncService is SyncYomiSyncService) syncPreferences.prepareSyncIdentity()
         // R2 idle skip: when the hub's version equals our cursor and nothing local
         // needs pushing, skip the manga backup build and the merge request entirely.
-        if (syncService is SyncYomiSyncService) {
+        if (syncService is SyncYomiSyncService && seen == null) {
             val cursor = syncPreferences.syncCursor().get()
             val hubVersion = syncService.probeHubVersion()
+            answered = hubVersion != null
             if (hubVersion != null && syncIsSkippable(hubVersion, cursor, localSyncWork(backupOptions))) {
                 logcat(LogPriority.INFO) {
                     "Sync skipped: hub version $hubVersion matches cursor $cursor, nothing to push"
@@ -153,7 +192,11 @@ class SyncManager(
         }
         // KMK <--
 
-        val snapshotStartedAt = System.currentTimeMillis() / 1000
+        val identity = if (syncService is SyncYomiSyncService) syncPreferences.currentSyncIdentity() else ""
+        val startCursor = syncPreferences.syncCursor().get()
+        // Decided once, before anything is collected: the backup, the upload and the acknowledgement all follow it.
+        val plan = uploadPlan()
+        val snapshotStartedAt = plan.startedAt
         // KMK -->
         // A delta sync only rides manga with local work since the last acked push —
         // the same keeps selectSyncDelta applies, decided per manga from watermark
@@ -161,22 +204,10 @@ class SyncManager(
         // only). Building just the candidates keeps the merge request off the
         // multi-minute full-library backup path (b28 stall: PC write -> phone sat in
         // the backup build, merge reached the hub minutes late).
-        val fullUploadForBuild = syncPreferences.syncCursor().get() == 0L ||
-            syncPreferences.fullSyncRequested().get() ||
-            System.currentTimeMillis() - syncPreferences.lastFullSync().get() >
-            SyncYomiSyncService.FULL_SYNC_INTERVAL_MS
-        val databaseManga = if (syncService is SyncYomiSyncService && !fullUploadForBuild) {
-            val nowSec = snapshotStartedAt
-            val recordedSince = syncPreferences.lastPushedAt().get()
-            val since = if (recordedSince > nowSec) {
-                syncPreferences.fullSyncRequested().set(true)
-                0L
-            } else {
-                recordedSince
-            }
-            val stamped = handler.awaitList { chaptersQueries.mangaIdsWithChapterStampSince(since) }.toHashSet()
+        val databaseManga = if (syncService is SyncYomiSyncService && !plan.full) {
+            val stamped = handler.awaitList { chaptersQueries.mangaIdsWithChapterStampSince(plan.since) }.toHashSet()
             getAllMangaThatNeedsSync().filter { manga ->
-                isDeltaCandidate(manga, since, hasChapterStamp = manga.id in stamped)
+                isDeltaCandidate(manga, plan.since, hasChapterStamp = manga.id in stamped)
             }
         } else {
             getAllMangaThatNeedsSync()
@@ -184,12 +215,12 @@ class SyncManager(
         // KMK <--
 
         logcat(LogPriority.DEBUG) { "Begin create backup" }
-        val backupManga = backupCreator.backupMangas(databaseManga, backupOptions)
+        val backupManga = backupMangasForSync(databaseManga, backupOptions)
         val backup = Backup(
             backupManga = backupManga,
             backupCategories = backupCreator.backupCategories(backupOptions),
             backupSources = backupCreator.backupSources(backupManga),
-            backupPreferences = backupCreator.backupAppPreferences(backupOptions),
+            backupPreferences = backupCreator.backupAppPreferences(backupOptions).withoutTrackerLogins(),
             backupSourcePreferences = backupCreator.backupSourcePreferences(backupOptions),
             backupExtensionStores = backupCreator.backupExtensionStores(backupOptions),
 
@@ -209,7 +240,7 @@ class SyncManager(
         // KMK <--
         logcat(LogPriority.DEBUG) { "End create backup" }
         // KMK -->
-        syncStatus.updateProgress(0.25f)
+        if (userStarted) syncStatus.updateProgress(0.25f)
         // KMK <--
 
         // Create the SyncData object
@@ -219,29 +250,102 @@ class SyncManager(
             // KMK -->
             snapshotStartedAt = snapshotStartedAt,
             identity = identity,
-            fullUpload = fullUploadForBuild,
+            fullUpload = plan.full,
             // KMK <--
+            // Tsuzuki: EXCHANGE.md 3. A manifest names the whole title, so its unchanged records are needed too.
+            merged = if (syncService.exchangeOn && syncService is SyncYomiSyncService && !plan.full) mergedTitles(syncService, backupOptions) else null,
         )
 
-        val tombstonesSent = syncPreferences.categoryState.deleted()
         val result = syncService.doSync(syncData)
 
         // KMK -->
-        syncStatus.updateProgress(0.5f)
+        if (userStarted) syncStatus.updateProgress(0.5f)
         // KMK <--
 
         // KMK -->
+        val held = if (result.changed) chapterCounts() else emptyList()
         val applyFailed = result.changed && applyRemoteBackup(syncService, result, categorySnapshot, backup)
+        // On the first sync the whole library would be new.
+        if (result.changed && held.isNotEmpty()) brought = broughtTitles(held.associate { (manga, count) -> manga.id to count }, chapterCounts())
         if (syncService is SyncYomiSyncService && syncPreferences.currentSyncIdentity() != identity) {
             logcat(LogPriority.WARN) { "Hub pairing changed during sync; result not acknowledged" }
             return
         }
-        acknowledgeResult(result, backup, tombstonesSent, applyFailed)
+        val partial = PartialRestore(syncPreferences)
+        if (!applyFailed) {
+            partial.clean(full = plan.full || !result.protocolV2)
+        } else if (!partial.accept(startCursor)) {
+            if (result.protocolV2) syncPreferences.fullSyncRequested().set(true)
+            throw SyncRestoreFailure()
+        }
+        SyncedCopies.linksOf(context).rememberLinks(
+            uploaded = backup.backupManga,
+            answered = result.backup.backupManga,
+            keep = result.protocolV2 && startCursor != 0L,
+        )
+        // Tsuzuki: the staged body is applied, so its generations are what the next sync is fenced by.
+        if (!applyFailed) syncService.rememberFences()
+        acknowledgeResult(result, backup)
         (syncService as? SyncYomiSyncService)?.reportSyncSuccess()
         // KMK <--
         syncPreferences.lastSyncTimestamp().set(Date().time)
         notifier.showSyncSuccess("Sync completed successfully")
     }
+
+    /** Every record of this phone's merged titles, and of a title that was one when it last synced. */
+    internal suspend fun mergedTitles(syncService: SyncServiceProvider, backupOptions: BackupOptions): Backup {
+        val parts = handler.awaitList { merge_storeQueries.parents(MERGED_SOURCE_ID) }
+            .flatMap { parent -> handler.awaitList { merge_storeQueries.partIdsOf(parent._id) } }
+        val ids = (parts + handler.awaitList { merge_storeQueries.convertedOwnerIds() }).toHashSet()
+        val fenced = syncService.fencedTitles()
+        val mangas = getAllMangaThatNeedsSync().filter { it.source == MERGED_SOURCE_ID || it.id in ids || OriginKey(it.source, it.url) in fenced }
+        return Backup(backupManga = backupMangasForSync(mangas, backupOptions))
+    }
+
+    /**
+     * Builds backup records and carries the live owner row's version and modification stamp onto both the owner and
+     * projected 6969 wrapper of converted titles, so category/favourite/state edits ride deltas and win ties against
+     * old hubs and WebDAV/Drive files.
+     */
+    private suspend fun backupMangasForSync(mangas: List<Manga>, options: BackupOptions): List<BackupManga> {
+        val records = backupCreator.backupMangas(mangas, options)
+        if (!MergeStoreSwitch.ENABLED || mangas.isEmpty()) return records
+        val liveByKey = mangas.associateBy { OriginKey(it.source, it.url) }
+        val parentOwner = HashMap<OriginKey, Manga>()
+        records.forEach { record ->
+            if (record.source != MERGED_SOURCE_ID && record.memo.isNotEmpty()) {
+                val live = liveByKey[OriginKey(record.source, record.url)] ?: return@forEach
+                val manifest = carriedManifest(MergeWire.record(record.copy(chapters = emptyList(), history = emptyList())))
+                val title = manifest?.title ?: return@forEach
+                val parentKey = title.wrapper?.key ?: OriginKey(MERGED_SOURCE_ID, title.owner.url)
+                parentOwner[parentKey] = live
+            }
+        }
+        if (parentOwner.isEmpty()) return records
+        return records.map { record ->
+            val key = OriginKey(record.source, record.url)
+            val live = if (record.source == MERGED_SOURCE_ID) parentOwner[key] else liveByKey[key]
+            if (live == null) {
+                record
+            } else {
+                val version = maxOf(record.version, live.version)
+                val modifiedAt = maxOf(record.lastModifiedAt, live.lastModifiedAt)
+                if (version == record.version && modifiedAt == record.lastModifiedAt) {
+                    record
+                } else {
+                    record.copy(version = version, lastModifiedAt = modifiedAt)
+                }
+            }
+        }
+    }
+
+    private fun uploadPlan() = planUpload(
+        now = System.currentTimeMillis(),
+        cursor = syncPreferences.syncCursor().get(),
+        fullRequested = syncPreferences.fullSyncRequested().get(),
+        lastFull = syncPreferences.lastFullSync().get(),
+        lastPushed = syncPreferences.lastPushedAt().get(),
+    )
 
     // KMK -->
     /**
@@ -251,12 +355,13 @@ class SyncManager(
      * (categories, app/source settings, stores, searches, feeds, wanted extensions).
      */
     private suspend fun localSyncWork(backupOptions: BackupOptions): SyncWorkState {
-        val since = syncPreferences.lastPushedAt().get()
+        val plan = uploadPlan()
+        val since = plan.since
         val stamps = handler.awaitList { mangasQueries.hasSyncStampSince(since) }.first() ||
             handler.awaitList { chaptersQueries.hasSyncStampSince(since) }.first()
         val sectionsBackup = Backup(
             backupCategories = backupCreator.backupCategories(backupOptions),
-            backupPreferences = backupCreator.backupAppPreferences(backupOptions),
+            backupPreferences = backupCreator.backupAppPreferences(backupOptions).withoutTrackerLogins(),
             backupSourcePreferences = backupCreator.backupSourcePreferences(backupOptions),
             backupExtensionStores = backupCreator.backupExtensionStores(backupOptions),
             backupSavedSearches = backupCreator.backupSavedSearches(backupOptions),
@@ -265,9 +370,7 @@ class SyncManager(
         )
         val digests = selectSyncSections(sectionsBackup, syncPreferences.sectionDigests().get(), full = false)
         return SyncWorkState(
-            fullDue = syncPreferences.syncCursor().get() == 0L ||
-                syncPreferences.fullSyncRequested().get() ||
-                System.currentTimeMillis() - syncPreferences.lastFullSync().get() > SyncYomiSyncService.FULL_SYNC_INTERVAL_MS,
+            fullDue = plan.full,
             tombstonesPending = syncPreferences.categoryState.deleted().isNotEmpty(),
             localStamps = stamps,
             digestsChanged = digests.digests != syncPreferences.sectionDigests().get(),
@@ -289,7 +392,7 @@ class SyncManager(
             }
             // KMK <--
 
-            val restoreErrors = BackupRestorer(context, BackupNotifier(context), isSync = true).restore(
+            val restoreErrors = BackupRestorer(context, if (userStarted) BackupNotifier(context) else null, isSync = true).restore(
                 // KMK -->
                 UnchangedRemoteManga.drop(result.backup, uploaded),
                 // KMK <--
@@ -303,7 +406,7 @@ class SyncManager(
             if (restoreErrors.isNotEmpty()) {
                 logcat(LogPriority.WARN) { "Sync restore finished with ${restoreErrors.size} per-entry errors" }
             }
-            return restoreErrors.isNotEmpty() && result.protocolV2
+            return restoreErrors.isNotEmpty()
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             if (result.protocolV2) {
@@ -312,7 +415,7 @@ class SyncManager(
                 syncPreferences.fullSyncRequested().set(true)
             }
             (syncService as? SyncYomiSyncService)?.reportSyncFailed(e.message)
-            throw e
+            throw SyncRestoreFailure(e)
         }
     }
 
@@ -322,29 +425,26 @@ class SyncManager(
      * full pre-trim backup this sync uploaded from; its per-manga versions and
      * chapter counts become the R3 pushed-state guard for the next delta.
      */
-    private fun acknowledgeResult(result: SyncResult, snapshot: Backup, tombstonesSent: Set<String>, applyFailed: Boolean) {
+    private fun acknowledgeResult(result: SyncResult, snapshot: Backup) {
         val ack = result.acknowledgement ?: return
         syncPreferences.syncCursor().set(ack.cursor)
         if (ack.fullUpload) {
             syncPreferences.lastFullSync().set(System.currentTimeMillis())
         }
-        syncPreferences.fullSyncRequested().set(ack.fullRequested || applyFailed)
+        syncPreferences.fullSyncRequested().set(ack.fullRequested)
         if (ack.snapshotStartedAt > 0) {
             val nowSec = System.currentTimeMillis() / 1000
             val watermark = if (ack.snapshotStartedAt > nowSec) nowSec else ack.snapshotStartedAt
             syncPreferences.lastPushedAt().set(watermark)
         }
         syncPreferences.sectionDigests().set(ack.sectionDigests)
-        val pushed = snapshot.backupManga.associate { manga ->
-            pushedMangaKey(manga.source, manga.url) to PushedManga(
-                version = manga.version,
-                maxChapterVersion = manga.chapters.maxOfOrNull { chapter -> chapter.version } ?: 0L,
-                chapterCount = manga.chapters.size,
-            )
-        }
+        val pushed = snapshot.backupManga.associate(::pushedManga)
         val previous = if (ack.fullUpload) emptyMap() else decodePushedManga(syncPreferences.pushedManga().get())
-        syncPreferences.pushedManga().set(encodePushedManga(previous + pushed))
-        syncPreferences.categoryState.acknowledge(tombstonesSent)
+        // Titles this phone didn't have are stamped as they are saved; without this they would all go back up.
+        val arrived = result.backup.backupManga.associate(::pushedManga)
+        syncPreferences.pushedManga().set(encodePushedManga(arrived + previous + pushed))
+        // Only what this upload named: a category may be deleted before it leaves or while the server answers.
+        syncPreferences.categoryState.acknowledge(ack.deletedCategories)
     }
     // KMK <--
 
@@ -359,3 +459,4 @@ class SyncManager(
         return handler.awaitList { mangasQueries.getMangasWithFavoriteTimestamp(::mapManga) }
     }
 }
+

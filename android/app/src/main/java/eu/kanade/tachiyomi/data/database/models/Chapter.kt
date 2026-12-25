@@ -25,6 +25,8 @@ interface Chapter : SChapter, Serializable {
     var last_modified: Long
 
     var version: Long
+
+    var origin_id: Long?
 }
 
 val Chapter.isRecognizedNumber: Boolean
@@ -48,5 +50,6 @@ fun Chapter.toDomainChapter(): DomainChapter? {
         lastModifiedAt = last_modified,
         version = version,
         memo = memo,
+        originId = origin_id,
     )
 }

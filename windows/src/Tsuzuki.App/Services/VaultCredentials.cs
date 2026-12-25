@@ -6,7 +6,7 @@ namespace Tsuzuki.App;
 public sealed class VaultCredentials : ITrackerCredentials
 {
     private static readonly string Resource = Tsuzuki.Core.AppIdentity.DataFolder + " tracker";
-    private readonly PasswordVault vault = new();
+    private readonly PasswordVault? vault = Tsuzuki.Core.DevBuild.Active ? null : new();
     private readonly Dictionary<int, string?> cache = [];
 
     public string? Read(int trackerId)
@@ -17,16 +17,11 @@ public sealed class VaultCredentials : ITrackerCredentials
             {
                 return known;
             }
-            string? secret = null;
-            try
+            if (vault is null)
             {
-                var credential = vault.Retrieve(Resource, trackerId.ToString());
-                credential.RetrievePassword();
-                secret = credential.Password;
+                return null;
             }
-            catch (Exception)
-            {
-            }
+            var secret = SecretParts.Join(part => Kept(vault, Entry(trackerId, part)));
             cache[trackerId] = secret;
             return secret;
         }
@@ -36,18 +31,38 @@ public sealed class VaultCredentials : ITrackerCredentials
     {
         lock (cache)
         {
-            try
+            if (vault is null)
             {
-                vault.Remove(vault.Retrieve(Resource, trackerId.ToString()));
+                cache[trackerId] = secret;
+                return;
             }
-            catch (Exception)
+            cache.Remove(trackerId);
+            for (var part = 0; Kept(vault, Entry(trackerId, part)) is not null; part++)
             {
+                vault.Remove(vault.Retrieve(Resource, Entry(trackerId, part)));
             }
-            if (secret is not null)
+            var parts = secret is null ? [] : SecretParts.Split(secret);
+            for (var part = 0; part < parts.Count; part++)
             {
-                vault.Add(new PasswordCredential(Resource, trackerId.ToString(), secret));
+                vault.Add(new PasswordCredential(Resource, Entry(trackerId, part), parts[part]));
             }
             cache[trackerId] = secret;
+        }
+    }
+
+    private static string Entry(int trackerId, int part) => part == 0 ? trackerId.ToString() : trackerId + "." + part;
+
+    private static string? Kept(PasswordVault vault, string entry)
+    {
+        try
+        {
+            var credential = vault.Retrieve(Resource, entry);
+            credential.RetrievePassword();
+            return credential.Password;
+        }
+        catch (Exception)
+        {
+            return null;
         }
     }
 }

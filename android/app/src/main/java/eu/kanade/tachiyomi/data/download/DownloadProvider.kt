@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.displayName
 import eu.kanade.tachiyomi.util.lang.Hash.md5
 import eu.kanade.tachiyomi.util.storage.DiskUtil
 import kotlinx.coroutines.Dispatchers
@@ -50,7 +51,12 @@ class DownloadProvider(
      * @param mangaTitle the title of the manga to query.
      * @param source the source of the manga.
      */
-    internal fun getMangaDir(mangaTitle: String, source: Source): Result<UniFile> {
+    internal fun getMangaDir(
+        mangaTitle: String,
+        source: Source,
+        sourceDirName: String? = null,
+        mangaDirName: String? = null,
+    ): Result<UniFile> {
         val downloadsDir = downloadsDir
         if (downloadsDir == null) {
             logcat(LogPriority.ERROR) { "Failed to create download directory" }
@@ -59,20 +65,20 @@ class DownloadProvider(
             )
         }
 
-        val sourceDirName = getSourceDirName(source)
-        val sourceDir = downloadsDir.createDirectory(sourceDirName)
+        val resolvedSourceDirName = sourceDirName?.takeIf { it.isNotBlank() } ?: getSourceDirName(source)
+        val sourceDir = downloadsDir.createDirectory(resolvedSourceDirName)
         if (sourceDir == null) {
-            val displayablePath = downloadsDir.displayablePath + "/$sourceDirName"
+            val displayablePath = downloadsDir.displayablePath + "/$resolvedSourceDirName"
             logcat(LogPriority.ERROR) { "Failed to create source download directory: $displayablePath" }
             return Result.failure(
                 IOException(context.stringResource(MR.strings.storage_failed_to_create_directory, displayablePath)),
             )
         }
 
-        val mangaDirName = getMangaDirName(mangaTitle)
-        val mangaDir = sourceDir.createDirectory(mangaDirName)
+        val resolvedMangaDirName = mangaDirName?.takeIf { it.isNotBlank() } ?: getMangaDirName(mangaTitle)
+        val mangaDir = sourceDir.createDirectory(resolvedMangaDirName)
         if (mangaDir == null) {
-            val displayablePath = sourceDir.displayablePath + "/$mangaDirName"
+            val displayablePath = sourceDir.displayablePath + "/$resolvedMangaDirName"
             logcat(LogPriority.ERROR) { "Failed to create manga download directory: $displayablePath" }
             return Result.failure(
                 IOException(context.stringResource(MR.strings.storage_failed_to_create_directory, displayablePath)),
@@ -87,13 +93,13 @@ class DownloadProvider(
      *
      * @param source the source to query.
      */
-    fun findSourceDir(source: Source): UniFile? {
+    fun findSourceDir(source: Source, sourceDirName: String? = null): UniFile? {
         // KMK -->
         return if (source.isLocal()) {
             storageManager.getLocalSourceDirectory()
         } else {
             // KMK <--
-            downloadsDir?.findFile(getSourceDirName(source))
+            downloadsDir?.findFile(sourceDirName?.takeIf { it.isNotBlank() } ?: getSourceDirName(source))
         }
     }
 
@@ -103,9 +109,14 @@ class DownloadProvider(
      * @param mangaTitle the title of the manga to query.
      * @param source the source of the manga.
      */
-    fun findMangaDir(mangaTitle: String, source: Source): UniFile? {
-        val sourceDir = findSourceDir(source)
-        return sourceDir?.findFile(getMangaDirName(mangaTitle))
+    fun findMangaDir(
+        mangaTitle: String,
+        source: Source,
+        sourceDirName: String? = null,
+        mangaDirName: String? = null,
+    ): UniFile? {
+        val sourceDir = findSourceDir(source, sourceDirName)
+        return sourceDir?.findFile(mangaDirName?.takeIf { it.isNotBlank() } ?: getMangaDirName(mangaTitle))
     }
 
     /**
@@ -122,8 +133,10 @@ class DownloadProvider(
         chapterUrl: String,
         mangaTitle: String,
         source: Source,
+        sourceDirName: String? = null,
+        mangaDirName: String? = null,
     ): UniFile? {
-        val mangaDir = findMangaDir(mangaTitle, source)
+        val mangaDir = findMangaDir(mangaTitle, source, sourceDirName, mangaDirName)
         return getValidChapterDirNames(chapterName, chapterScanlator, chapterUrl).asSequence()
             .mapNotNull { mangaDir?.findFile(it) }
             .firstOrNull()
@@ -136,8 +149,15 @@ class DownloadProvider(
      * @param manga the manga of the chapter.
      * @param source the source of the chapter.
      */
-    fun findChapterDirs(chapters: List<Chapter>, manga: Manga, source: Source): Pair<UniFile?, List<UniFile>> {
-        val mangaDir = findMangaDir(/* SY --> */ manga.ogTitle /* SY <-- */, source) ?: return null to emptyList()
+    fun findChapterDirs(
+        chapters: List<Chapter>,
+        manga: Manga,
+        source: Source,
+        sourceDirName: String? = null,
+        mangaDirName: String? = null,
+    ): Pair<UniFile?, List<UniFile>> {
+        val mangaDir = findMangaDir(/* SY --> */ manga.ogTitle /* SY <-- */, source, sourceDirName, mangaDirName)
+            ?: return null to emptyList()
         return mangaDir to chapters.mapNotNull { chapter ->
             // KMK -->
             if (source.isLocal()) {
@@ -145,9 +165,9 @@ class DownloadProvider(
                 if (splitUrl.size < 2) {
                     null
                 } else {
-                    val (mangaDirName, chapterDirName) = splitUrl
+                    val (localMangaDirName, chapterDirName) = splitUrl
                     mangaDir.findFile(chapterDirName)
-                        ?: storageManager.getLocalSourceDirectory()?.findFile(mangaDirName)?.findFile(chapterDirName)
+                        ?: storageManager.getLocalSourceDirectory()?.findFile(localMangaDirName)?.findFile(chapterDirName)
                 }
             } else {
                 // KMK <--
@@ -162,13 +182,15 @@ class DownloadProvider(
         chapters: List<Chapter>,
         manga: Manga,
         source: Source,
+        sourceDirName: String? = null,
+        mangaDirName: String? = null,
     ): Set<Long> = withContext(Dispatchers.IO) {
-        val mangaDir = findMangaDir(manga.ogTitle, source) ?: return@withContext emptySet()
+        val mangaDir = findMangaDir(manga.ogTitle, source, sourceDirName, mangaDirName) ?: return@withContext emptySet()
         findChapterDirs(chapters, mangaDir).keys
     }
 
     private suspend fun findChapterDirs(chapters: List<Chapter>, mangaDir: UniFile): Map<Long, UniFile> {
-        val isDocumentTree = mangaDir.uri.scheme == ContentResolver.SCHEME_CONTENT
+        val isDocumentTree = runCatching { mangaDir.uri?.scheme }.getOrNull() == ContentResolver.SCHEME_CONTENT
         if (isDocumentTree && chapters.size >= LIST_CHAPTER_DIRS_MIN_CHAPTERS) {
             val chapterDirs = mangaDir.listFiles().orEmpty()
                 .filter { it.name != null }
@@ -204,9 +226,12 @@ class DownloadProvider(
         chapters: List<Chapter>,
         manga: Manga,
         source: Source,
+        sourceDirName: String? = null,
+        mangaDirName: String? = null,
         queuedChapters: () -> List<Chapter>,
     ): List<UniFile> {
-        val mangaDir = findMangaDir(/* SY --> */ manga.ogTitle /* SY <-- */, source) ?: return emptyList()
+        val mangaDir = findMangaDir(/* SY --> */ manga.ogTitle /* SY <-- */, source, sourceDirName, mangaDirName)
+            ?: return emptyList()
         val files = mangaDir.listFiles()?.asList() ?: return emptyList()
         val queuedTempNames = queuedChapters()
             .map { getChapterDirName(it.name, it.scanlator, it.url) }
@@ -233,7 +258,7 @@ class DownloadProvider(
      */
     fun getSourceDirName(source: Source): String {
         return DiskUtil.buildValidFilename(
-            source.toString(),
+            source.displayName,
             disallowNonAscii = libraryPreferences.disallowNonAsciiFilenames().get(),
         )
     }

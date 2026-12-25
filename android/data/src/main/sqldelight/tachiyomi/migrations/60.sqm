@@ -1,0 +1,171 @@
+-- Storage of the Neko-style merges (docs/neko-merge/CONTRACT.md). Additions only: no present row, id or
+-- behaviour changes. Everything here stays empty until a title is converted, which nothing does while
+-- MergeStoreSwitch.ENABLED is false.
+
+-- The source a release belongs to, beside the library title that owns it. NULL on every present row.
+ALTER TABLE chapters ADD COLUMN origin_id INTEGER;
+
+-- A chapter with an origin must sit on the origin's owner (the composite key the plan asks for; SQLite can not
+-- add it to an existing table without rebuilding chapters).
+CREATE TRIGGER merge_chapter_origin_insert AFTER INSERT ON chapters
+WHEN new.origin_id IS NOT NULL
+AND NOT EXISTS (SELECT 1 FROM merge_origin WHERE _id = new.origin_id AND manga_id = new.manga_id)
+BEGIN
+    SELECT RAISE(ABORT, 'chapter outside its origin');
+END;
+
+CREATE TRIGGER merge_chapter_origin_update AFTER UPDATE OF origin_id, manga_id ON chapters
+WHEN new.origin_id IS NOT NULL
+AND NOT EXISTS (SELECT 1 FROM merge_origin WHERE _id = new.origin_id AND manga_id = new.manga_id)
+BEGIN
+    SELECT RAISE(ABORT, 'chapter outside its origin');
+END;
+
+-- One release by origin and exact address, and releases of one origin in the source's order.
+CREATE UNIQUE INDEX merge_release_key ON chapters(origin_id, url) WHERE origin_id IS NOT NULL;
+CREATE INDEX merge_release_order ON chapters(origin_id, source_order) WHERE origin_id IS NOT NULL;
+
+-- One real listing inside a library title. The owner keeps its manga row; a listing has no row of its own.
+CREATE TABLE merge_origin(
+    _id INTEGER NOT NULL PRIMARY KEY,
+    manga_id INTEGER NOT NULL,
+    source INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    role TEXT NOT NULL,
+    title TEXT,
+    legacy_manga_id INTEGER,
+    source_dir TEXT,
+    title_dir TEXT,
+    priority INTEGER NOT NULL DEFAULT 0,
+    `update` INTEGER NOT NULL DEFAULT 0,
+    download INTEGER NOT NULL DEFAULT 0,
+    last_fetch INTEGER,
+    FOREIGN KEY(manga_id) REFERENCES mangas (_id)
+    ON DELETE CASCADE
+);
+
+CREATE UNIQUE INDEX merge_origin_live_key ON merge_origin(source, url) WHERE role != 'detached';
+CREATE UNIQUE INDEX merge_origin_primary ON merge_origin(manga_id) WHERE role = 'primary';
+CREATE UNIQUE INDEX merge_origin_legacy_id ON merge_origin(legacy_manga_id) WHERE legacy_manga_id IS NOT NULL;
+CREATE INDEX merge_origin_owner ON merge_origin(manga_id, priority);
+
+CREATE TRIGGER merge_origin_delete BEFORE DELETE ON merge_origin
+WHEN EXISTS (SELECT 1 FROM mangas WHERE _id = old.manga_id)
+AND EXISTS (SELECT 1 FROM chapters WHERE origin_id = old._id)
+BEGIN
+    SELECT RAISE(ABORT, 'origin still holds chapters');
+END;
+
+CREATE TRIGGER merge_origin_update BEFORE UPDATE OF _id, manga_id ON merge_origin
+WHEN (new._id != old._id OR new.manga_id != old.manga_id)
+AND EXISTS (SELECT 1 FROM chapters WHERE origin_id = old._id)
+BEGIN
+    SELECT RAISE(ABORT, 'origin still holds chapters');
+END;
+
+-- A release by real key: source, listing address and chapter address to its stable chapter id.
+CREATE VIEW mergeReleaseKey AS
+SELECT C._id AS chapter_id, C.manga_id, O._id AS origin_id, O.source AS listing_source, O.url AS listing_url, C.url
+FROM chapters C
+JOIN merge_origin O ON O._id = C.origin_id;
+
+-- Every tracker record of the group as it was; the active ones sit on the owner's manga_sync too.
+CREATE TABLE merge_tracker_parked(
+    _id INTEGER NOT NULL PRIMARY KEY,
+    origin_id INTEGER NOT NULL,
+    sync_id INTEGER NOT NULL,
+    active INTEGER NOT NULL DEFAULT 0,
+    record TEXT NOT NULL,
+    FOREIGN KEY(origin_id) REFERENCES merge_origin (_id)
+    ON DELETE CASCADE
+);
+
+CREATE INDEX merge_tracker_parked_service ON merge_tracker_parked(origin_id, sync_id);
+
+-- The other value of a field two records disagreed on (contract S6).
+CREATE TABLE merge_conflict(
+    _id INTEGER NOT NULL PRIMARY KEY,
+    manga_id INTEGER NOT NULL,
+    origin_id INTEGER,
+    field TEXT NOT NULL,
+    kept TEXT,
+    lost TEXT NOT NULL,
+    FOREIGN KEY(manga_id) REFERENCES mangas (_id)
+    ON DELETE CASCADE,
+    FOREIGN KEY(origin_id) REFERENCES merge_origin (_id)
+    ON DELETE CASCADE
+);
+
+CREATE INDEX merge_conflict_title ON merge_conflict(manga_id, field);
+
+-- Chapter and history rows that lay on the old merged title itself (R7): kept apart, given to no source.
+CREATE TABLE merge_recovery(
+    manga_id INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    chapters TEXT NOT NULL,
+    history TEXT NOT NULL,
+    PRIMARY KEY (manga_id, url),
+    FOREIGN KEY(manga_id) REFERENCES mangas (_id)
+    ON DELETE CASCADE
+);
+
+-- Every retired key and row id, to the title it belongs to. No foreign key: a detached or retired key
+-- outlives the row and must never be given to another title.
+CREATE TABLE merge_alias(
+    source INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    manga_id INTEGER NOT NULL,
+    origin_id INTEGER,
+    legacy_manga_id INTEGER,
+    state TEXT NOT NULL,
+    generation INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (source, url)
+);
+
+CREATE INDEX merge_alias_owner ON merge_alias(manga_id, state);
+CREATE UNIQUE INDEX merge_alias_legacy_id ON merge_alias(legacy_manga_id) WHERE legacy_manga_id IS NOT NULL;
+
+-- What a title was and what it is, written in the transaction that converted it. A title with a row here is
+-- converted; without one nothing of it changed.
+CREATE TABLE merge_journal(
+    manga_id INTEGER NOT NULL PRIMARY KEY,
+    state TEXT NOT NULL,
+    stage INTEGER NOT NULL,
+    generation INTEGER NOT NULL,
+    plan_version INTEGER NOT NULL,
+    legacy TEXT NOT NULL,
+    title TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY(manga_id) REFERENCES mangas (_id)
+    ON DELETE CASCADE
+);
+
+-- What was checked before and after, and which backup made it recoverable.
+CREATE TABLE merge_receipt(
+    _id INTEGER NOT NULL PRIMARY KEY,
+    manga_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    stage INTEGER NOT NULL,
+    backup TEXT NOT NULL,
+    db_generation INTEGER NOT NULL,
+    before TEXT NOT NULL,
+    after TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    FOREIGN KEY(manga_id) REFERENCES mangas (_id)
+    ON DELETE CASCADE
+);
+
+CREATE INDEX merge_receipt_title ON merge_receipt(manga_id, at);
+
+-- Work for after the commit, in the same transaction as the change that needs it.
+CREATE TABLE merge_outbox(
+    _id INTEGER NOT NULL PRIMARY KEY,
+    manga_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    done INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY(manga_id) REFERENCES mangas (_id)
+    ON DELETE CASCADE
+);
+
+CREATE INDEX merge_outbox_open ON merge_outbox(done) WHERE done = 0;

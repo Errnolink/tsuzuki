@@ -6,7 +6,6 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
-    <PackageReference Include="Dapper" />
     <PackageReference Include="AngleSharp" />
     <PackageReference Include="Google.Protobuf" />
     <PackageReference Include="Velopack" />
@@ -14,6 +13,21 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Tsuzuki.Core.Tests" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TsuzukiDevData)' != ''">
+    <AssemblyMetadata Include="TsuzukiDevData" Value="$(TsuzukiDevData)" />
+  </ItemGroup>
+  <PropertyGroup>
+    <TrackerAppFile Condition="'$(LOCALAPPDATA)' != ''">$([System.IO.Path]::Combine('$(LOCALAPPDATA)', 'Tsuzuki', 'trackers.properties'))</TrackerAppFile>
+    <TrackerAppText Condition="'$(TrackerAppFile)' != '' and Exists('$(TrackerAppFile)')">$([System.IO.File]::ReadAllText('$(TrackerAppFile)'))</TrackerAppText>
+    <AniListAppId>$(TSUZUKI_ANILIST_ID)</AniListAppId>
+    <AniListAppId Condition="'$(AniListAppId)' == ''">$([System.Text.RegularExpressions.Regex]::Match($(TrackerAppText), '(?m)(?&lt;=^[ \t]*anilist\.id[ \t]*=[ \t]*)[A-Za-z0-9]+'))</AniListAppId>
+    <MyAnimeListAppId>$(TSUZUKI_MYANIMELIST_ID)</MyAnimeListAppId>
+    <MyAnimeListAppId Condition="'$(MyAnimeListAppId)' == ''">$([System.Text.RegularExpressions.Regex]::Match($(TrackerAppText), '(?m)(?&lt;=^[ \t]*myanimelist\.id[ \t]*=[ \t]*)[A-Za-z0-9]+'))</MyAnimeListAppId>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="TsuzukiAniListId" Value="$(AniListAppId)" Condition="'$(AniListAppId)' != ''" />
+    <AssemblyMetadata Include="TsuzukiMyAnimeListId" Value="$(MyAnimeListAppId)" Condition="'$(MyAnimeListAppId)' != ''" />
   </ItemGroup>
   <ItemGroup>
     <Protobuf Include="Proto\backup.proto" GrpcServices="None" />

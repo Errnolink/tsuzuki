@@ -19,6 +19,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import mihon.domain.extension.model.isValidExtensionSigningKey
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 import kotlin.time.Duration.Companion.seconds
@@ -40,6 +41,7 @@ fun ExtensionStoreCreateDialog(
     }
 
     val focusRequester = remember { FocusRequester() }
+    val canSubmit = !processing && state.text.isNotEmpty() && !storeAlreadyExists
 
     SettingsAlert(onDismissRequest = onDismissRequest,
     title = {
@@ -63,7 +65,8 @@ fun ExtensionStoreCreateDialog(
         },
         isError = errorMessage != null || storeAlreadyExists,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-        lineLimits = TextFieldLineLimits.SingleLine,)
+        lineLimits = TextFieldLineLimits.SingleLine,
+        onKeyboardAction = { if (canSubmit) onCreate(state.text.toString()) },)
     },
     confirmButton = {
         PillButton(
@@ -107,6 +110,35 @@ fun ExtensionStoreDeleteDialog(
         confirmLabel = stringResource(MR.strings.action_delete),
         destructive = true,
         onConfirm = onDelete,
+        onDismissRequest = onDismissRequest,
+    )
+}
+
+@Composable
+fun ExtensionStoreApproveDialog(
+    onDismissRequest: () -> Unit,
+    onApprove: () -> Unit,
+    storeName: String,
+    storeIndexUrl: String,
+    signingKey: String,
+    notice: String?,
+) {
+    val hasKey = isValidExtensionSigningKey(signingKey)
+    ConfirmSheet(
+        visible = true,
+        title = if (hasKey) "Approve repository" else "No signing key yet",
+        message = if (hasKey) {
+            listOfNotNull(
+                notice,
+                "Trust $storeName ($storeIndexUrl) and pin its signing key?",
+                "Signing key:\n$signingKey",
+            ).joinToString("\n\n")
+        } else {
+            notice ?: "$storeName ($storeIndexUrl) can be approved once its signing key is known."
+        },
+        confirmLabel = if (hasKey) "Approve" else "Get signing key",
+        destructive = false,
+        onConfirm = onApprove,
         onDismissRequest = onDismissRequest,
     )
 }

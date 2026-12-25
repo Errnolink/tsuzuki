@@ -62,6 +62,7 @@ class ReaderWebtoonController(
         forceTransition: Boolean,
         screenHeight: Int = 0,
         existingItems: List<ReaderUiItem> = emptyList(),
+        allowSplits: Boolean = true,
     ): List<ReaderUiItem> {
         tallSplitPages.clear()
         nonTallPages.clear()
@@ -76,6 +77,7 @@ class ReaderWebtoonController(
                 screenHeight = screenHeight,
                 existingItems = existingItems,
                 hadTransitionForNext = hadTransitionForNext,
+                allowSplits = allowSplits,
             )
 
         prevTransition = result.prevTransition

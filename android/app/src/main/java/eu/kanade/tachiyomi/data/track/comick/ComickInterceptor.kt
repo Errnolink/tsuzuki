@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.track.comick
 
+import dev.errnolink.tsuzuki.data.track.readingToken
 import eu.kanade.tachiyomi.data.track.comick.dto.ComickOAuth
 import eu.kanade.tachiyomi.network.parseAs
 import kotlinx.serialization.json.Json
@@ -27,7 +28,7 @@ class ComickInterceptor(private val comick: Comick) : Interceptor {
                 val response = chain.proceed(ComickApi.refreshTokenRequest(currentAuth.refreshToken))
                 if (response.isSuccessful) {
                     with(json) {
-                        response.parseAs<ComickOAuth>()
+                        readingToken { response.parseAs<ComickOAuth>() }
                     }.also(::setAuth)
                 } else {
                     response.close()

@@ -8,6 +8,7 @@ import androidx.compose.ui.platform.LocalContext
 import cafe.adriel.voyager.core.model.rememberScreenModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import dev.errnolink.tsuzuki.ui.settings.ExtensionStoreApproveDialog
 import dev.errnolink.tsuzuki.ui.settings.ExtensionStoreConfirmDialog
 import dev.errnolink.tsuzuki.ui.settings.ExtensionStoreCreateDialog
 import dev.errnolink.tsuzuki.ui.settings.ExtensionStoreDeleteDialog
@@ -48,6 +49,7 @@ class ExtensionStoresScreen(
             onCopy = { context.copyToClipboard(it.indexUrl, it.indexUrl) },
             onOpenWebsite = { it.contact.website.let(context::openInBrowser) },
             onOpenDiscord = { it.contact.discord?.let(context::openInBrowser) },
+            onClickApprove = { screenModel.showDialog(ExtensionStoreDialog.Approve(it)) },
             // KMK -->
             onClickEnable = {
                 screenModel.enableStore(it.indexUrl)
@@ -74,6 +76,16 @@ class ExtensionStoresScreen(
                     storeIndexUrls = successState.stores.map { it.indexUrl }.toSet(),
                     processing = dialog.processing,
                     errorMessage = dialog.errorMessage,
+                )
+            }
+            is ExtensionStoreDialog.Approve -> {
+                ExtensionStoreApproveDialog(
+                    onDismissRequest = screenModel::dismissDialog,
+                    onApprove = { screenModel.approveRepo(dialog.store) },
+                    storeName = dialog.store.name,
+                    storeIndexUrl = dialog.store.indexUrl,
+                    signingKey = dialog.store.signingKey,
+                    notice = dialog.notice,
                 )
             }
             is ExtensionStoreDialog.Delete -> {

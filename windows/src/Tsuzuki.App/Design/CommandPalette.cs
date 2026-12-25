@@ -116,19 +116,19 @@ public sealed class CommandPalette
         {
             Glyph = Icons.Search,
             FontFamily = (FontFamily)res["TzIconFont"],
-            FontSize = 18,
+            FontSize = Design.Tz.Icon.Large,
             Foreground = Theme.Brush("TzTextTertiary"),
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(18, 0, 0, 0),
+            Margin = new Thickness(Design.Tz.Space.Large, 0, 0, 0),
         };
         input = new TextBox
         {
             PlaceholderText = "Search your library, pages and commands",
-            FontSize = 16,
+            FontSize = Design.Tz.Type.Subtitle,
             BorderThickness = new Thickness(0),
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             VerticalAlignment = VerticalAlignment.Center,
-            Padding = new Thickness(10, 14, 16, 14),
+            Padding = new Thickness(Design.Tz.Space.Small, Design.Tz.Space.Medium, Design.Tz.Space.Large, Design.Tz.Space.Medium),
             IsSpellCheckEnabled = false,
         };
         var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -157,8 +157,8 @@ public sealed class CommandPalette
             IsItemClickEnabled = true,
             ItemTemplate = RowTemplate,
             ItemContainerTransitions = new TransitionCollection(),
-            Padding = new Thickness(0, 6, 0, 6),
-            MaxHeight = 440,
+            Padding = new Thickness(0, Design.Tz.Space.Compact, 0, Design.Tz.Space.Compact),
+            MaxHeight = Design.Tz.Measure.Message,
             IsTabStop = false,
         };
         AutomationProperties.SetName(list, "Command palette results");
@@ -171,10 +171,10 @@ public sealed class CommandPalette
             }
         };
 
-        var hint = new TextBlock { Text = "Up and Down to move · Enter to open · Esc to close", Style = (Style)res["TzCaption"], Foreground = Theme.Brush("TzTextTertiary") };
+        var hint = new TextBlock { Text = "Up and Down to move, Enter to open, Esc to close", Style = (Style)res["TzCaption"], Foreground = Theme.Brush("TzTextTertiary") };
         count = new TextBlock { Style = (Style)res["TzCaption"], Foreground = Theme.Brush("TzTextTertiary"), HorizontalAlignment = HorizontalAlignment.Right };
         AutomationProperties.SetLiveSetting(count, AutomationLiveSetting.Polite);
-        var footer = new Grid { Padding = new Thickness(18, 8, 18, 10), BorderBrush = Theme.Brush("TzStroke"), BorderThickness = new Thickness(0, 1, 0, 0) };
+        var footer = new Grid { Padding = new Thickness(Design.Tz.Space.Large, Design.Tz.Space.Small, Design.Tz.Space.Large, Design.Tz.Space.Small), BorderBrush = Theme.Brush("TzStroke"), BorderThickness = new Thickness(0, Design.Tz.Space.Hairline, 0, 0) };
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         footer.Children.Add(hint);
@@ -186,7 +186,7 @@ public sealed class CommandPalette
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         body.Children.Add(inputRow);
-        var listFrame = new Border { BorderBrush = Theme.Brush("TzStroke"), BorderThickness = new Thickness(0, 1, 0, 0), Child = list };
+        var listFrame = new Border { BorderBrush = Theme.Brush("TzStroke"), BorderThickness = new Thickness(0, Design.Tz.Space.Hairline, 0, 0), Child = list };
         Grid.SetRow(listFrame, 1);
         body.Children.Add(listFrame);
         Grid.SetRow(footer, 2);
@@ -194,14 +194,14 @@ public sealed class CommandPalette
 
         card = new Border
         {
-            Width = 640,
+            Width = Design.Tz.Measure.Sheet,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(76, 60, 0, 24),
+            Margin = new Thickness(Design.Tz.Space.ListEnd, Design.Tz.Space.ListEnd, 0, Design.Tz.Space.Section),
             CornerRadius = (CornerRadius)res["TzCardRadius"],
             Background = Theme.Brush("TzElevated"),
             BorderBrush = Theme.Brush("TzStrokeStrong"),
-            BorderThickness = new Thickness(1),
+            BorderThickness = new Thickness(Design.Tz.Space.Hairline),
             Shadow = new ThemeShadow(),
             Translation = new Vector3(0, 0, 32),
             Child = body,
@@ -311,13 +311,13 @@ public sealed class CommandPalette
         {
             return;
         }
-        var library = await engine.Library.GetLibraryAsync();
+        var library = await engine.Library.GetTitlesAsync();
         if (my != openVersion || !open)
         {
             return;
         }
         titles = library
-            .Select(e => new PaletteItem(e.Title, Services.Engine?.Sources.DisplayName(e.Source) ?? "Title", Icons.BookOpen, origin => _ = AppNav.OpenDetailsAsync(e.MangaId, origin), e.ThumbnailUrl, e.Source))
+            .Select(e => new PaletteItem(e.Title, Services.Engine?.Sources.DisplayName(e.Source) ?? "Title", Icons.BookOpen, origin => _ = AppNav.OpenDetailsAsync(e.MangaId, origin), e.ThumbnailUrl, e.CoverSource))
             .ToList();
         if (input.Text.Trim().Length > 0)
         {
@@ -333,21 +333,14 @@ public sealed class CommandPalette
         Navigate("History", Icons.History, "history"),
         Navigate("Browse", Icons.Compass, "browse"),
         Navigate("Settings", Icons.Settings, "settings"),
-        new("Check for new chapters", "Command", Icons.Refresh, origin => _ = Log.Guard("palette-check", CheckForChaptersAsync)),
-        new("Pair a phone", "Command", Icons.Smartphone, _ => DevicesPanel.Show()),
+        new("Check for new chapters", "Command", Icons.Refresh, origin => _ = Log.Guard("palette-check", () => LibraryUpdater.CheckNowAsync())),
+        Navigate("Devices", Icons.Smartphone, "devices"),
         new("Back up now", "Command", Icons.HardDrive, origin => _ = Log.Guard("palette-backup", SettingsPage.BackupAsync)),
         new("Restore backup…", "Command", Icons.RotateCcw, origin => _ = Log.Guard("palette-restore", SettingsPage.RestoreAsync)),
     ];
 
     private PaletteItem Navigate(string label, string glyph, string key) =>
         new(label, "Go to", glyph, origin => _ = Log.Guard("palette-nav", () => window.NavigateRootAsync(key)));
-
-    private static async Task CheckForChaptersAsync()
-    {
-        var result = await LibraryUpdater.RunAsync();
-        Toasts.Show(result.NewChapters > 0 ? $"{result.NewChapters} new chapters" : "You're up to date",
-            result.Failed > 0 ? $"{result.Failed} titles could not be checked" : $"Checked {result.Checked} titles", Icons.Sparkles);
-    }
 
     private void Filter()
     {
@@ -371,9 +364,13 @@ public sealed class CommandPalette
             var scopes = window.Shell.SearchScopes;
             results = matchedFixed.Concat(matchedTitles)
                 .OrderByDescending(m => m.Score)
-                .Take(MaxRows - scopes.Count)
+                .Take(MaxRows - scopes.Count - 1)
                 .Select(m => m.Item)
                 .ToList();
+            if (scopes.Count > 1)
+            {
+                results.Add(new PaletteItem($"Search every source for \u201c{query}\u201d", "Search", Icons.Search, _ => Log.Guard("global-search", () => AppNav.OpenSearchAsync(query))));
+            }
             foreach (var scope in scopes)
             {
                 var request = new SearchRequest(query, scope);
@@ -485,13 +482,13 @@ public sealed class CommandPalette
         {
             this.root = root;
             var res = Application.Current.Resources;
-            root.ColumnSpacing = 12;
-            root.Padding = new Thickness(6, 0, 6, 0);
-            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
+            root.ColumnSpacing = Design.Tz.Space.Medium;
+            root.Padding = new Thickness(Design.Tz.Space.Compact, 0, Design.Tz.Space.Compact, 0);
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Tz.Size.ControlSmall) });
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            coverFrame = new Border { Width = 24, Height = 36, CornerRadius = new CornerRadius(4), Child = cover, VerticalAlignment = VerticalAlignment.Center };
-            icon = new FontIcon { FontFamily = (FontFamily)res["TzIconFont"], FontSize = 18, Foreground = Theme.Brush("TzTextSecondary"), VerticalAlignment = VerticalAlignment.Center };
+            coverFrame = new Border { Width = Design.Tz.Size.Chip, Height = Design.Tz.Size.Control, CornerRadius = Tz.Radius("TzCoverRadiusSmall"), Child = cover, VerticalAlignment = VerticalAlignment.Center };
+            icon = new FontIcon { FontFamily = (FontFamily)res["TzIconFont"], FontSize = Design.Tz.Icon.Large, Foreground = Theme.Brush("TzTextSecondary"), VerticalAlignment = VerticalAlignment.Center };
             title = new TextBlock { Style = (Style)res["TzBody"], VerticalAlignment = VerticalAlignment.Center, MaxLines = 1 };
             kind = new TextBlock { Style = (Style)res["TzCaption"], Foreground = Theme.Brush("TzTextTertiary"), VerticalAlignment = VerticalAlignment.Center };
             root.Children.Add(coverFrame);

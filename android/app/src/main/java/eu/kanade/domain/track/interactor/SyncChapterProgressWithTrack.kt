@@ -1,5 +1,7 @@
 package eu.kanade.domain.track.interactor
 
+import dev.errnolink.tsuzuki.data.merge.use.isMergeUseEnabled
+import dev.errnolink.tsuzuki.data.merge.use.readWithoutGap
 import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.Tracker
@@ -8,14 +10,18 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.interactor.UpdateChapter
 import tachiyomi.domain.chapter.model.toChapterUpdate
+import tachiyomi.domain.manga.repository.MergeOriginRepository
 import tachiyomi.domain.track.interactor.InsertTrack
 import tachiyomi.domain.track.model.Track
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import kotlin.math.max
 
 class SyncChapterProgressWithTrack(
     private val updateChapter: UpdateChapter,
     private val insertTrack: InsertTrack,
     private val getChaptersByMangaId: GetChaptersByMangaId,
+    private val mergeOriginRepository: MergeOriginRepository? = runCatching { Injekt.get<MergeOriginRepository>() }.getOrNull(),
 ) {
     /**
      * Sync chapter progress with the [EnhancedTracker]
@@ -41,40 +47,66 @@ class SyncChapterProgressWithTrack(
         tracker: Tracker,
     ): Int? {
         // KMK <--
-        // Current chapters in database, sort by source's order because database's order is a mess
-        val dbChapters = getChaptersByMangaId.await(mangaId)
+        val isConverted = isMergeUseEnabled() && mergeOriginRepository?.isConverted(mangaId) == true
+        val chapterUpdates: List<tachiyomi.domain.chapter.model.ChapterUpdate>
+        val localLastRead: Double
+
+        if (isConverted) {
+            val activeChapters = mergeOriginRepository!!.getChaptersByConvertedMangaId(mangaId, applyFilter = false)
+                .filter { it.isRecognizedNumber }
+            chapterUpdates = activeChapters
+                .groupBy { it.originId }
+                .values
+                .flatMap { originChapters ->
+                    var lastCheckChapter: Double
+                    var checkingChapter = 0.0
+                    originChapters
+                        .sortedByDescending { it.sourceOrder }
+                        .takeWhile { chapter ->
+                            lastCheckChapter = checkingChapter
+                            checkingChapter = chapter.chapterNumber
+                            chapter.chapterNumber >= lastCheckChapter && chapter.chapterNumber <= remoteTrack.lastChapterRead
+                        }
+                        .filter { chapter -> !chapter.read }
+                        .map { it.copy(read = true).toChapterUpdate() }
+                }
+            localLastRead = activeChapters.readWithoutGap() ?: 0.0
+        } else {
+            // Current chapters in database, sort by source's order because database's order is a mess
+            val dbChapters = getChaptersByMangaId.await(mangaId)
+                // KMK -->
+                .sortedByDescending { it.sourceOrder }
+                // KMK <--
+                .filter { it.isRecognizedNumber }
+
+            val sortedChapters = dbChapters
+                .sortedBy { it.chapterNumber }
+
             // KMK -->
-            .sortedByDescending { it.sourceOrder }
-            // KMK <--
-            .filter { it.isRecognizedNumber }
+            var lastCheckChapter: Double
+            var checkingChapter = 0.0
 
-        val sortedChapters = dbChapters
-            .sortedBy { it.chapterNumber }
+            /**
+             * Chapters to update to follow tracker: only continuous incremental chapters
+             * any abnormal chapter number will stop it from updating read status further.
+             * Some mangas has name such as Volume 2 Chapter 1 which will corrupt the order
+             * if we sort by chapterNumber.
+             */
+            chapterUpdates = dbChapters
+                .takeWhile { chapter ->
+                    lastCheckChapter = checkingChapter
+                    checkingChapter = chapter.chapterNumber
+                    chapter.chapterNumber >= lastCheckChapter && chapter.chapterNumber <= remoteTrack.lastChapterRead
+                }
+                .filter { chapter -> !chapter.read }
+                // KMK <--
+                .map { it.copy(read = true).toChapterUpdate() }
 
-        // KMK -->
-        var lastCheckChapter: Double
-        var checkingChapter = 0.0
-
-        /**
-         * Chapters to update to follow tracker: only continuous incremental chapters
-         * any abnormal chapter number will stop it from updating read status further.
-         * Some mangas has name such as Volume 2 Chapter 1 which will corrupt the order
-         * if we sort by chapterNumber.
-         */
-        val chapterUpdates = dbChapters
-            .takeWhile { chapter ->
-                lastCheckChapter = checkingChapter
-                checkingChapter = chapter.chapterNumber
-                chapter.chapterNumber >= lastCheckChapter && chapter.chapterNumber <= remoteTrack.lastChapterRead
-            }
-            .filter { chapter -> !chapter.read }
-            // KMK <--
-            .map { it.copy(read = true).toChapterUpdate() }
-
-        // only take into account continuous reading
-        val localLastRead = sortedChapters.takeWhile { it.read }.lastOrNull()?.chapterNumber ?: 0F
+            // only take into account continuous reading
+            localLastRead = sortedChapters.takeWhile { it.read }.lastOrNull()?.chapterNumber ?: 0.0
+        }
         // Tracker will update to latest read chapter
-        val lastRead = max(remoteTrack.lastChapterRead, localLastRead.toDouble())
+        val lastRead = max(remoteTrack.lastChapterRead, localLastRead)
         val updatedTrack = remoteTrack.copy(lastChapterRead = lastRead)
 
         try {

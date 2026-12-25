@@ -1,23 +1,7 @@
-@file:OptIn(ExperimentalSharedTransitionApi::class)
-
 package dev.errnolink.tsuzuki.ui.shell
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -47,7 +31,6 @@ import dev.errnolink.tsuzuki.designsystem.LiquidGlassGeometry
 import dev.errnolink.tsuzuki.designsystem.liquidSelectionLens
 import dev.errnolink.tsuzuki.designsystem.rememberGlassLensSource
 import dev.errnolink.tsuzuki.designsystem.KasaneSprings
-import dev.errnolink.tsuzuki.designsystem.M3Motion
 import dev.errnolink.tsuzuki.designsystem.MorphingSearchButton
 import dev.errnolink.tsuzuki.designsystem.TopBarSearch
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
@@ -58,6 +41,8 @@ import dev.errnolink.tsuzuki.ui.motion.smoothstep
 import dev.errnolink.tsuzuki.designsystem.rememberSelectionBarContent
 import dev.errnolink.tsuzuki.designsystem.selectionBarContent
 import androidx.compose.runtime.Composable
+import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.i18n.stringResource
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -65,7 +50,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -93,6 +77,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -101,21 +89,22 @@ internal fun TsuzukiTabBarCurrent(
     tabs: List<TsuzukiTab>,
     selectedIndex: Int,
     isInline: Boolean,
+    /** How far the fold is; read in layout and draw only. */
+    progress: () -> Float,
     onExpand: () -> Unit,
     showLabels: Boolean = true,
     search: TopBarSearch? = null,
     modifier: Modifier = Modifier,
-    accessory: (@Composable SharedTransitionScope.(Modifier, AnimatedVisibilityScope) -> Unit)? = null,
-    expandedAccessory: (@Composable SharedTransitionScope.(Modifier, AnimatedVisibilityScope) -> Unit)? = null,
     colors: TsuzukiTabBarColors = TsuzukiTabBarDefaults.colors(),
     shapes: TsuzukiTabBarShapes = TsuzukiTabBarDefaults.shapes(),
     sizes: TsuzukiTabBarSizes = TsuzukiTabBarDefaults.sizes(),
     glass: GlassContext? = LocalShellGlass.current,
     /** NAV-05: the shell's hoisted pill; survives bar remounts. */
     pill: TsuzukiPillMotion,
+    /** Names beside the icons, each item as wide as it needs, and the bar as wide as its items. Null for even items with names below. */
+    beside: BesideNames? = null,
 ) {
     val motion = TsuzukiTheme.motion
-    val isAccessoryShared = accessory != null && expandedAccessory != null
     // Design 2B: while the field is up the whole bar fades and shrinks away on the very flight
     // that grows the field (Kasane's one-transition rule), and grows back in from its own
     // position on the close flight — the bar no longer folds into the current tab's circle.
@@ -126,43 +115,7 @@ internal fun TsuzukiTabBarCurrent(
     val folded = isInline
     val interactive by remember(searchAway) { derivedStateOf { searchAway.value < 0.5f } }
 
-    val progress = remember { Animatable(if (isInline) 1f else 0f) }
-    LaunchedEffect(folded) {
-        val target = if (folded) 1f else 0f
-        // Kasane's `.nav` spring: critically damped, the fold reverses from wherever it is.
-        progress.animateTo(targetValue = target, animationSpec = KasaneSprings.nav(motion.reduced))
-    }
-
-    val inlineAccessoryEnter: EnterTransition =
-        if (motion.reduced) {
-            fadeIn(snap())
-        } else {
-            expandHorizontally(KasaneSprings.nav(motion.reduced), expandFrom = Alignment.End) +
-                fadeIn(KasaneSprings.nav(motion.reduced))
-        }
-    val inlineAccessoryExit: ExitTransition =
-        if (motion.reduced) {
-            fadeOut(snap())
-        } else {
-            shrinkHorizontally(KasaneSprings.nav(motion.reduced), shrinkTowards = Alignment.End) +
-                fadeOut(KasaneSprings.nav(motion.reduced))
-        }
-    val topAccessoryEnter: EnterTransition =
-        if (motion.reduced) {
-            fadeIn(snap())
-        } else {
-            expandVertically(KasaneSprings.nav(motion.reduced), expandFrom = Alignment.Bottom) +
-                fadeIn(KasaneSprings.nav(motion.reduced))
-        }
-    val topAccessoryExit: ExitTransition =
-        if (motion.reduced) {
-            fadeOut(snap())
-        } else {
-            shrinkVertically(KasaneSprings.nav(motion.reduced), shrinkTowards = Alignment.Bottom) +
-                fadeOut(KasaneSprings.nav(motion.reduced))
-        }
-
-    SharedTransitionLayout(modifier = modifier) {
+    Box(modifier = modifier) {
         val awayLayer = Modifier.graphicsLayer {
             val away = searchAway.value
             alpha = searchTabBarAlpha(away, search?.state?.expanded == true)
@@ -170,45 +123,42 @@ internal fun TsuzukiTabBarCurrent(
             scaleX = scale
             scaleY = scale
         }
+        if (beside != null) {
+            Row(Modifier.height(sizes.barHeight)) {
+                TabCapsule(
+                    tabs = tabs,
+                    selectedIndex = selectedIndex,
+                    isInline = folded,
+                    showLabels = showLabels,
+                    progress = progress,
+                    onExpand = onExpand,
+                    onSelectTab = { index -> tabs.getOrNull(index)?.onClick() },
+                    expandedWidthPx = { 0f },
+                    interactive = interactive,
+                    colors = colors,
+                    shapes = shapes,
+                    sizes = sizes,
+                    glass = glass,
+                    pill = pill,
+                    beside = beside,
+                    modifier = Modifier.fillMaxHeight().then(awayLayer),
+                )
+                search?.let {
+                    Spacer(Modifier.width(sizes.componentSpacing))
+                    MorphingSearchButton(
+                        state = it.state,
+                        glass = glass,
+                        modifier = Modifier.fillMaxHeight().aspectRatio(1f),
+                        contentDescription = it.placeholder,
+                    )
+                }
+            }
+            return@Box
+        }
         Column(
             verticalArrangement = Arrangement.spacedBy(sizes.componentSpacing),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            if (expandedAccessory != null) {
-                AnimatedVisibility(visible = !isInline, enter = topAccessoryEnter, exit = topAccessoryExit) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(awayLayer)
-                            .then(
-                                if (isAccessoryShared) {
-                                    Modifier.sharedElement(
-                                        sharedContentState = rememberSharedContentState("accessory"),
-                                        animatedVisibilityScope = this@AnimatedVisibility,
-                                    )
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                    ) {
-                        // WP4.1: the accessory's backdrop is the shared glass, not a solid fill.
-                        Box(Modifier.fillMaxWidth()) {
-                            GlassSurface(
-                                context = glass,
-                                shape = shapes.accessoryShape,
-                                material = GlassMaterial.Thick,
-                                modifier = Modifier.matchParentSize(),
-                            ) { }
-                            expandedAccessory(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(shapes.accessoryShape),
-                                this@AnimatedVisibility,
-                            )
-                        }
-                    }
-                }
-            }
 
             BoxWithConstraints(
                 modifier = Modifier
@@ -241,7 +191,7 @@ internal fun TsuzukiTabBarCurrent(
                         selectedIndex = selectedIndex,
                         isInline = folded,
                         showLabels = showLabels,
-                        progress = { progress.value },
+                        progress = progress,
                         onExpand = onExpand,
                         onSelectTab = { index ->
                             if (index in tabs.indices) {
@@ -258,54 +208,7 @@ internal fun TsuzukiTabBarCurrent(
                         modifier = Modifier.fillMaxHeight().then(awayLayer),
                     )
 
-                    if (accessory != null) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .then(awayLayer),
-                        ) {
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = isInline,
-                                enter = inlineAccessoryEnter,
-                                exit = inlineAccessoryExit,
-                                modifier = Modifier.fillMaxHeight(),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .then(
-                                            if (isAccessoryShared) {
-                                                Modifier.sharedElement(
-                                                    sharedContentState = rememberSharedContentState("accessory"),
-                                                    animatedVisibilityScope = this@AnimatedVisibility,
-                                                )
-                                            } else {
-                                                Modifier
-                                            },
-                                        ),
-                                ) {
-                                    // WP4.1: the accessory's backdrop is the shared glass, not a solid fill.
-                                    Box(Modifier.fillMaxSize()) {
-                                        GlassSurface(
-                                            context = glass,
-                                            shape = shapes.accessoryShape,
-                                            material = GlassMaterial.Thick,
-                                            modifier = Modifier.matchParentSize(),
-                                        ) { }
-                                        accessory(
-                                            Modifier
-                                                .fillMaxSize()
-                                                .clip(shapes.accessoryShape),
-                                            this@AnimatedVisibility,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        Spacer(Modifier.weight(1f))
-                    }
+                    Spacer(Modifier.weight(1f))
 
                     // The trailing circle is the search trigger (iOS 26 tab bar): it pours into the
                     // bottom field, which the shell's dock hosts; it hides under the flying drop.
@@ -355,6 +258,7 @@ private fun TabCapsule(
     glass: GlassContext?,
     /** NAV-05: hoisted to the shell — the pill survives bar remounts instead of re-seeding. */
     pill: TsuzukiPillMotion,
+    beside: BesideNames? = null,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -363,7 +267,7 @@ private fun TabCapsule(
     val haptics = TsuzukiTheme.haptics
     val currentTab = tabs.getOrNull(selectedIndex)
     val capsuleShape = shapes.tabBarShape as? CornerBasedShape ?: RoundedCornerShape(100)
-    val collapsedTapLabel = "expand navigation"
+    val collapsedTapLabel = stringResource(MR.strings.tsuzuki_expand_navigation)
     val labelStyle = TsuzukiTheme.typography.caption2.copy(
         fontWeight = FontWeight.SemiBold,
         fontSize = sizes.labelFontSize,
@@ -383,17 +287,47 @@ private fun TabCapsule(
 
     val tabCount = tabs.size
 
+    val selectedTabIndex = selectedIndex.coerceIn(0, (tabCount - 1).coerceAtLeast(0))
+    val named = beside?.let { rememberBesideWidths(tabs, selectedTabIndex, it) }
+
     // WP6.3: every value derived from the animated capsule width is a function read at its point
     // of use (layout, draw or an input event), so the slot animation runs without recomposition.
-    fun expandedWidth(): Float = expandedWidthPx()
-    fun collapsedWidth(): Float = barHeightPx.coerceAtMost(expandedWidth().coerceAtLeast(barHeightPx))
+    fun expandedWidth(): Float = named?.let { it.total() + padLeftPx + padRightPx } ?: expandedWidthPx()
+    // A bar with names beside its icons folds to the whole chosen item; the other one to the icon's circle.
+    fun collapsedWidth(): Float = named?.let { it.width(selectedTabIndex) + padLeftPx + padRightPx }
+        ?: barHeightPx.coerceAtMost(expandedWidth().coerceAtLeast(barHeightPx))
     fun contentBoxWidth(): Float = expandedWidth().coerceAtLeast(0f)
     fun innerWidth(): Float = (contentBoxWidth() - padLeftPx - padRightPx).coerceAtLeast(0f)
+    /** One tab's share of the way along the bar. */
     fun tabStep(): Float = if (tabCount > 0) innerWidth() / tabCount else 0f
+    /** The place of item [index] in the bar, from the left whichever way it is read. */
+    fun itemLeft(index: Int): Float {
+        val start = named?.start(index) ?: (index * tabStep())
+        return padLeftPx + if (isRtl) innerWidth() - start - (named?.width(index) ?: tabStep()) else start
+    }
+    fun itemWidth(index: Int): Float = named?.width(index) ?: tabStep()
+    /** Between two items the mark is between their widths and between their places. */
+    fun markWidth(position: Float): Float = if (named == null || tabCount == 0) tabStep() else {
+        val at = position.coerceIn(0f, tabCount - 1f)
+        lerp(named.width(at.toInt()), named.width((at.toInt() + 1).coerceAtMost(tabCount - 1)), at - at.toInt())
+    }
+    fun markCenter(position: Float): Float = if (named == null || tabCount == 0) {
+        padLeftPx + calculatePillCenter(position, tabStep(), tabStep(), isRtl, innerWidth())
+    } else {
+        val at = position.coerceIn(0f, tabCount - 1f)
+        val first = at.toInt()
+        val next = (first + 1).coerceAtMost(tabCount - 1)
+        // Past either end the finger still pulls it a little.
+        lerp(itemLeft(first) + itemWidth(first) / 2f, itemLeft(next) + itemWidth(next) / 2f, at - first) +
+            (position - at) * tabStep() * (if (isRtl) -1f else 1f)
+    }
+    fun shiftX(travel: Float): Float = slotShiftX(travel, markCenter(pill.position), collapsedWidth() / 2f)
 
-    val selectedTabIndex = selectedIndex.coerceIn(0, (tabCount - 1).coerceAtLeast(0))
+    // Folded to a whole item, the bar still says that it is the chosen one.
+    fun markAlpha(): Float = if (beside != null) 1f else morphIndicatorAlpha(progress())
+
     val contentInnerHeightPx = (barHeightPx - padTopPx - padBottomPx).coerceAtLeast(0f)
-    val stackHeightPx = iconSizePx + if (showLabels) labelGapPx + labelLineHeightPx else 0f
+    val stackHeightPx = iconSizePx + if (showLabels && beside == null) labelGapPx + labelLineHeightPx else 0f
     val expandedIconCenterY = padTopPx + (contentInnerHeightPx - stackHeightPx).coerceAtLeast(0f) / 2f + iconSizePx / 2f
     val iconLiftYPx = barHeightPx / 2f - expandedIconCenterY
 
@@ -426,14 +360,11 @@ private fun TabCapsule(
     val liftGrowthPx = with(density) { PillLiftGrowth.toPx() }
     val liftedHeightPx = pillHeightPx + liftGrowthPx
     val liftScale = if (pillHeightPx > 0f) liftedHeightPx / pillHeightPx else 1f
+    // A wide mark grows by as much as it does upwards, not by the same share of its width.
+    fun liftedWidth(rest: Float): Float = if (beside == null) rest * liftScale else rest + liftGrowthPx
     val lensScale = if (pillHeightPx > 0f) (pillHeightPx + with(density) { LensLiftGrowth.toPx() }) / pillHeightPx else 1f
 
-     fun pillCenterInCapsule(position: Float): Offset =
-         Offset(
-            glassLensShiftX(progress(), pill.position, tabStep(), padLeftPx, innerWidth(), isRtl, collapsedWidth() / 2f) + padLeftPx +
-                 calculatePillCenter(position, tabStep(), tabStep(), isRtl, innerWidth()),
-             barHeightPx / 2f,
-         )
+    fun pillCenterInCapsule(position: Float): Offset = Offset(shiftX(progress()) + markCenter(position), barHeightPx / 2f)
 
     val dragEdgeResistance = 0.25f
     val tracker = remember { VelocityCarryTracker() }
@@ -534,6 +465,7 @@ private fun TabCapsule(
                             indication = null,
                             interactionSource = capsuleInteraction,
                         )
+                        .tabHold(currentTab.hold.takeIf { interactive })
                         .semantics {
                             contentDescription = "${currentTab.title}, $collapsedTapLabel"
                         }
@@ -553,11 +485,11 @@ private fun TabCapsule(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = morphIndicatorAlpha(progress()) }
+                        .graphicsLayer { alpha = markAlpha() }
                         .then(
                             pill.placement(
-                                { Size(tabStep(), pillHeightPx) },
-                                { Size(tabStep() * liftScale, liftedHeightPx) },
+                                { Size(markWidth(pill.position), pillHeightPx) },
+                                { Size(liftedWidth(markWidth(pill.position)), liftedHeightPx) },
                                 { pillCenterInCapsule(pill.position) },
                             ) {
                                 pillTravelStretch(pill.travelProgress(), pill.travelSpanSteps() * pill.stepDp)
@@ -608,7 +540,7 @@ private fun TabCapsule(
                             // out of the circle and the new one in — no teleport, no identity
                             // swap (one continuous morph, one progress).
                              placeable.place(
-                                glassLensShiftX(travel, pill.position, tabStep(), padLeftPx, innerWidth(), isRtl, collapsedWidth() / 2f).roundToInt(),
+                                shiftX(travel).roundToInt(),
                                  lerp(0f, iconLiftYPx, travel).roundToInt(),
                              )
                          }
@@ -622,35 +554,49 @@ private fun TabCapsule(
                         bottom = with(density) { padBottomPx.toDp() },
                     ),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxSize(),
-                ) {
+                BarItems({ itemLeft(it) - padLeftPx }, ::itemWidth, Modifier.fillMaxSize()) {
                     tabs.forEachIndexed { tabIndex, tab ->
                         val tabSelected = tabIndex == selectedIndex
                         // Kasane: the tab the lens is over previews as selected (colour and fill).
                         val underLens = pill.dragging && abs(pill.position - tabIndex) < 0.5f
                         val visualSelected = tabSelected || underLens
                         val tabInteraction = remember { MutableInteractionSource() }
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
+                        val name: @Composable () -> Unit = {
+                            TsuzukiText(
+                                text = tab.title,
+                                modifier = Modifier
+                                    .graphicsLayer {
+                                        alpha = when {
+                                            named != null -> named.open(tabIndex)
+                                            visualSelected -> morphLabelAlpha(progress())
+                                            // N17: the label dims while the travelling pill crosses it.
+                                            else -> tabLabelAlphaUnderPill(pill.position, tabIndex, selectedIndex)
+                                        }
+                                    }
+                                    .semantics { if (!tabSelected) invisibleToUser() },
+                                style = beside?.style ?: labelStyle,
+                                color = if (visualSelected) colors.textColor else colors.unselectedTextColor,
+                                maxLines = 1,
+                                overflow = if (beside == null) TextOverflow.Ellipsis else TextOverflow.Clip,
+                            )
+                        }
+                        TabItem(
+                            beside = beside != null,
+                            icon = { CompositionLocalProvider(LocalShellTabSelected provides visualSelected) { tab.icon() } },
+                            name = name.takeIf { showLabels },
+                            nameGap = if (beside == null) labelGap else BesideNames.gap(tab),
+                            // A menu under the held tab: at the top of the page there is no room for the names to rise into.
+                            menu = tab.menu.takeIf { beside != null },
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
                                 .graphicsLayer {
                                     if (!visualSelected) {
-                                        val fade = tabAlpha(
-                                            index = tabIndex,
+                                        val fade = slotAlpha(
+                                            left = itemLeft(tabIndex),
+                                            width = itemWidth(tabIndex),
                                             progress = progress(),
                                             expandedWidthPx = expandedWidth(),
                                             collapsedWidthPx = collapsedWidth(),
-                                            contentPaddingLeftPx = padLeftPx,
-                                            innerWidthPx = innerWidth(),
-                                            tabStepPx = tabStep(),
-                                            isRtl = isRtl,
-                                            collapsedIconCenterXPx = collapsedWidth() / 2f,
-                                            selectedIndex = selectedTabIndex,
+                                            selectedCenter = itemLeft(selectedTabIndex) + itemWidth(selectedTabIndex) / 2f,
                                         )
                                         alpha = fade
                                         val s = 1f - MorphOthersShrink * (1f - fade)
@@ -661,6 +607,11 @@ private fun TabCapsule(
                                 .then(
                                     if (isInline || !interactive) {
                                         Modifier
+                                    } else if (beside != null) {
+                                        Modifier.barItem(tabInteraction, Role.Tab, tab.title, tab.menu) {
+                                            haptics.select()
+                                            onSelectTab(tabIndex)
+                                        }
                                     } else {
                                         Modifier.clickable(
                                             interactionSource = tabInteraction,
@@ -670,38 +621,14 @@ private fun TabCapsule(
                                         ) {
                                             haptics.select()
                                             onSelectTab(tabIndex)
-                                        }
+                                        }.tabHold(tab.hold)
                                     },
                                 )
                                 .semantics {
                                     selected = tabSelected
                                     if (!showLabels || !tabSelected) contentDescription = tab.title
                                 },
-                        ) {
-                            CompositionLocalProvider(LocalShellTabSelected provides visualSelected) {
-                                tab.icon()
-                            }
-                            if (showLabels) {
-                                Spacer(Modifier.height(labelGap))
-                                TsuzukiText(
-                                    text = tab.title,
-                                    modifier = Modifier
-                                        .graphicsLayer {
-                                            alpha = if (visualSelected) {
-                                                morphLabelAlpha(progress())
-                                            } else {
-                                                // N17: the label dims while the travelling pill crosses it.
-                                                tabLabelAlphaUnderPill(pill.position, tabIndex, selectedIndex)
-                                            }
-                                        }
-                                        .semantics { if (!tabSelected) invisibleToUser() },
-                                    style = labelStyle,
-                                    color = if (visualSelected) colors.textColor else colors.unselectedTextColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
+                        )
                     }
                 }
             }
@@ -718,7 +645,7 @@ private fun TabCapsule(
                             val stretch = pillTravelStretch(pill.travelProgress(), pill.travelSpanSteps() * pill.stepDp)
                             val sx = (1f + (lensScale - 1f) * pill.liftX) * (1f + stretch)
                             val sy = 1f + (lensScale - 1f) * pill.liftY
-                            val w = (tabStep() * sx).roundToInt().coerceAtLeast(1)
+                            val w = (markWidth(pill.position) * sx).roundToInt().coerceAtLeast(1)
                             val h = (pillHeightPx * sy).roundToInt().coerceAtLeast(1)
                             val placeable = measurable.measure(Constraints.fixed(w, h))
                             layout(constraints.maxWidth, constraints.maxHeight) {
@@ -728,7 +655,7 @@ private fun TabCapsule(
                                     translationY = center.y - h / 2f
                                     val lift = ((pill.liftX + pill.liftY) / 2f).coerceIn(0f, 1f)
                                     val fade = (lift / 0.2f).coerceIn(0f, 1f)
-                                    alpha = fade * fade * (3f - 2f * fade) * morphIndicatorAlpha(progress())
+                                    alpha = fade * fade * (3f - 2f * fade) * markAlpha()
                                     shape = RoundedCornerShape(50)
                                     clip = true
                                 }
@@ -736,9 +663,10 @@ private fun TabCapsule(
                         }
                         .semantics { invisibleToUser() },
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
+                    BarItems(
+                        { itemLeft(it) - padLeftPx },
+                        ::itemWidth,
+                        Modifier
                             .layout { measurable, constraints ->
                                 val w = constraints.maxWidth
                                 val h = constraints.maxHeight
@@ -757,29 +685,31 @@ private fun TabCapsule(
                     ) {
                         tabs.forEachIndexed { tabIndex, tab ->
                             val underLens = abs(pill.position - tabIndex) < 0.5f
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                                modifier = Modifier.weight(1f).fillMaxHeight(),
-                            ) {
-                                CompositionLocalProvider(LocalShellTabSelected provides underLens) { tab.icon() }
-                                if (showLabels) {
-                                    Spacer(Modifier.height(labelGap))
-                                    TsuzukiText(
-                                        text = tab.title,
-                                        style = labelStyle,
-                                        color = if (underLens) colors.textColor else colors.unselectedTextColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
+                            TabItem(
+                                beside = beside != null,
+                                icon = { CompositionLocalProvider(LocalShellTabSelected provides underLens) { tab.icon() } },
+                                name = if (!showLabels) null else {
+                                    {
+                                        TsuzukiText(
+                                            text = tab.title,
+                                            modifier = if (named == null) Modifier else Modifier.graphicsLayer { alpha = named.open(tabIndex) },
+                                            style = beside?.style ?: labelStyle,
+                                            color = if (underLens) colors.textColor else colors.unselectedTextColor,
+                                            maxLines = 1,
+                                            overflow = if (beside == null) TextOverflow.Ellipsis else TextOverflow.Clip,
+                                        )
+                                    }
+                                },
+                                nameGap = if (beside == null) labelGap else BesideNames.gap(tab),
+                                menu = null,
+                                modifier = Modifier,
+                            )
                         }
                     }
                 }
             }
 
-            val badgeHidden = tabs.withIndex().any { (index, tab) -> tab.badge && index != selectedIndex }
+            val badgeHidden = beside == null && tabs.withIndex().any { (index, tab) -> tab.badge && index != selectedIndex }
             if (badgeHidden) {
                 Box(
                     modifier = Modifier
@@ -800,7 +730,7 @@ private fun TabCapsule(
         Box(
             Modifier
                 .layout { measurable, constraints ->
-                    val w = tabStep().roundToInt().coerceAtLeast(1)
+                    val w = markWidth(pill.position).roundToInt().coerceAtLeast(1)
                     val h = pillHeightPx.roundToInt().coerceAtLeast(1)
                     val placeable = measurable.measure(Constraints.fixed(w, h))
                     layout(constraints.maxWidth, constraints.maxHeight) {
@@ -832,10 +762,59 @@ private fun TabCapsule(
                     val stretch = pillTravelStretch(pill.travelProgress(), pill.travelSpanSteps() * pill.stepDp)
                     scaleX = (1f + (lensScale - 1f) * pill.liftX) * (1f + stretch)
                     scaleY = 1f + (lensScale - 1f) * pill.liftY
-                    alpha *= morphIndicatorAlpha(progress())
+                    alpha *= markAlpha()
                 },
         )
     }
+    }
+}
+
+/** The items of the bar at the places it gives them, read while they are laid out. */
+@Composable
+private fun BarItems(left: (Int) -> Float, width: (Int) -> Float, modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content, modifier) { measurables, constraints ->
+        // Both sides of an item are rounded from one number, so neighbours neither gap nor overlap.
+        val placed = measurables.mapIndexed { index, item ->
+            val from = left(index).roundToInt()
+            from to item.measure(Constraints.fixed(((left(index) + width(index)).roundToInt() - from).coerceAtLeast(0), constraints.maxHeight))
+        }
+        layout(constraints.maxWidth, constraints.maxHeight) { placed.forEach { (at, item) -> item.place(at, 0) } }
+    }
+}
+
+/** An icon with its name below it, in the middle, or [beside] it from the start. */
+@Composable
+private fun TabItem(
+    beside: Boolean,
+    icon: @Composable () -> Unit,
+    name: (@Composable () -> Unit)?,
+    nameGap: Dp,
+    menu: TabMenu?,
+    modifier: Modifier,
+) {
+    if (!beside) {
+        Column(modifier, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            icon()
+            if (name != null) {
+                Spacer(Modifier.height(nameGap))
+                name()
+            }
+        }
+        return
+    }
+    Box(modifier, contentAlignment = Alignment.CenterStart) {
+        // The name keeps its line while the item closes over it.
+        Row(
+            Modifier.fillMaxSize().clip(CircleShape).wrapContentWidth(Alignment.Start, unbounded = true).padding(start = BesideNames.Start),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            icon()
+            if (name != null) {
+                Spacer(Modifier.width(nameGap))
+                name()
+            }
+        }
+        if (menu != null) Box(Modifier.align(Alignment.BottomStart)) { menu.Content() }
     }
 }
 

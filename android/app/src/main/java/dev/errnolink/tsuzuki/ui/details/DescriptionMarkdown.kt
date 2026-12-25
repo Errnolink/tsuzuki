@@ -141,6 +141,67 @@ private fun firstInlineMatch(line: String, from: Int): InlineMatch? {
     return best
 }
 
+private val lineBreakTag = Regex("""<br\s*/?>|</(?:p|div|li|h[1-6])>""", RegexOption.IGNORE_CASE)
+private val htmlTag = Regex("""</?[a-zA-Z][^<>]*>""")
+private val imageMarker = Regex("""!\[[^]\n]*]\([^()\n]*\)""")
+private val blockMarker = Regex("""^(?:\s*>)*\s*(?:#{1,6}\s+|[-*+]\s+|\d{1,2}[.)]\s+)?""")
+private val underscoreBoldMarker = Regex("""(?<!\w)__(.+?)__(?!\w)""")
+private val strikeMarker = Regex("""~~(.+?)~~""")
+private val inlineDivider = Regex("""\s(?:-{3,}|\*{3,}|_{3,})(?=\s|$)""")
+private val metadataLine = Regex("""^\p{L}[\p{L}\d /&'()-]{0,30}:\s*\S.*""")
+private val whitespace = Regex("""\s+""")
+
+/**
+ * The story of a description as one line of plain text, for places with room for a line or two. "Label: value" lines
+ * that lead up to a divider are left out, unless there is nothing else.
+ */
+internal fun descriptionStory(source: String): String {
+    val lines = source.replace(lineBreakTag, "\n").replace(htmlTag, "").lines().flatMap(::splitAtMetadataDivider)
+    var story = 0
+    for ((index, line) in lines.withIndex()) {
+        if (descriptionDividerLine.matches(line)) {
+            story = index + 1
+        } else if (line.isNotBlank() && !metadataLine.matches(plainLine(line))) {
+            break
+        }
+    }
+    return plainText(lines.drop(story)).ifEmpty { plainText(lines) }
+}
+
+/** Some sources put the values, the divider and the story on one line. */
+private fun splitAtMetadataDivider(line: String): List<String> {
+    val divider = inlineDivider.find(line) ?: return listOf(line)
+    val values = line.substring(0, divider.range.first)
+    if (!metadataLine.matches(plainLine(values))) return listOf(line)
+    return listOf(values, "---") + splitAtMetadataDivider(line.substring(divider.range.last + 1))
+}
+
+private fun plainText(lines: List<String>): String =
+    lines.filterNot(descriptionDividerLine::matches)
+        .joinToString(" ", transform = ::plainLine)
+        // Emphasis that spans lines or was cut off
+        .replace("**", "")
+        .replace("&nbsp;", " ")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+        .replace(whitespace, " ")
+        .trim()
+
+private fun plainLine(line: String): String {
+    var text = line.replace(imageMarker, "").replace(blockMarker, "")
+    // Markers can be nested, such as a bold link
+    while (true) {
+        val next = parseDescriptionInline(text).joinToString("") { it.text }
+            .replace(underscoreBoldMarker, "$1")
+            .replace(strikeMarker, "$1")
+        if (next == text) return text.trim()
+        text = next
+    }
+}
+
 internal const val DescriptionDividerId = "tsuzuki-description-divider"
 
 /** Renders parsed blocks as an [AnnotatedString]; blocks and lines are separated by line breaks. */

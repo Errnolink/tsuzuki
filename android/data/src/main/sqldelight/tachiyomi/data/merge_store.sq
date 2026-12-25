@@ -1,0 +1,525 @@
+-- Storage of the Neko-style merges (docs/neko-merge/CONTRACT.md). The tables, indexes and triggers are the same
+-- text as 60.sqm, which adds them to an existing database. Additions only: no present row, id or behaviour
+-- changes. Everything here stays empty until a title is converted, which nothing does while
+-- MergeStoreSwitch.ENABLED is false.
+
+-- The source a release belongs to, beside the library title that owns it. NULL on every present row.
+-- A chapter with an origin must sit on the origin's owner (the composite key the plan asks for; SQLite can not
+-- add it to an existing table without rebuilding chapters).
+CREATE TRIGGER merge_chapter_origin_insert AFTER INSERT ON chapters
+WHEN new.origin_id IS NOT NULL
+AND NOT EXISTS (SELECT 1 FROM merge_origin WHERE _id = new.origin_id AND manga_id = new.manga_id)
+BEGIN
+    SELECT RAISE(ABORT, 'chapter outside its origin');
+END;
+
+CREATE TRIGGER merge_chapter_origin_update AFTER UPDATE OF origin_id, manga_id ON chapters
+WHEN new.origin_id IS NOT NULL
+AND NOT EXISTS (SELECT 1 FROM merge_origin WHERE _id = new.origin_id AND manga_id = new.manga_id)
+BEGIN
+    SELECT RAISE(ABORT, 'chapter outside its origin');
+END;
+
+-- One release by origin and exact address, and releases of one origin in the source's order.
+CREATE UNIQUE INDEX merge_release_key ON chapters(origin_id, url) WHERE origin_id IS NOT NULL;
+CREATE INDEX merge_release_order ON chapters(origin_id, source_order) WHERE origin_id IS NOT NULL;
+
+-- One real listing inside a library title. The owner keeps its manga row; a listing has no row of its own.
+CREATE TABLE merge_origin(
+    _id INTEGER NOT NULL PRIMARY KEY,
+    manga_id INTEGER NOT NULL,
+    source INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    role TEXT NOT NULL,
+    title TEXT,
+    legacy_manga_id INTEGER,
+    source_dir TEXT,
+    title_dir TEXT,
+    priority INTEGER NOT NULL DEFAULT 0,
+    `update` INTEGER NOT NULL DEFAULT 0,
+    download INTEGER NOT NULL DEFAULT 0,
+    last_fetch INTEGER,
+    FOREIGN KEY(manga_id) REFERENCES mangas (_id)
+    ON DELETE CASCADE
+);
+
+CREATE UNIQUE INDEX merge_origin_live_key ON merge_origin(source, url) WHERE role != 'detached';
+CREATE UNIQUE INDEX merge_origin_primary ON merge_origin(manga_id) WHERE role = 'primary';
+CREATE UNIQUE INDEX merge_origin_legacy_id ON merge_origin(legacy_manga_id) WHERE legacy_manga_id IS NOT NULL;
+CREATE INDEX merge_origin_owner ON merge_origin(manga_id, priority);
+
+CREATE TRIGGER merge_origin_delete BEFORE DELETE ON merge_origin
+WHEN EXISTS (SELECT 1 FROM mangas WHERE _id = old.manga_id)
+AND EXISTS (SELECT 1 FROM chapters WHERE origin_id = old._id)
+BEGIN
+    SELECT RAISE(ABORT, 'origin still holds chapters');
+END;
+
+CREATE TRIGGER merge_origin_update BEFORE UPDATE OF _id, manga_id ON merge_origin
+WHEN (new._id != old._id OR new.manga_id != old.manga_id)
+AND EXISTS (SELECT 1 FROM chapters WHERE origin_id = old._id)
+BEGIN
+    SELECT RAISE(ABORT, 'origin still holds chapters');
+END;
+
+-- A release by real key: source, listing address and chapter address to its stable chapter id.
+CREATE VIEW mergeReleaseKey AS
+SELECT C._id AS chapter_id, C.manga_id, O._id AS origin_id, O.source AS listing_source, O.url AS listing_url, C.url
+FROM chapters C
+JOIN merge_origin O ON O._id = C.origin_id;
+
+-- Every tracker record of the group as it was; the active ones sit on the owner's manga_sync too.
+CREATE TABLE merge_tracker_parked(
+    _id INTEGER NOT NULL PRIMARY KEY,
+    origin_id INTEGER NOT NULL,
+    sync_id INTEGER NOT NULL,
+    active INTEGER NOT NULL DEFAULT 0,
+    record TEXT NOT NULL,
+    FOREIGN KEY(origin_id) REFERENCES merge_origin (_id)
+    ON DELETE CASCADE
+);
+
+CREATE INDEX merge_tracker_parked_service ON merge_tracker_parked(origin_id, sync_id);
+
+-- The other value of a field two records disagreed on (contract S6).
+CREATE TABLE merge_conflict(
+    _id INTEGER NOT NULL PRIMARY KEY,
+    manga_id INTEGER NOT NULL,
+    origin_id INTEGER,
+    field TEXT NOT NULL,
+    kept TEXT,
+    lost TEXT NOT NULL,
+    FOREIGN KEY(manga_id) REFERENCES mangas (_id)
+    ON DELETE CASCADE,
+    FOREIGN KEY(origin_id) REFERENCES merge_origin (_id)
+    ON DELETE CASCADE
+);
+
+CREATE INDEX merge_conflict_title ON merge_conflict(manga_id, field);
+
+-- Chapter and history rows that lay on the old merged title itself (R7): kept apart, given to no source.
+CREATE TABLE merge_recovery(
+    manga_id INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    chapters TEXT NOT NULL,
+    history TEXT NOT NULL,
+    PRIMARY KEY (manga_id, url),
+    FOREIGN KEY(manga_id) REFERENCES mangas (_id)
+    ON DELETE CASCADE
+);
+
+-- Every retired key and row id, to the title it belongs to. No foreign key: a detached or retired key
+-- outlives the row and must never be given to another title.
+CREATE TABLE merge_alias(
+    source INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    manga_id INTEGER NOT NULL,
+    origin_id INTEGER,
+    legacy_manga_id INTEGER,
+    state TEXT NOT NULL,
+    generation INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (source, url)
+);
+
+CREATE INDEX merge_alias_owner ON merge_alias(manga_id, state);
+CREATE UNIQUE INDEX merge_alias_legacy_id ON merge_alias(legacy_manga_id) WHERE legacy_manga_id IS NOT NULL;
+
+-- What a title was and what it is, written in the transaction that converted it. A title with a row here is
+-- converted; without one nothing of it changed.
+CREATE TABLE merge_journal(
+    manga_id INTEGER NOT NULL PRIMARY KEY,
+    state TEXT NOT NULL,
+    stage INTEGER NOT NULL,
+    generation INTEGER NOT NULL,
+    plan_version INTEGER NOT NULL,
+    legacy TEXT NOT NULL,
+    title TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY(manga_id) REFERENCES mangas (_id)
+    ON DELETE CASCADE
+);
+
+-- What was checked before and after, and which backup made it recoverable.
+CREATE TABLE merge_receipt(
+    _id INTEGER NOT NULL PRIMARY KEY,
+    manga_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    stage INTEGER NOT NULL,
+    backup TEXT NOT NULL,
+    db_generation INTEGER NOT NULL,
+    before TEXT NOT NULL,
+    after TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    FOREIGN KEY(manga_id) REFERENCES mangas (_id)
+    ON DELETE CASCADE
+);
+
+CREATE INDEX merge_receipt_title ON merge_receipt(manga_id, at);
+
+-- Work for after the commit, in the same transaction as the change that needs it.
+CREATE TABLE merge_outbox(
+    _id INTEGER NOT NULL PRIMARY KEY,
+    manga_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    done INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY(manga_id) REFERENCES mangas (_id)
+    ON DELETE CASCADE
+);
+
+CREATE INDEX merge_outbox_open ON merge_outbox(done) WHERE done = 0;
+
+-- The old merged title's id by its key.
+parentIdByKey:
+SELECT _id FROM mangas WHERE source = :source AND url = :url ORDER BY _id LIMIT 1;
+
+parents:
+SELECT _id, url FROM mangas WHERE source = :source ORDER BY _id;
+
+-- Old merged titles the reader sees in the library.
+parentsInLibrary:
+SELECT parent._id FROM mangas AS parent
+WHERE parent.source = :source AND (
+    parent.favorite = 1
+    OR EXISTS (SELECT 1 FROM merged AS ref JOIN mangas AS part ON part._id = ref.manga_id WHERE ref.merge_id = parent._id AND part.favorite = 1)
+);
+
+-- The listings a merged title names, that are here.
+partIdsOf:
+SELECT manga_id FROM merged WHERE merge_id = :mergeId AND manga_id IS NOT NULL ORDER BY manga_id;
+
+mergedEdgesOf:
+SELECT manga_id, manga_source, manga_url FROM merged WHERE merge_id = :mergeId ORDER BY _id;
+
+-- Whether another merged title names one of these listings.
+countOtherMerges:
+SELECT COUNT(*) FROM merged WHERE merge_id != :parentId AND manga_id IN :mangaIds;
+
+countOtherMergesByKey:
+SELECT COUNT(*) FROM merged WHERE merge_id != :parentId AND manga_source = :source AND manga_url = :url;
+
+-- A title that was converted, if it was.
+journal:
+SELECT * FROM merge_journal WHERE manga_id = :mangaId;
+
+convertedOwnerIds:
+SELECT manga_id FROM merge_journal ORDER BY manga_id;
+
+deleteJournal:
+DELETE FROM merge_journal WHERE manga_id = :mangaId;
+
+insertJournal:
+INSERT INTO merge_journal(manga_id, state, stage, generation, plan_version, legacy, title, created_at)
+VALUES (:mangaId, :state, :stage, :generation, :planVersion, :legacy, :title, :createdAt);
+
+updateJournalTitle:
+UPDATE merge_journal SET title = :title WHERE manga_id = :mangaId;
+
+insertReceipt:
+INSERT INTO merge_receipt(manga_id, kind, stage, backup, db_generation, before, after, at)
+VALUES (:mangaId, :kind, :stage, :backup, :dbGeneration, :before, :after, :at);
+
+insertOutbox:
+INSERT INTO merge_outbox(manga_id, kind, payload)
+VALUES (:mangaId, :kind, :payload);
+
+outboxOf:
+SELECT _id, kind, payload FROM merge_outbox WHERE manga_id = :mangaId AND done = 0 ORDER BY _id;
+
+finishOutbox:
+UPDATE merge_outbox SET done = 1 WHERE _id = :id;
+
+deleteOutbox:
+DELETE FROM merge_outbox WHERE manga_id = :mangaId;
+
+openOutbox:
+SELECT _id, manga_id, kind, payload FROM merge_outbox WHERE done = 0 ORDER BY _id;
+
+-- Other rows that hang on a manga row, for the way back and the check.
+tracksRawOf:
+SELECT manga_id, sync_id, remote_id, library_id, title, last_chapter_read, total_chapters, status, score, remote_url,
+       start_date, finish_date, private
+FROM manga_sync WHERE manga_id IN :mangaIds ORDER BY _id;
+
+tracksWithIdOf:
+SELECT _id, sync_id, remote_id, library_id, title, last_chapter_read, total_chapters, status, score, remote_url,
+       start_date, finish_date, private AS is_private
+FROM manga_sync WHERE manga_id = :mangaId ORDER BY _id;
+
+updateTrackRow:
+UPDATE manga_sync SET remote_id = :remoteId, library_id = :libraryId, title = :title,
+    last_chapter_read = :lastChapterRead, total_chapters = :totalChapters, status = :status, score = :score,
+    remote_url = :remoteUrl, start_date = :startDate, finish_date = :finishDate, private = :private
+WHERE _id = :id;
+
+insertTrackRow:
+INSERT INTO manga_sync(manga_id, sync_id, remote_id, library_id, title, last_chapter_read, total_chapters, status, score,
+                       remote_url, start_date, finish_date, private)
+VALUES (:mangaId, :syncId, :remoteId, :libraryId, :title, :lastChapterRead, :totalChapters, :status, :score, :remoteUrl,
+        :startDate, :finishDate, :private);
+
+deleteTracksOf:
+DELETE FROM manga_sync WHERE manga_id IN :mangaIds;
+
+categoryLinksOf:
+SELECT manga_id, category_id FROM mangas_categories WHERE manga_id IN :mangaIds ORDER BY _id;
+
+deleteCategoryLinksOf:
+DELETE FROM mangas_categories WHERE manga_id IN :mangaIds;
+
+insertCategoryLink:
+INSERT INTO mangas_categories(manga_id, category_id) VALUES (:mangaId, :categoryId);
+
+allCategoryIds:
+SELECT _id FROM categories;
+
+excludedScanlatorsRawOf:
+SELECT manga_id, scanlator FROM excluded_scanlators WHERE manga_id IN :mangaIds ORDER BY manga_id, scanlator;
+
+deleteExcludedScanlatorsOf:
+DELETE FROM excluded_scanlators WHERE manga_id IN :mangaIds;
+
+insertExcludedScanlator:
+INSERT INTO excluded_scanlators(manga_id, scanlator) VALUES (:mangaId, :scanlator);
+
+-- The manga row, with every column.
+insertMangaRow:
+INSERT INTO mangas(source, url, artist, author, description, genre, title, status, thumbnail_url, favorite,
+                   last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added,
+                   filtered_scanlators, update_strategy, calculate_interval, last_modified_at, favorite_modified_at,
+                   version, is_syncing, notes, memo)
+VALUES (:source, :url, :artist, :author, :description, :genre, :title, :status, :thumbnailUrl, :favorite,
+        :lastUpdate, :nextUpdate, :initialized, :viewer, :chapterFlags, :coverLastModified, :dateAdded,
+        :filteredScanlators, :updateStrategy, :calculateInterval, :lastModifiedAt, :favoriteModifiedAt,
+        :version, :isSyncing, :notes, :memo);
+
+-- With the id the row had before.
+insertMangaRowWithId:
+INSERT INTO mangas(_id, source, url, artist, author, description, genre, title, status, thumbnail_url, favorite,
+                   last_update, next_update, initialized, viewer, chapter_flags, cover_last_modified, date_added,
+                   filtered_scanlators, update_strategy, calculate_interval, last_modified_at, favorite_modified_at,
+                   version, is_syncing, notes, memo)
+VALUES (:id, :source, :url, :artist, :author, :description, :genre, :title, :status, :thumbnailUrl, :favorite,
+        :lastUpdate, :nextUpdate, :initialized, :viewer, :chapterFlags, :coverLastModified, :dateAdded,
+        :filteredScanlators, :updateStrategy, :calculateInterval, :lastModifiedAt, :favoriteModifiedAt,
+        :version, :isSyncing, :notes, :memo);
+
+lastRowId:
+SELECT last_insert_rowid();
+
+updateMangaRow:
+UPDATE mangas SET source = :source, url = :url, artist = :artist, author = :author, description = :description,
+    genre = :genre, title = :title, status = :status, thumbnail_url = :thumbnailUrl, favorite = :favorite,
+    last_update = :lastUpdate, next_update = :nextUpdate, initialized = :initialized, viewer = :viewer,
+    chapter_flags = :chapterFlags, cover_last_modified = :coverLastModified, date_added = :dateAdded,
+    filtered_scanlators = :filteredScanlators, update_strategy = :updateStrategy,
+    calculate_interval = :calculateInterval, last_modified_at = :lastModifiedAt,
+    favorite_modified_at = :favoriteModifiedAt, version = :version, is_syncing = :isSyncing, notes = :notes, memo = :memo
+WHERE _id = :id;
+
+mangaRow:
+SELECT * FROM mangas WHERE _id = :mangaId;
+
+-- What a sync or a restored file says about a title that is converted already.
+updateMangaState:
+UPDATE mangas SET favorite = :favorite, favorite_modified_at = :favoriteModifiedAt, viewer = :viewer,
+    chapter_flags = :chapterFlags, date_added = :dateAdded, notes = :notes, last_modified_at = :lastModifiedAt,
+    version = :version
+WHERE _id = :id;
+
+mangasByIds:
+SELECT * FROM mangas WHERE _id IN :mangaIds ORDER BY _id;
+
+mangaIdByKey:
+SELECT _id FROM mangas WHERE source = :source AND url = :url ORDER BY _id LIMIT 1;
+
+setMangaSyncing:
+UPDATE mangas SET is_syncing = :isSyncing WHERE _id = :mangaId;
+
+mergedRowsOfMerge:
+SELECT info_manga, get_chapter_updates, chapter_sort_mode, chapter_priority, download_chapters, merge_id, merge_url,
+       manga_id, manga_url, manga_source
+FROM merged WHERE merge_id IN :mangaIds OR manga_id IN :mangaIds ORDER BY _id;
+
+deleteMergedRowsOfMerge:
+DELETE FROM merged WHERE merge_id IN :mangaIds OR manga_id IN :mangaIds;
+
+insertMergedRow:
+INSERT INTO merged(info_manga, get_chapter_updates, chapter_sort_mode, chapter_priority, download_chapters, merge_id,
+                   merge_url, manga_id, manga_url, manga_source)
+VALUES (:infoManga, :getChapterUpdates, :chapterSortMode, :chapterPriority, :downloadChapters, :mergeId, :mergeUrl,
+        :mangaId, :mangaUrl, :mangaSource);
+
+searchMetadataOf:
+SELECT manga_id, uploader, extra, indexed_extra, extra_version FROM search_metadata WHERE manga_id IN :mangaIds ORDER BY manga_id;
+
+deleteSearchMetadataOf:
+DELETE FROM search_metadata WHERE manga_id IN :mangaIds;
+
+insertSearchMetadata:
+INSERT INTO search_metadata(manga_id, uploader, extra, indexed_extra, extra_version)
+VALUES (:mangaId, :uploader, :extra, :indexedExtra, :extraVersion);
+
+searchTagsOf:
+SELECT manga_id, namespace, name, type FROM search_tags WHERE manga_id IN :mangaIds ORDER BY _id;
+
+deleteSearchTagsOf:
+DELETE FROM search_tags WHERE manga_id IN :mangaIds;
+
+insertSearchTag:
+INSERT INTO search_tags(manga_id, namespace, name, type) VALUES (:mangaId, :namespace, :name, :type);
+
+searchTitlesOf:
+SELECT manga_id, title, type FROM search_titles WHERE manga_id IN :mangaIds ORDER BY _id;
+
+deleteSearchTitlesOf:
+DELETE FROM search_titles WHERE manga_id IN :mangaIds;
+
+insertSearchTitle:
+INSERT INTO search_titles(manga_id, title, type) VALUES (:mangaId, :title, :type);
+
+deleteMangaRows:
+DELETE FROM mangas WHERE _id IN :mangaIds;
+
+-- Chapters: ids never change here.
+chaptersOf:
+SELECT _id, url, is_syncing FROM chapters WHERE manga_id = :mangaId ORDER BY _id;
+
+moveChapter:
+UPDATE chapters SET manga_id = :mangaId, origin_id = :originId WHERE _id = :chapterId;
+
+insertChapterRow:
+INSERT INTO chapters(manga_id, origin_id, url, name, scanlator, read, bookmark, last_page_read, chapter_number,
+                     source_order, date_fetch, date_upload, last_modified_at, version, is_syncing, memo)
+VALUES (:mangaId, :originId, :url, :name, :scanlator, :read, :bookmark, :lastPageRead, :chapterNumber,
+        :sourceOrder, :dateFetch, :dateUpload, :lastModifiedAt, :version, :isSyncing, :memo);
+
+updateChapterRow:
+UPDATE chapters SET manga_id = :mangaId, origin_id = :originId, name = :name, scanlator = :scanlator, read = :read,
+    bookmark = :bookmark, last_page_read = :lastPageRead, chapter_number = :chapterNumber, source_order = :sourceOrder,
+    date_fetch = :dateFetch, date_upload = :dateUpload, last_modified_at = :lastModifiedAt, version = :version,
+    memo = :memo
+WHERE _id = :id;
+
+setChaptersSyncing:
+UPDATE chapters SET is_syncing = :isSyncing WHERE manga_id = :mangaId;
+
+setChapterSyncing:
+UPDATE chapters SET is_syncing = :isSyncing WHERE _id = :chapterId;
+
+chapterByOrigin:
+SELECT _id, name, scanlator, read, bookmark, last_page_read, chapter_number, source_order, date_fetch, date_upload,
+       last_modified_at, version, memo
+FROM chapters WHERE origin_id = :originId AND url = :url;
+
+chapterRows:
+SELECT _id, origin_id, url, name, scanlator, read, bookmark, last_page_read, chapter_number, source_order, date_fetch,
+       date_upload, last_modified_at, version, is_syncing, memo
+FROM chapters WHERE manga_id = :mangaId ORDER BY _id;
+
+-- Reading: the larger value of each column, never a sum (R6, the plan's step 5).
+upsertHistoryMax:
+INSERT INTO history(chapter_id, last_read, time_read)
+VALUES (:chapterId, :lastRead, :timeRead)
+ON CONFLICT(chapter_id) DO UPDATE SET
+    last_read = MAX(IFNULL(history.last_read, 0), IFNULL(excluded.last_read, 0)),
+    time_read = MAX(history.time_read, excluded.time_read);
+
+historyOfChapters:
+SELECT chapter_id, CAST(last_read AS INTEGER) AS last_read, time_read FROM history WHERE chapter_id IN :chapterIds ORDER BY chapter_id;
+
+historyOfManga:
+SELECT H.chapter_id, CAST(H.last_read AS INTEGER) AS last_read, H.time_read
+FROM history H
+JOIN chapters C ON C._id = H.chapter_id
+WHERE C.manga_id = :mangaId
+ORDER BY H.chapter_id;
+
+pageTotalsOfChapters:
+SELECT chapter_id, total_pages FROM tsuzuki_page_totals WHERE chapter_id IN :chapterIds ORDER BY chapter_id;
+
+-- Origins.
+insertOrigin:
+INSERT INTO merge_origin(_id, manga_id, source, url, role, title, legacy_manga_id, source_dir, title_dir, priority,
+                         `update`, download, last_fetch)
+VALUES ((SELECT IFNULL(MAX(_id), 0) + 1 FROM merge_origin), :mangaId, :source, :url, :role, :title, :legacyMangaId,
+        :sourceDir, :titleDir, :priority, :update, :download, :lastFetch);
+
+originsOf:
+SELECT * FROM merge_origin WHERE manga_id = :mangaId ORDER BY _id;
+
+originByKey:
+SELECT * FROM merge_origin WHERE manga_id = :mangaId AND source = :source AND url = :url ORDER BY _id LIMIT 1;
+
+liveOriginByKey:
+SELECT * FROM merge_origin WHERE source = :source AND url = :url AND role != 'detached' ORDER BY _id LIMIT 1;
+
+deleteOriginsOf:
+DELETE FROM merge_origin WHERE manga_id = :mangaId;
+
+clearOriginLegacyIds:
+UPDATE merge_origin SET legacy_manga_id = NULL WHERE legacy_manga_id IN :mangaIds;
+
+-- Parked tracker records.
+insertParkedTracker:
+INSERT INTO merge_tracker_parked(_id, origin_id, sync_id, active, record)
+VALUES ((SELECT IFNULL(MAX(_id), 0) + 1 FROM merge_tracker_parked), :originId, :syncId, :active, :record);
+
+deleteParkedTrackersOf:
+DELETE FROM merge_tracker_parked WHERE origin_id IN (SELECT _id FROM merge_origin WHERE manga_id = :mangaId);
+
+parkedTrackersOf:
+SELECT origin_id, sync_id, active, record FROM merge_tracker_parked
+WHERE origin_id IN (SELECT _id FROM merge_origin WHERE manga_id = :mangaId) ORDER BY _id;
+
+insertConflict:
+INSERT INTO merge_conflict(manga_id, origin_id, field, kept, lost)
+VALUES (:mangaId, :originId, :field, :kept, :lost);
+
+conflictsOf:
+SELECT origin_id, field, kept, lost FROM merge_conflict WHERE manga_id = :mangaId ORDER BY _id;
+
+upsertRecovery:
+INSERT INTO merge_recovery(manga_id, url, chapters, history) VALUES (:mangaId, :url, :chapters, :history)
+ON CONFLICT(manga_id, url) DO UPDATE SET chapters = excluded.chapters, history = excluded.history;
+
+deleteRecoveryOf:
+DELETE FROM merge_recovery WHERE manga_id = :mangaId;
+
+recoveryOf:
+SELECT url, chapters, history FROM merge_recovery WHERE manga_id = :mangaId ORDER BY url;
+
+-- Aliases.
+upsertAlias:
+INSERT INTO merge_alias(source, url, manga_id, origin_id, legacy_manga_id, state, generation)
+VALUES (:source, :url, :mangaId, :originId, :legacyMangaId, :state, :generation)
+ON CONFLICT(source, url) DO UPDATE SET manga_id = excluded.manga_id, origin_id = excluded.origin_id,
+    legacy_manga_id = excluded.legacy_manga_id, state = excluded.state, generation = excluded.generation;
+
+deleteAliasesOf:
+DELETE FROM merge_alias WHERE manga_id = :mangaId AND state = 'attached';
+
+aliasesOf:
+SELECT * FROM merge_alias WHERE manga_id = :mangaId ORDER BY source, url;
+
+alias:
+SELECT * FROM merge_alias WHERE source = :source AND url = :url;
+
+ownerAliases:
+SELECT A.url AS parent_url, M.source AS owner_source, M.url AS owner_url
+FROM merge_alias A
+JOIN mangas M ON M._id = A.manga_id
+WHERE A.source = :mergedSource AND A.state IN ('owner', 'attached') AND M.source != :mergedSource;
+
+aliasByLegacyId:
+SELECT * FROM merge_alias WHERE legacy_manga_id = :legacyMangaId;
+
+clearAliasLegacyIds:
+UPDATE merge_alias SET legacy_manga_id = NULL WHERE legacy_manga_id IN :mangaIds;
+
+chapterCountByManga:
+SELECT manga_id, COUNT(*) FROM chapters WHERE manga_id IN :mangaIds GROUP BY manga_id;
+
+-- The check at the end: nothing may break a foreign key.
+foreignKeyViolations:
+PRAGMA foreign_key_check;

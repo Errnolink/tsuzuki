@@ -17,6 +17,8 @@ dependencies {
     implementation(projects.core.common)
     implementation(projects.domain)
     implementation(projects.presentationCore)
+    // Tsuzuki: the new chapter widget asks a title for its source
+    implementation(projects.sourceApi)
     api(projects.i18n)
 
     implementation(compose.glance)

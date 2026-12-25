@@ -9,7 +9,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.BitmapFactory
 import android.os.Build
-import android.os.Looper
 import android.util.Log
 import android.webkit.WebView
 import androidx.core.content.ContextCompat
@@ -24,6 +23,7 @@ import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.disk.directory
 import coil3.memory.MemoryCache
+import coil3.memoryCacheMaxSizePercentWhileInBackground
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.allowRgb565
 import coil3.request.crossfade
@@ -37,14 +37,23 @@ import com.elvishew.xlog.printer.file.backup.NeverBackupStrategy
 import com.elvishew.xlog.printer.file.naming.DateFileNameGenerator
 import dev.mihon.injekt.patchInjekt
 import dev.errnolink.tsuzuki.data.DbNullRepair
+import dev.errnolink.tsuzuki.data.merge.store.MergeStore
+import dev.errnolink.tsuzuki.data.merge.store.MergeStoreSwitch
 import dev.errnolink.tsuzuki.data.library.PageTotals
+import dev.errnolink.tsuzuki.ehentai.EhThumbnailFetcher
+import dev.errnolink.tsuzuki.ehentai.EhThumbnailKeyer
 import dev.errnolink.tsuzuki.mangadex.TrackingSyncJob
+import dev.errnolink.tsuzuki.network.StoredCoverRepair
+import dev.errnolink.tsuzuki.network.forPictures
 import dev.errnolink.tsuzuki.reader.engine.decode.MaxBitmapBytesDecoderFactory
+import dev.errnolink.tsuzuki.reader.engine.decode.OneDecodePerPage
 import dev.errnolink.tsuzuki.reader.engine.decode.ReaderPageFetcher
 import dev.errnolink.tsuzuki.reader.engine.decode.ReaderPageSplitFetcher
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderPageKeyer
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderPageSplitKeyer
 import dev.errnolink.tsuzuki.sync.ExtensionSync
+import dev.errnolink.tsuzuki.system.ExitHistory
+import dev.errnolink.tsuzuki.system.PictureMemory
 import dev.errnolink.tsuzuki.update.AppUpdateJob
 import eu.kanade.domain.DomainModule
 import eu.kanade.domain.KMKDomainModule
@@ -84,6 +93,7 @@ import exh.log.xLogD
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.CancellationException
 import logcat.AndroidLogcatLogger
 import logcat.LogPriority
 import logcat.LogcatLogger
@@ -190,6 +200,7 @@ class App :
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)
         ProcessLifecycleOwner.get().lifecycle.addObserver(dev.errnolink.tsuzuki.sync.HubLiveSync(this))
+        PictureMemory.start(this)
 
         // Show notification to disable Incognito Mode when it's enabled
         basePreferences.incognitoMode().changes()
@@ -239,6 +250,10 @@ class App :
             dev.errnolink.tsuzuki.mangadex.warmUpMangaDexHeroStatsCache()
         }
 
+        // Not in the migrator: that skips an update with the same version code. Before WorkManager,
+        // so a sync job that starts with the process already sees the values.
+        Injekt.get<SyncPreferences>().keepExtensionSyncOnUpgrade()
+
         dev.errnolink.tsuzuki.perf.PerfTimelineTracer.measureStage("WorkManager init") {
             WorkManager.getInstance(this)
         }
@@ -248,9 +263,11 @@ class App :
         dev.errnolink.tsuzuki.perf.PerfTimelineTracer.markStage("Background startup tasks launched")
         scope.launchIO {
             setupExhLogging()
+            ExitHistory(this@App, Injekt.get()).record()
             dev.errnolink.tsuzuki.perf.PerfTimelineTracer.measureStage("Migrator.await (background)") {
                 Migrator.await()
             }
+            dev.errnolink.tsuzuki.work.BatteryRule.renewOldWork(this@App)
             dev.errnolink.tsuzuki.perf.PerfTimelineTracer.measureStage("DB null repair") {
                 DbNullRepair(Injekt.get(), Injekt.get()).run()
             }
@@ -263,6 +280,16 @@ class App :
                     legacyPagesPref.delete()
                 }
             }
+            // Covers and own texts of a merged title whose update was cut off right after its rows were written.
+            if (MergeStoreSwitch.ENABLED) {
+                try {
+                    MergeStore().finishOpenWork()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logcat(LogPriority.ERROR, e) { "Open work of merged titles waits for the next start" }
+                }
+            }
             dev.errnolink.tsuzuki.perf.PerfTimelineTracer.measureStage("Neko merge reconcile") {
                 val summary = dev.errnolink.tsuzuki.mangadex.backup.NekoMergeReconciler.reconcileOnce()
                 if (summary.touchedTitles > 0) {
@@ -270,9 +297,10 @@ class App :
                 }
             }
             dev.errnolink.tsuzuki.perf.PerfTimelineTracer.measureStage("ExtensionSync onAppStart") {
-                ExtensionSync.launchOnAppStart()
+                ExtensionSync.launchReconcile()
             }
             dev.errnolink.tsuzuki.mangadex.AutoTrackStartup.observeTrackerSignIns(this@App, scope)
+            dev.errnolink.tsuzuki.data.SmartUpdatePlanner.observe(this@App, scope)
             dev.errnolink.tsuzuki.perf.PerfTimelineTracer.measureStage("AppUpdateJob onAppStart") {
                 AppUpdateJob.setupDailyTask(this@App)
                 AppUpdateJob.checkOnAppStart(this@App)
@@ -281,11 +309,12 @@ class App :
                 TrackingSyncJob.ensureScheduled(this@App)
             }
             WidgetManager(Injekt.get(), Injekt.get()).apply { init(scope) }
+            dev.errnolink.tsuzuki.widget.NewChapterWidgetManager(this@App).start(scope)
             val syncPreferences: SyncPreferences = Injekt.get()
             val syncTriggerOpt = syncPreferences.getSyncTriggerOptions()
             if (syncPreferences.isSyncEnabled()) {
                 SyncDataJob.setupTask(this@App)
-                if (syncTriggerOpt.syncOnAppStart) {
+                if (!syncPreferences.isPairedHub() && syncTriggerOpt.syncOnAppStart) {
                     SyncDataJob.startNow(this@App, delaySeconds = SyncDataJob.OPEN_DELAY_SECONDS)
                 }
             }
@@ -319,8 +348,10 @@ class App :
     override fun newImageLoader(context: Context): ImageLoader {
         return ImageLoader.Builder(this).apply {
             eventListenerFactory(dev.errnolink.tsuzuki.perf.PerfTimelineTracer.coilEventListenerFactory)
-            val callFactoryLazy = lazy { Injekt.get<NetworkHelper>().client }
+            val callFactoryLazy = lazy { Injekt.get<NetworkHelper>().client.forPictures() }
             components {
+                add(StoredCoverRepair { SingletonImageLoader.get(this@App).diskCache })
+                add(OneDecodePerPage())
                 // NetworkFetcher.Factory
                 add(OkHttpNetworkFetcherFactory(callFactoryLazy::value))
                 // Decoder.Factory
@@ -332,9 +363,11 @@ class App :
                 add(BufferedSourceFetcher.Factory())
                 add(MangaCoverFetcher.MangaCoverFactory(callFactoryLazy))
                 add(MangaCoverFetcher.MangaFactory(callFactoryLazy))
+                add(EhThumbnailFetcher.Factory())
                 // Keyer
                 add(MangaCoverKeyer())
                 add(MangaKeyer())
+                add(EhThumbnailKeyer())
                 add(ReaderPageKeyer())
                 add(ReaderPageSplitKeyer())
             }
@@ -359,6 +392,7 @@ class App :
                     .maxSizePercent(context, 0.40)
                     .build(),
             )
+            memoryCacheMaxSizePercentWhileInBackground(PictureMemory.BACKGROUND_SHARE)
 
             crossfade((300 * this@App.animatorDurationScale).toInt())
             allowRgb565(DeviceUtil.isLowRamDevice(this@App))
@@ -380,7 +414,7 @@ class App :
             Migrator.await()
             val syncPreferences: SyncPreferences = Injekt.get()
             val syncTriggerOpt = syncPreferences.getSyncTriggerOptions()
-            if (syncPreferences.isSyncEnabled() && syncTriggerOpt.syncOnAppResume) {
+            if (syncPreferences.isSyncEnabled() && !syncPreferences.isPairedHub() && syncTriggerOpt.syncOnAppResume) {
                 SyncDataJob.startNow(this@App, delaySeconds = SyncDataJob.OPEN_DELAY_SECONDS)
             }
         }
@@ -397,17 +431,8 @@ class App :
     override fun getPackageName(): String {
         try {
             // Override the value passed as X-Requested-With in WebView requests
-            val stackTrace = Looper.getMainLooper().thread.stackTrace
-            // KMK -->
-            val chromiumClasses = setOf("org.chromium.base.buildinfo", "org.chromium.base.apkinfo")
-            val chromiumMethods = setOf("getall", "getpackagename", "<init>")
-            // KMK <--
-            val isChromiumCall = stackTrace.any { trace ->
-                trace.className.lowercase() in chromiumClasses &&
-                    trace.methodName.lowercase() in chromiumMethods
-            }
-
-            if (isChromiumCall) return WebViewUtil.spoofedPackageName(applicationContext)
+            // Tsuzuki: only the nearest callers on the asking thread, not the main thread's whole stack
+            if (dev.errnolink.tsuzuki.perf.ChromiumCaller.isAsking()) return WebViewUtil.spoofedPackageName(applicationContext)
         } catch (_: Exception) {
         }
 

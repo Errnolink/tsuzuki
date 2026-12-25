@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media.Animation;
+using Tsuzuki.App.Controls;
 using Tsuzuki.App.Design;
 using Tsuzuki.App.Navigation;
 using Tsuzuki.Core.Extensions;
@@ -17,18 +18,18 @@ public sealed partial class ExtensionsPage : TzPage, ITzPage
         """<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><Grid MinHeight="64" /></DataTemplate>""");
 
     private readonly ListView list;
-    private readonly StackPanel storesPanel = new() { Spacing = 4 };
-    private readonly StackPanel syncedPanel = new() { Spacing = 4 };
-    private readonly TextBox storeInput = new() { PlaceholderText = "Paste an extension store link", MinWidth = 360 };
-    private readonly Button addStore = new() { Content = "Add store", MinWidth = 96 };
+    private readonly StackPanel storesPanel = new() { Spacing = Tz.Space.XSmall };
+    private readonly StackPanel syncedPanel = new() { Spacing = Tz.Space.XSmall };
+    private readonly TextBox storeInput = new() { PlaceholderText = "Paste an extension store link", MinWidth = Tz.Measure.Panel };
+    private readonly Button addStore = ControlSize.List(new Button { Content = "Add store" });
     private readonly TextBlock storeError = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
     private readonly TextBlock runtimeNote = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly TextBox search = new() { PlaceholderText = "Search extensions", Width = 260 };
-    private readonly ComboBox language = new() { MinWidth = 170 };
-    private readonly ComboBox show = new() { ItemsSource = new[] { "All", "Installed", "Updates" }, SelectedIndex = 0, MinWidth = 130 };
+    private readonly TextBox search = new() { PlaceholderText = "Search extensions", Width = Tz.Measure.Menu };
+    private readonly ComboBox language = ControlSize.Row(new ComboBox());
+    private readonly ComboBox show = ControlSize.List(new ComboBox { ItemsSource = new[] { "All", "Installed", "Updates" }, SelectedIndex = 0 });
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly ProgressRing loading = new() { IsActive = false, Width = 20, Height = 20 };
-    private readonly StackPanel filters = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+    private readonly ProgressRing loading = new() { IsActive = false, Width = Tz.Size.Badge, Height = Tz.Size.Badge };
+    private readonly StackPanel filters = new() { Orientation = Orientation.Horizontal, Spacing = Tz.Space.Small };
     private readonly DispatcherTimer searchTimer = new();
     private readonly Dictionary<string, string> busy = [];
     private readonly Dictionary<string, Row> bound = [];
@@ -44,20 +45,23 @@ public sealed partial class ExtensionsPage : TzPage, ITzPage
             SelectionMode = ListViewSelectionMode.None,
             ItemTemplate = RowTemplate,
             ItemContainerTransitions = new TransitionCollection(),
-            Padding = new Thickness(36, 28, 36, 56),
+            Padding = new Thickness(Tz.Space.PageRegular, Tz.Space.Section, Tz.Space.PageRegular, Tz.Space.ListEnd),
             Header = BuildHeader(),
         };
+        App.MainWindow.Shell.ContentClassChanged += (_, _) => ApplyWidthClass();
+        Loaded += (_, _) => ApplyWidthClass();
+        ApplyWidthClass();
         var itemStyle = new Style(typeof(ListViewItem));
         itemStyle.Setters.Add(new Setter(ListViewItem.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
         itemStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
-        itemStyle.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(0, 0, 0, 4)));
+        itemStyle.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(0, 0, 0, Tz.Space.XSmall)));
         itemStyle.Setters.Add(new Setter(Control.IsTabStopProperty, false));
         list.ItemContainerStyle = itemStyle;
         list.ContainerContentChanging += OnContainerChanging;
         AutomationProperties.SetName(list, "Extensions");
         Content = list;
 
-        addStore.Style = Res<Style>("AccentButtonStyle");
+        addStore.Style = Res<Style>("TzAccentButton");
         addStore.Click += (_, _) => _ = Log.Guard("extensions-add-store", AddStoreAsync);
         storeInput.KeyDown += (_, e) =>
         {
@@ -87,27 +91,34 @@ public sealed partial class ExtensionsPage : TzPage, ITzPage
 
     private static T Res<T>(string key) => (T)Application.Current.Resources[key];
 
+    private void ApplyWidthClass()
+    {
+        var shell = App.MainWindow.Shell;
+        var pad = Tz.Space.Page(shell.ContentClass);
+        list.Padding = new Thickness(pad, Tz.Space.PageTop, pad, Tz.Space.ListEnd);
+    }
+
     private UIElement BuildHeader()
     {
-        var header = new StackPanel { Spacing = 24, Margin = new Thickness(0, 0, 0, 16), MaxWidth = 1080, HorizontalAlignment = HorizontalAlignment.Stretch };
-        titleBlock.Children.Add(new TextBlock { Text = "Extensions", Style = Res<Style>("TzLargeTitle"), Margin = new Thickness(0, 2, 0, 0) });
+        var header = new StackPanel { Spacing = Tz.Space.Section, Margin = new Thickness(0, 0, 0, Tz.Space.Large), HorizontalAlignment = HorizontalAlignment.Stretch };
+        titleBlock.Children.Add(new TextBlock { Text = "Extensions", Style = Res<Style>("TzLargeTitle") });
         titleBlock.Children.Add(new TextBlock
         {
             Text = "Install Mihon extensions to read more sources on this PC. Tsuzuki's own MangaDex and Weeb Central sources always take precedence.",
             Style = Res<Style>("TzSecondary"),
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 6, 0, 0),
+            Margin = new Thickness(0, Tz.Space.Compact, 0, 0),
         });
         header.Children.Add(titleBlock);
 
-        var add = new Grid { ColumnSpacing = 8 };
+        var add = new Grid { ColumnSpacing = Tz.Space.Small };
         add.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         add.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         add.Children.Add(storeInput);
         Grid.SetColumn(addStore, 1);
         add.Children.Add(addStore);
         AutomationProperties.SetName(storeInput, "Extension store link");
-        var stores = new StackPanel { Spacing = 8 };
+        var stores = new StackPanel { Spacing = Tz.Space.Small };
         stores.Children.Add(new TextBlock { Text = "Stores", Style = Res<Style>("TzBodyStrong") });
         stores.Children.Add(storesPanel);
         stores.Children.Add(add);
@@ -120,14 +131,14 @@ public sealed partial class ExtensionsPage : TzPage, ITzPage
         AutomationProperties.SetName(search, "Search extensions");
         AutomationProperties.SetName(language, "Language");
         AutomationProperties.SetName(show, "Show");
-        var refresh = new Button { Content = "Refresh" };
+        var refresh = ControlSize.List(new Button { Content = "Refresh" });
         refresh.Click += (_, _) => _ = Log.Guard("extensions-refresh", () => LoadAsync(refresh: true));
         filters.Children.Add(search);
         filters.Children.Add(language);
         filters.Children.Add(show);
         filters.Children.Add(refresh);
         filters.Children.Add(loading);
-        var catalogHeader = new StackPanel { Spacing = 8 };
+        var catalogHeader = new StackPanel { Spacing = Tz.Space.Small };
         catalogHeader.Children.Add(filters);
         status.Style = Res<Style>("TzCaption");
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
@@ -194,7 +205,7 @@ public sealed partial class ExtensionsPage : TzPage, ITzPage
             {
                 catalog = [];
                 status.Text = synced.Count > 0
-                    ? "Add a store to see its extensions. Your phone's stores are listed above."
+                    ? "Add a store to see its extensions. Stores from your library are listed above."
                     : "Add a store to see its extensions. Paste its link above.";
                 Show();
                 return;
@@ -230,14 +241,14 @@ public sealed partial class ExtensionsPage : TzPage, ITzPage
         storesPanel.Children.Clear();
         foreach (var store in manager.Stores)
         {
-            var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(16, 10, 12, 10), CornerRadius = new CornerRadius(6), Background = Theme.Brush("TzCardBackground") };
+            var row = new Grid { ColumnSpacing = Tz.Space.Medium, Padding = new Thickness(Tz.Space.Large, Tz.Space.Small, Tz.Space.Medium, Tz.Space.Small), CornerRadius = Design.Tz.Radius("TzCardRadius"), Background = Theme.Brush("TzCardBackground") };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var text = new StackPanel();
             text.Children.Add(new TextBlock { Text = store.Name, Style = Res<Style>("TzBodyStrong") });
             text.Children.Add(new TextBlock { Text = store.IndexUrl, Style = Res<Style>("TzCaption"), IsTextSelectionEnabled = true, TextTrimming = TextTrimming.CharacterEllipsis });
             row.Children.Add(text);
-            var remove = new Button { Content = "Remove" };
+            var remove = ControlSize.List(new Button { Content = "Remove" });
             AutomationProperties.SetName(remove, $"Remove {store.Name}");
             remove.Click += (_, _) => manager.RemoveStore(store.IndexUrl);
             Grid.SetColumn(remove, 1);
@@ -255,10 +266,10 @@ public sealed partial class ExtensionsPage : TzPage, ITzPage
         syncedPanel.Children.Clear();
         foreach (var store in synced)
         {
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            row.Children.Add(new TextBlock { Text = $"From your phone: {store.Name}", VerticalAlignment = VerticalAlignment.Center, Style = Res<Style>("TzSecondary") });
-            var add = new Button { Content = "Add" };
-            AutomationProperties.SetName(add, $"Add {store.Name} from your phone");
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tz.Space.Small };
+            row.Children.Add(new TextBlock { Text = $"From your library: {store.Name}", VerticalAlignment = VerticalAlignment.Center, Style = Res<Style>("TzSecondary") });
+            var add = ControlSize.List(new Button { Content = "Add" });
+            AutomationProperties.SetName(add, $"Add {store.Name} from your library");
             add.Click += (_, _) =>
             {
                 storeInput.Text = store.IndexUrl;
@@ -305,7 +316,7 @@ public sealed partial class ExtensionsPage : TzPage, ITzPage
         language.SelectedIndex = Math.Max(0, labels.IndexOf(preferred));
     }
 
-    private static string LanguageName(string code)
+    internal static string LanguageName(string code)
     {
         if (code is "all" or "")
         {
@@ -350,7 +361,7 @@ public sealed partial class ExtensionsPage : TzPage, ITzPage
         {
             var installed = catalog.Count(c => c.Installed is not null);
             var updates = catalog.Count(c => c.HasUpdate);
-            status.Text = $"{visible.Count} of {catalog.Count} extensions · {installed} installed" + (updates > 0 ? $" · {updates} with updates" : string.Empty);
+            status.Text = $"{visible.Count} of {catalog.Count} extensions, {installed} installed" + (updates > 0 ? $", {updates} with updates" : string.Empty);
         }
     }
 
@@ -405,7 +416,7 @@ public sealed partial class ExtensionsPage : TzPage, ITzPage
         }
         SetBusy(entry, "Starting…");
         var progress = new Progress<RuntimeProgress>(p => SetBusy(entry,
-            p.Total > 0 ? $"{p.Step} · {p.Done * 100 / p.Total}%" : p.Step + "…"));
+            p.Total > 0 ? $"{p.Step}, {p.Done * 100 / p.Total}%" : p.Step + "…"));
         try
         {
             await engine.Extensions.InstallAsync(entry.Store, entry.Extension, progress);
@@ -423,15 +434,15 @@ public sealed partial class ExtensionsPage : TzPage, ITzPage
     {
         private readonly TextBlock name = new() { TextTrimming = TextTrimming.CharacterEllipsis };
         private readonly TextBlock detail = new() { TextTrimming = TextTrimming.CharacterEllipsis };
-        private readonly Border warning = new() { CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1, 6, 2), VerticalAlignment = VerticalAlignment.Center };
-        private readonly TextBlock warningText = new() { FontSize = 11 };
-        private readonly Button action = new() { MinWidth = 104 };
+        private readonly Border warning = new() { CornerRadius = Design.Tz.Radius("TzControlRadius"), Padding = new Thickness(Tz.Space.Compact, Tz.Space.Hairline, Tz.Space.Compact, Tz.Space.Tiny), VerticalAlignment = VerticalAlignment.Center };
+        private readonly TextBlock warningText = new() { FontSize = Tz.Type.Micro };
+        private readonly Button action = ControlSize.List(new Button());
 
         public Row(Grid root, ExtensionsPage page)
         {
-            root.ColumnSpacing = 12;
-            root.Padding = new Thickness(16, 10, 12, 10);
-            root.CornerRadius = new CornerRadius(6);
+            root.ColumnSpacing = Tz.Space.Medium;
+            root.Padding = new Thickness(Tz.Space.Large, Tz.Space.Small, Tz.Space.Medium, Tz.Space.Small);
+            root.CornerRadius = Design.Tz.Radius("TzCardRadius");
             root.Background = Theme.Brush("TzCardBackground");
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -443,7 +454,7 @@ public sealed partial class ExtensionsPage : TzPage, ITzPage
             text.Children.Add(detail);
             root.Children.Add(text);
             warning.Child = warningText;
-            warning.Background = Theme.Brush("TzChipBackground");
+            warning.Background = Theme.Brush("TzTonalFill");
             warningText.Foreground = Theme.Brush("TzDanger");
             Grid.SetColumn(warning, 1);
             root.Children.Add(warning);
@@ -485,11 +496,11 @@ public sealed partial class ExtensionsPage : TzPage, ITzPage
             {
                 parts.Add($"needs extension library {extension.Lib}");
             }
-            detail.Text = busyText ?? string.Join(" · ", parts);
+            detail.Text = busyText ?? string.Join(", ", parts);
             warning.Visibility = extension.Warning is ContentWarning.Nsfw or ContentWarning.Mixed ? Visibility.Visible : Visibility.Collapsed;
             warningText.Text = extension.Warning == ContentWarning.Mixed ? "Mixed 18+" : "18+";
             action.Content = busyText is not null ? "Working…" : entry.HasUpdate ? "Update" : entry.Installed is not null ? "Uninstall" : "Install";
-            action.Style = entry.Installed is null || entry.HasUpdate ? Res<Style>("AccentButtonStyle") : null;
+            action.Style = Res<Style>("TzTonalButton");
             action.IsEnabled = busyText is null && supported;
             AutomationProperties.SetName(action, $"{action.Content} {extension.Name}");
         }

@@ -1,11 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="action_start_reading">Eklegi</string>
     <string name="requires_login">Postulas saluton</string>
     <string name="entry_type_manhwa">Korea bildliteraturo</string>
     <string name="entry_type_manhua">Ĉina bildliteraturo</string>
     <string name="entry_type_comic">Komikso</string>
-    <string name="action_copy_now">Kopii nun</string>
     <string name="entry_type_manga">Japana bildliteraturo</string>
     <string name="pref_category_all_sources">Ĉiuj fontoj</string>
     <string name="entry_type_webtoon">Retkomikso</string>
@@ -20,13 +18,9 @@
     <string name="rating5">Malboneta</string>
     <string name="rating1">Netolerebla</string>
     <string name="rating9">Mirinda</string>
-    <string name="japanese_title">Japanlingva titolo</string>
-    <string name="english_title">Anglalingva titolo</string>
     <string name="pref_category_eh">E-Hentai</string>
     <string name="action_edit_info">Modifi informojn</string>
-    <string name="changelog_version">Versio %1$s</string>
     <string name="wednesday">Merkredo</string>
-    <string name="short_title">Mallonga titolo</string>
     <string name="sunday">Dimanĉo</string>
     <string name="tuesday">Mardo</string>
     <string name="monday">Lundo</string>

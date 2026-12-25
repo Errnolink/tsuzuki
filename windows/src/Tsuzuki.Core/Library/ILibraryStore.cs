@@ -4,6 +4,11 @@ namespace Tsuzuki.Core.Library;
 
 public interface ILibraryStore
 {
+    Task<IReadOnlyList<LibraryTitle>> GetTitlesAsync(CancellationToken ct = default);
+    Task<bool> HasUncategorisedAsync(CancellationToken ct = default);
+    Task<IReadOnlySet<long>> GetMergedIdsAsync(CancellationToken ct = default);
+    /// <summary>Whether the title is a favourite that the library shows: favourite, and not a child merged into another favourite.</summary>
+    Task<bool> IsVisibleFavouriteAsync(long mangaId, CancellationToken ct = default);
     Task<IReadOnlyList<LibraryEntry>> GetLibraryAsync(CancellationToken ct = default);
     Task<IReadOnlySet<string>> GetFavouriteKeysAsync(CancellationToken ct = default);
     Task<bool> HasFavouritesAsync(CancellationToken ct = default);
@@ -24,6 +29,7 @@ public interface ILibraryStore
     Task SetChaptersReadAsync(IReadOnlyList<long> chapterIds, bool read, CancellationToken ct = default);
     Task SetMangaCategoriesAsync(long mangaId, IReadOnlyList<long> categoryUids, CancellationToken ct = default);
     Task<CategoryInfo> CreateCategoryAsync(string name, CancellationToken ct = default);
+    Task RenameCategoryAsync(long uid, string name, CancellationToken ct = default);
     Task FlushAsync(CancellationToken ct = default);
     IDisposable BeginBatch();
 

@@ -20,7 +20,7 @@ import dev.errnolink.tsuzuki.designsystem.PillButton
 import dev.errnolink.tsuzuki.designsystem.TsuzukiSpacing
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
-import eu.kanade.presentation.more.settings.screen.SettingsDataScreen
+import dev.errnolink.tsuzuki.ui.settings.TsuzukiSettingsDownloadScreen
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -46,7 +46,7 @@ internal class StorageStep : OnboardingStep {
     override fun Content() {
         val context = LocalContext.current
 
-        val pickStorageLocation = SettingsDataScreen.storageLocationPicker(storagePref)
+        val pickStorageLocation = TsuzukiSettingsDownloadScreen.storageLocationPicker(storagePref)
 
         val storageDir by storagePref.collectAsState()
         var locationValid by remember(storageDir) { mutableStateOf<Boolean?>(null) }
@@ -67,7 +67,7 @@ internal class StorageStep : OnboardingStep {
                     stringResource(
                         MR.strings.onboarding_storage_info,
                         stringResource(MR.strings.app_name),
-                        SettingsDataScreen.storageLocationText(storagePref),
+                        TsuzukiSettingsDownloadScreen.storageLocationText(storagePref),
                     ),
                     style = TsuzukiTheme.typography.callout,
                     color = TsuzukiTheme.colors.secondary,
@@ -89,12 +89,12 @@ internal class StorageStep : OnboardingStep {
                 if (storageDir != null) {
                     if (locationValid == true) {
                         Banner(
-                            SettingsDataScreen.storageLocationText(storagePref),
+                            TsuzukiSettingsDownloadScreen.storageLocationText(storagePref),
                             tone = NoticeTone.Success,
                         )
                     } else if (locationValid == false) {
                         Banner(
-                            "The selected folder is not accessible. Pick a different location.",
+                            stringResource(MR.strings.tsuzuki_storage_inaccessible),
                             tone = NoticeTone.Error,
                         )
                     }

@@ -236,11 +236,65 @@ public class StorageBehaviourTests : IDisposable
         Assert.Equal(0, entry.LastPageRead);
         Assert.Equal(2, entry.ChapterNumber);
         Assert.Equal(2499283573021220255, entry.Source);
+        Assert.True(entry.LastReadAt > 0, "a finished chapter must keep its title at the top of Continue reading");
 
         await _store.SetChapterProgressAsync(chapters[1].ChapterId, 4, read: false);
         entry = Assert.Single(await _store.GetContinueReadingAsync(10));
         Assert.Equal(chapters[1].ChapterId, entry.ChapterId);
         Assert.Equal(4, entry.LastPageRead);
+    }
+
+    [Fact]
+    public async Task OpeningAReadChapterAgainKeepsItReadAndKeepsThePlaceInTheNextOne()
+    {
+        var mangaId = await _store.UpsertFromSourceAsync(2499283573021220255, new SManga("/manga/reread", "Title"));
+        await _store.SetFavoriteAsync(mangaId, true);
+        await _store.SyncChaptersFromSourceAsync(mangaId, new[]
+        {
+            new SChapter("/chapter/1", "1") { ChapterNumber = 1 },
+            new SChapter("/chapter/2", "2") { ChapterNumber = 2 },
+            new SChapter("/chapter/3", "3") { ChapterNumber = 3 },
+        });
+        var chapters = (await _store.GetChaptersAsync(mangaId)).OrderBy(c => c.ChapterNumber).ToList();
+        await _store.SetChaptersReadAsync([chapters[0].ChapterId, chapters[1].ChapterId], true);
+        await _store.SetChapterProgressAsync(chapters[2].ChapterId, 5, read: false);
+        await Task.Delay(5);
+
+        await _store.SetChapterProgressAsync(chapters[0].ChapterId, 3, read: false);
+
+        var after = await _store.GetChaptersAsync(mangaId);
+        Assert.True(after.Single(c => c.ChapterId == chapters[0].ChapterId).Read);
+        var next = ChapterGrouping.NextToRead(ChapterGrouping.Group(after, mangaId));
+        Assert.Equal(chapters[2].ChapterId, next!.Primary.ChapterId);
+        var home = Assert.Single(await _store.GetContinueReadingAsync(10));
+        Assert.Equal(chapters[2].ChapterId, home.ChapterId);
+        Assert.Equal(5, home.LastPageRead);
+
+        await _store.SetChaptersReadAsync([chapters[0].ChapterId], false);
+        Assert.False((await _store.GetChaptersAsync(mangaId)).Single(c => c.ChapterId == chapters[0].ChapterId).Read);
+    }
+
+    [Fact]
+    public async Task Home_skips_a_chapter_that_was_read_from_another_group()
+    {
+        var mangaId = await _store.UpsertFromSourceAsync(2499283573021220255, new SManga("/manga/copies", "Title"));
+        await _store.SetFavoriteAsync(mangaId, true);
+        await _store.SyncChaptersFromSourceAsync(mangaId, new[]
+        {
+            new SChapter("/a/1", "1") { ChapterNumber = 1, Scanlator = "A" },
+            new SChapter("/a/2", "2") { ChapterNumber = 2, Scanlator = "A" },
+            new SChapter("/b/2", "2") { ChapterNumber = 2, Scanlator = "B" },
+            new SChapter("/a/3", "3") { ChapterNumber = 3, Scanlator = "A" },
+        });
+        var ids = (await _store.GetChaptersAsync(mangaId)).ToDictionary(c => c.Url, c => c.ChapterId);
+        await _store.SetChaptersReadAsync([ids["/a/2"]], true);
+        await Task.Delay(5);
+        await _store.SetChaptersReadAsync([ids["/a/1"]], true);
+
+        var home = Assert.Single(await _store.GetContinueReadingAsync(10));
+
+        Assert.Equal(ids["/a/3"], home.ChapterId);
+        Assert.Equal(ids["/a/3"], ChapterGrouping.NextToRead(ChapterGrouping.Group(await _store.GetChaptersAsync(mangaId), mangaId))!.Primary.ChapterId);
     }
 
     [Fact]
@@ -356,6 +410,35 @@ public class StorageBehaviourTests : IDisposable
                 ("$p", payload.ToByteArray()), ("$id", mangaId));
             return 0;
         }).GetAwaiter().GetResult();
+    }
+
+    [Fact]
+    public async Task CancelledLibraryReadStopsBeforeOpeningTheDatabase()
+    {
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => _store.GetLibraryAsync(cancelled.Token));
+    }
+
+    [Fact]
+    public async Task CancellationInterruptsAnExecutingStatementAndLeavesTheNextWriteAlone()
+    {
+        using var cancel = new CancellationTokenSource();
+        var calls = 0;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _db.ReadAsync(db =>
+        {
+            db.CreateFunction("visit", (int n) =>
+            {
+                if (++calls == 10) cancel.Cancel();
+                return n;
+            });
+            return db.Scalar<long>("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000) SELECT SUM(visit(i)) FROM n");
+        }, cancel.Token));
+        Assert.InRange(calls, 10, 9999);
+        await _db.SetMetaAsync("after", "committed");
+        Assert.Equal("committed", await _db.GetMetaAsync("after"));
     }
 
     [Fact]

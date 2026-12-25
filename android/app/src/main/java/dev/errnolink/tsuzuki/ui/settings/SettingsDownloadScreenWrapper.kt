@@ -1,7 +1,5 @@
 package dev.errnolink.tsuzuki.ui.settings
-import eu.kanade.presentation.more.settings.screen.SearchableSettings
 
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.ManagedActivityResultLauncher
@@ -9,23 +7,34 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.fastMap
 import androidx.core.net.toUri
 import com.hippo.unifile.UniFile
 import dev.errnolink.tsuzuki.designsystem.GroupedRow
+import eu.kanade.presentation.category.visualName
 import eu.kanade.presentation.more.settings.Preference
-import eu.kanade.presentation.more.settings.screen.SettingsDownloadScreen
+import eu.kanade.presentation.more.settings.screen.SearchableSettings
+import eu.kanade.presentation.more.settings.screen.getCategoriesLabel
+import eu.kanade.presentation.more.settings.widget.TriStateListDialog
 import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.collections.immutable.toImmutableMap
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
@@ -33,12 +42,16 @@ import tachiyomi.core.common.storage.displayablePath
 import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.category.interactor.GetCategories
+import tachiyomi.domain.category.model.Category
+import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.storage.service.StorageManager.Companion.allowAccessStorage
 import tachiyomi.domain.storage.service.StorageManager.Companion.directoryAccessible
 import tachiyomi.domain.storage.service.StoragePreferences
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
+import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
@@ -78,67 +91,199 @@ object TsuzukiSettingsDownloadScreen : SearchableSettings {
 
     @Composable
     override fun getPreferences(): List<Preference> {
-        val base = SettingsDownloadScreen.getPreferences()
-        val groups = base.preferenceGroups()
-        val loose = base.looseItems()
+        val getCategories = remember { Injekt.get<GetCategories>() }
+        val allCategories by getCategories.subscribe().collectAsState(initial = emptyList())
+        val downloadPreferences = remember { Injekt.get<DownloadPreferences>() }
 
-        val deleteChapters = groups.firstOrNull { it.title == stringResource(MR.strings.pref_category_delete_chapters) }
-            ?: groups.getOrNull(0)
-        val autoDownload = groups.firstOrNull { it.title == stringResource(MR.strings.pref_category_auto_download) }
-            ?: groups.getOrNull(1)
-        val downloadAhead = groups.firstOrNull { it.title == stringResource(MR.strings.download_ahead) }
-            ?: groups.getOrNull(2)
-        val cacheRenew = groups.firstOrNull { it.title == stringResource(KMR.strings.download_cache_renew_interval) }
-            ?: groups.getOrNull(3)
-
-        val deleteRows = deleteChapters?.let { retitleAutoDeleteRows(it.withTitle("Auto-delete")) }
-        val autoDownloadGroup = autoDownload?.withTitle("Auto-download")
-        val aheadGroup = downloadAhead?.withTitle("Download ahead")
-        val storageGroup = getStorageGroup(
-            storagePreferences = remember { Injekt.get<StoragePreferences>() },
-            cacheRenewRows = listOfNotNull(
-                cacheRenew?.preferenceItems?.byStoreKey("download_cache_renew_interval")
-                    ?.withRetitle("Reindex downloads")
-                    ?.withSubtitle("Rescans download folders for added or removed chapters — %s"),
-                cacheRenew?.preferenceItems
-                    ?.filterIsInstance<Preference.PreferenceItem.InfoPreference>()?.firstOrNull(),
-            ),
+        return listOf(
+            rules(downloadPreferences),
+            autoDownload(downloadPreferences, allCategories),
+            downloadAhead(downloadPreferences),
+            autoDelete(downloadPreferences, allCategories),
+            storage(downloadPreferences),
         )
-
-        return listOfNotNull(
-                newGroup(
-                    title = "Download rules",
-                    items = loose
-                        .retitledWhere("pref_download_only_over_wifi_key", "Download only on Wi-Fi")
-                        .retitledWhere("download_parallel_source_limit", "Sources downloaded at once")
-                        .retitledWhere("download_parallel_page_limit", "Pages downloaded at once"),
-                ),
-                autoDownloadGroup,
-                aheadGroup,
-                deleteRows,
-                storageGroup,
-            )
     }
 
-    // Upstream keys/titles for the auto-delete tail rows; promoted to plain-language titles.
-    private fun retitleAutoDeleteRows(group: Preference.PreferenceGroup): Preference.PreferenceGroup =
-        newGroup(
-            title = group.title,
-            items = group.preferenceItems
-                .retitledWhere("remove_after_read_slots", "Delete after finishing")
-                .subtitledWhere("remove_after_read_slots", "Deletes downloaded chapters as you read on — %s is the one removed")
-                .retitledWhere("pref_remove_after_marked_as_read_key", "Delete chapters you mark as read")
-                .retitledWhere("pref_remove_bookmarked", "Also delete bookmarked chapters"),
+    @Composable
+    private fun rules(downloadPreferences: DownloadPreferences): Preference.PreferenceGroup {
+        val parallelSourceLimit by downloadPreferences.parallelSourceLimit().collectAsState()
+        val parallelPageLimit by downloadPreferences.parallelPageLimit().collectAsState()
+
+        return Preference.PreferenceGroup(
+            title = "Download rules",
+            preferenceItems = persistentListOf(
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = downloadPreferences.downloadOnlyOverWifi(),
+                    title = "Download only on Wi-Fi",
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = downloadPreferences.saveChaptersAsCBZ(),
+                    title = stringResource(MR.strings.save_chapter_as_cbz),
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = downloadPreferences.splitTallImages(),
+                    title = stringResource(MR.strings.split_tall_images),
+                    subtitle = stringResource(MR.strings.split_tall_images_summary),
+                ),
+                Preference.PreferenceItem.SliderPreference(
+                    value = parallelSourceLimit,
+                    valueRange = 1..10,
+                    title = stringResource(MR.strings.pref_download_concurrent_sources),
+                    onValueChanged = { downloadPreferences.parallelSourceLimit().set(it) },
+                ),
+                Preference.PreferenceItem.SliderPreference(
+                    value = parallelPageLimit,
+                    valueRange = 1..15,
+                    title = stringResource(MR.strings.pref_download_concurrent_pages),
+                    subtitle = stringResource(MR.strings.pref_download_concurrent_pages_summary),
+                    onValueChanged = { downloadPreferences.parallelPageLimit().set(it) },
+                ),
+            ),
         )
+    }
 
     @Composable
-    private fun getStorageGroup(
-        storagePreferences: StoragePreferences,
-        cacheRenewRows: List<Preference>,
+    private fun autoDownload(
+        downloadPreferences: DownloadPreferences,
+        allCategories: List<Category>,
     ): Preference.PreferenceGroup {
+        val downloadNewChaptersPref = downloadPreferences.downloadNewChapters()
+        val downloadNewUnreadChaptersOnlyPref = downloadPreferences.downloadNewUnreadChaptersOnly()
+        val downloadNewChapterCategoriesPref = downloadPreferences.downloadNewChapterCategories()
+        val downloadNewChapterCategoriesExcludePref = downloadPreferences.downloadNewChapterCategoriesExclude()
+
+        val downloadNewChapters by downloadNewChaptersPref.collectAsState()
+
+        val included by downloadNewChapterCategoriesPref.collectAsState()
+        val excluded by downloadNewChapterCategoriesExcludePref.collectAsState()
+        var showDialog by rememberSaveable { mutableStateOf(false) }
+        if (showDialog) {
+            TriStateListDialog(
+                title = stringResource(MR.strings.categories),
+                message = stringResource(MR.strings.pref_download_new_categories_details),
+                items = allCategories,
+                initialChecked = included.mapNotNull { id -> allCategories.find { it.id.toString() == id } },
+                initialInversed = excluded.mapNotNull { id -> allCategories.find { it.id.toString() == id } },
+                itemLabel = { it.visualName },
+                onDismissRequest = { showDialog = false },
+                onValueChanged = { newIncluded, newExcluded ->
+                    downloadNewChapterCategoriesPref.set(newIncluded.fastMap { it.id.toString() }.toSet())
+                    downloadNewChapterCategoriesExcludePref.set(newExcluded.fastMap { it.id.toString() }.toSet())
+                    showDialog = false
+                },
+            )
+        }
+
+        return Preference.PreferenceGroup(
+            title = "Auto-download",
+            preferenceItems = persistentListOf(
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = downloadNewChaptersPref,
+                    title = stringResource(MR.strings.pref_download_new),
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = downloadNewUnreadChaptersOnlyPref,
+                    title = stringResource(MR.strings.pref_download_new_unread_chapters_only),
+                    enabled = downloadNewChapters,
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(MR.strings.categories),
+                    subtitle = getCategoriesLabel(
+                        allCategories = allCategories,
+                        included = included,
+                        excluded = excluded,
+                    ),
+                    enabled = downloadNewChapters,
+                    onClick = { showDialog = true },
+                ),
+            ),
+        )
+    }
+
+    @Composable
+    private fun downloadAhead(
+        downloadPreferences: DownloadPreferences,
+    ): Preference.PreferenceGroup {
+        return Preference.PreferenceGroup(
+            title = "Download ahead",
+            preferenceItems = persistentListOf(
+                Preference.PreferenceItem.ListPreference(
+                    preference = downloadPreferences.autoDownloadWhileReading(),
+                    entries = listOf(0, 2, 3, 5, 10)
+                        .associateWith {
+                            if (it == 0) {
+                                stringResource(MR.strings.disabled)
+                            } else {
+                                pluralStringResource(MR.plurals.next_unread_chapters, count = it, it)
+                            }
+                        }
+                        .toImmutableMap(),
+                    title = stringResource(MR.strings.auto_download_while_reading),
+                ),
+                Preference.PreferenceItem.InfoPreference(stringResource(MR.strings.download_ahead_info)),
+            ),
+        )
+    }
+
+    @Composable
+    private fun autoDelete(
+        downloadPreferences: DownloadPreferences,
+        categories: List<Category>,
+    ): Preference.PreferenceGroup {
+        return Preference.PreferenceGroup(
+            title = "Auto-delete",
+            preferenceItems = persistentListOf(
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = downloadPreferences.removeAfterMarkedAsRead(),
+                    title = "Delete chapters you mark as read",
+                ),
+                Preference.PreferenceItem.ListPreference(
+                    preference = downloadPreferences.removeAfterReadSlots(),
+                    entries = persistentMapOf(
+                        -1 to stringResource(MR.strings.disabled),
+                        0 to stringResource(MR.strings.last_read_chapter),
+                        1 to stringResource(MR.strings.second_to_last),
+                        2 to stringResource(MR.strings.third_to_last),
+                        3 to stringResource(MR.strings.fourth_to_last),
+                        4 to stringResource(MR.strings.fifth_to_last),
+                    ),
+                    title = "Delete after finishing",
+                    subtitle = "Deletes downloaded chapters as you read on — %s is the one removed",
+                    // The sentence is for the search; the row names the choice alone.
+                    subtitleProvider = { value, entries -> entries[value] },
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = downloadPreferences.removeBookmarkedChapters(),
+                    title = "Also delete bookmarked chapters",
+                ),
+                getExcludedCategoriesPreference(
+                    downloadPreferences = downloadPreferences,
+                    categories = { categories },
+                ),
+            ),
+        )
+    }
+
+    @Composable
+    private fun getExcludedCategoriesPreference(
+        downloadPreferences: DownloadPreferences,
+        categories: () -> List<Category>,
+    ): Preference.PreferenceItem.MultiSelectListPreference {
+        return Preference.PreferenceItem.MultiSelectListPreference(
+            preference = downloadPreferences.removeExcludeCategories(),
+            entries = categories()
+                .associate { it.id.toString() to it.visualName }
+                .toImmutableMap(),
+            title = stringResource(MR.strings.pref_remove_exclude_categories),
+        )
+    }
+
+    @Composable
+    private fun storage(downloadPreferences: DownloadPreferences): Preference.PreferenceGroup {
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
         val libraryPreferences = remember { Injekt.get<LibraryPreferences>() }
+        val storagePreferences = remember { Injekt.get<StoragePreferences>() }
 
         val chapterCache = remember { Injekt.get<ChapterCache>() }
         var cacheReadableSizeSema by remember { mutableIntStateOf(0) }
@@ -160,7 +305,7 @@ object TsuzukiSettingsDownloadScreen : SearchableSettings {
             }
         }
 
-        val storageRows: List<Preference> = listOf(
+        val storageRows = persistentListOf(
             Preference.PreferenceItem.CustomPreference(
                 title = stringResource(MR.strings.pref_storage_location),
             ) {
@@ -170,7 +315,6 @@ object TsuzukiSettingsDownloadScreen : SearchableSettings {
                         title = friendly,
                         subtitle = displayPath,
                         chevron = true,
-                        divider = false,
                         onClick = openPicker,
                     )
                 } else {
@@ -178,7 +322,6 @@ object TsuzukiSettingsDownloadScreen : SearchableSettings {
                         title = stringResource(MR.strings.pref_storage_location),
                         subtitle = stringResource(MR.strings.no_location_set),
                         chevron = true,
-                        divider = false,
                         destructive = true,
                         onClick = openPicker,
                     )
@@ -214,9 +357,29 @@ object TsuzukiSettingsDownloadScreen : SearchableSettings {
                 preference = libraryPreferences.autoClearChapterCache(),
                 title = stringResource(MR.strings.pref_auto_clear_chapter_cache),
             ),
-        ) + cacheRenewRows
+            Preference.PreferenceItem.ListPreference(
+                preference = downloadPreferences.downloadCacheRenewInterval(),
+                entries = persistentMapOf(
+                    -1 to stringResource(KMR.strings.download_cache_renew_interval_manual),
+                    1 to stringResource(KMR.strings.download_cache_renew_interval_1hour),
+                    2 to stringResource(KMR.strings.download_cache_renew_interval_2hour),
+                    6 to stringResource(KMR.strings.download_cache_renew_interval_6hour),
+                    12 to stringResource(KMR.strings.download_cache_renew_interval_12hour),
+                    24 to stringResource(KMR.strings.download_cache_renew_interval_24hour),
+                ),
+                title = "Automatic download reindexing",
+            ),
+            Preference.PreferenceItem.TextPreference(
+                title = "Reindex downloads now",
+                subtitle = stringResource(MR.strings.pref_invalidate_download_cache_summary),
+                onClick = {
+                    Injekt.get<eu.kanade.tachiyomi.data.download.DownloadCache>().invalidateCache()
+                    context.toast(MR.strings.download_cache_invalidated)
+                },
+            ),
+        )
 
-        return newGroup(title = "Storage", items = storageRows)
+        return Preference.PreferenceGroup(title = "Storage", preferenceItems = storageRows)
     }
 
     private fun friendlyStorageName(path: String): String = when {
@@ -265,8 +428,15 @@ object TsuzukiSettingsDownloadScreen : SearchableSettings {
         val context = LocalContext.current
         val storageDir by storageDirPref.collectAsState()
 
-        val locationValid = remember(storageDir) {
-            directoryAccessible(context, storageDir)
+        var locationValid by remember(storageDir) {
+            mutableStateOf(directoryAccessible(context, storageDir))
+        }
+
+        LaunchedEffect(storageDir) {
+            storageDirPref.changes()
+                .collectLatest {
+                    locationValid = directoryAccessible(context, storageDir)
+                }
         }
 
         if (!locationValid) {

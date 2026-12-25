@@ -97,8 +97,8 @@ public sealed class TransitionTests
     [Fact]
     public void Centred_header_puts_the_cover_in_the_middle_and_classic_keeps_it_at_the_left_edge()
     {
-        var centred = DetailsHeaderLayout.Cover(DetailsHeaderStyle.Centred, pageWidth: 1200, padLeft: 36, padRight: 36, top: 28, ratio: 2.0 / 3);
-        var classic = DetailsHeaderLayout.Cover(DetailsHeaderStyle.Classic, pageWidth: 1200, padLeft: 36, padRight: 36, top: 28, ratio: 2.0 / 3);
+        var centred = DetailsHeaderLayout.Cover(DetailsHeaderStyle.Centred, WidthClass.Regular, pageWidth: 1200, padLeft: 36, padRight: 36, top: 28, ratio: 2.0 / 3);
+        var classic = DetailsHeaderLayout.Cover(DetailsHeaderStyle.Classic, WidthClass.Regular, pageWidth: 1200, padLeft: 36, padRight: 36, top: 28, ratio: 2.0 / 3);
 
         Assert.Equal(1200 - centred.Right, centred.X, 3);
         Assert.Equal(36, classic.X);
@@ -112,14 +112,29 @@ public sealed class TransitionTests
     {
         foreach (var ratio in new[] { 0.5, 2.0 / 3, 0.75, 1.0, 1.6 })
         {
-            var (width, height) = DetailsHeaderLayout.CoverSize(style, 1100, ratio);
+            var (width, height) = DetailsHeaderLayout.CoverSize(style, WidthClass.Regular, 1100, ratio);
             Assert.Equal(ratio, width / height, 3);
-            Assert.True(style == DetailsHeaderStyle.Centred || (width <= 220 + 0.001 && height <= 220 * 1.5 + 0.001));
+            Assert.True(height <= 380, $"{style} cover is {height} tall and pushes the chapters off a 720 px window");
         }
-        var portrait = DetailsHeaderLayout.CoverSize(style, 1100, 2.0 / 3);
-        var landscape = DetailsHeaderLayout.CoverSize(style, 1100, 1.6);
+        var portrait = DetailsHeaderLayout.CoverSize(style, WidthClass.Regular, 1100, 2.0 / 3);
+        var landscape = DetailsHeaderLayout.CoverSize(style, WidthClass.Regular, 1100, 1.6);
         Assert.True(landscape.Width >= portrait.Width);
         Assert.True(landscape.Height < portrait.Height);
+    }
+
+    [Theory]
+    [InlineData(DetailsHeaderStyle.Centred)]
+    [InlineData(DetailsHeaderStyle.Classic)]
+    public void The_narrow_header_leaves_room_for_the_title(DetailsHeaderStyle style)
+    {
+        foreach (var ratio in new[] { 0.5, 2.0 / 3, 1.0, 1.6 })
+        {
+            var (width, height) = DetailsHeaderLayout.CoverSize(style, WidthClass.Narrow, 520, ratio);
+            Assert.True(width <= 520 * 0.5 + 0.001, $"{style} width {width}");
+            Assert.Equal(ratio, width / height, 3);
+        }
+        var (wide, _) = DetailsHeaderLayout.CoverSize(style, WidthClass.Narrow, 200, 0.5);
+        Assert.True(wide <= 200 + 0.001);
     }
 
     [Fact]

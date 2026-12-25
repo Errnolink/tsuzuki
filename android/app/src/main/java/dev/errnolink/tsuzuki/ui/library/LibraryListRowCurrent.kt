@@ -74,7 +74,7 @@ internal fun LibraryListRowCurrent(
                     )
                 }
             }
-            if (badges.continueButton && overlays.showContinue) {
+            if (badges.continueButton && overlays.showContinue && !selectionMode) {
                 ContinueButton(
                     progress = overlays.continueProgress,
                     onClick = { resume?.invoke() },

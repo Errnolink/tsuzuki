@@ -16,22 +16,6 @@
         <item quantity="many">إعادة تحميل %1$d صفحة…</item>
         <item quantity="other">إعادة تحميل %1$d صفحة…</item>
     </plurals>
-    <plurals name="copy_entry">
-        <item quantity="zero">نسخ ٠ إدخال؟</item>
-        <item quantity="one">نسخ إدخال واحد؟</item>
-        <item quantity="two">نسخ إدخالان؟</item>
-        <item quantity="few">نسخ %1$d%2$s إدخالات؟</item>
-        <item quantity="many">نسخ %1$d%2$s إدخال؟</item>
-        <item quantity="other">نسخ %1$d%2$s إدخال؟</item>
-    </plurals>
-    <plurals name="entry_migrated">
-        <item quantity="zero">تم نقل %d ادخال</item>
-        <item quantity="one">تم نقل %d ادخال</item>
-        <item quantity="two">تم نقل %d ادخال</item>
-        <item quantity="few">تم نقل %d ادخالات</item>
-        <item quantity="many">تم نقل %d ادخال</item>
-        <item quantity="other">تم نقل %d ادخال</item>
-    </plurals>
     <plurals name="humanize_hour">
         <item quantity="zero">الآن</item>
         <item quantity="one">منذُ ساعة</item>
@@ -47,14 +31,6 @@
         <item quantity="few">منذُ %1$d ثواني</item>
         <item quantity="many">منذُ %1$d ثانيه</item>
         <item quantity="other">منذُ %1$d ثانيه</item>
-    </plurals>
-    <plurals name="row_count">
-        <item quantity="zero">لا صفوف</item>
-        <item quantity="one">صف واحد</item>
-        <item quantity="two">صفان</item>
-        <item quantity="few">%d صفوف</item>
-        <item quantity="many">%d صف</item>
-        <item quantity="other">%d صف</item>
     </plurals>
     <plurals name="num_pages">
         <item quantity="zero">لا صفحات</item>
@@ -80,14 +56,6 @@
         <item quantity="many">منذُ %1$d دقيقة</item>
         <item quantity="other">منذُ %1$d دقيقة</item>
     </plurals>
-    <plurals name="pref_tag_sorting_desc">
-        <item quantity="zero">لا توجد علامات في قائمة الفرز. يضيف هذا خيارًا في المكتبة للفرز بحسب قائمة علامات ذات أولوية، مما يعني أنه سيتم فرز الإدخالات بطريقة تعطي الأولوية لتلك التي تحتوي على العلامات التي تريدها</item>
-        <item quantity="one">علامة واحدة في قائمة الفرز. يضيف هذا خيارًا في المكتبة للفرز بحسب قائمة علامات ذات أولوية، مما يعني أنه سيتم فرز الإدخالات بطريقة تعطي الأولوية لتلك التي تحتوي على العلامات التي تريدها</item>
-        <item quantity="two">علامتان في قائمة الفرز. يضيف هذا خيارًا في المكتبة للفرز بحسب قائمة علامات ذات أولوية، مما يعني أنه سيتم فرز الإدخالات بطريقة تعطي الأولوية لتلك التي تحتوي على العلامات التي تريدها</item>
-        <item quantity="few">%1$d علامات في قائمة الفرز. يضيف هذا خيارًا في المكتبة للفرز بحسب قائمة علامات ذات أولوية، مما يعني أنه سيتم فرز الإدخالات بطريقة تعطي الأولوية لتلك التي تحتوي على العلامات التي تريدها</item>
-        <item quantity="many">%1$d علامة في قائمة الفرز. يُ يضيف هذا خيارًا في المكتبة للفرز بحسب قائمة علامات ذات أولوية، مما يعني أنه سيتم فرز الإدخالات بطريقة تعطي الأولوية لتلك التي تحتوي على العلامات التي تريدها</item>
-        <item quantity="other">%1$d علامة في قائمة الفرز. يضيف هذا خيارًا في المكتبة للفرز بحسب قائمة علامات ذات أولوية، مما يعني أنه سيتم فرز الإدخالات بطريقة تعطي الأولوية لتلك التي تحتوي على العلامات التي تريدها</item>
-    </plurals>
     <plurals name="num_lock_times">
         <item quantity="zero">لا يوجد أوقات إغلاق</item>
         <item quantity="one">‬وقت إغلاق %d</item>
@@ -96,14 +64,6 @@
         <item quantity="many">%d ‬وقت إغلاق</item>
         <item quantity="other">%d ‬وقت إغلاق</item>
     </plurals>
-    <plurals name="migrate_entry">
-        <item quantity="zero">ترحيل ‫ المدخل؟</item>
-        <item quantity="one">نقل مدخل؟</item>
-        <item quantity="two">نقل مدخلان؟</item>
-        <item quantity="few">نقل %1$d%2$s مدخل؟</item>
-        <item quantity="many">نقل %1$d%2$s مدخل؟</item>
-        <item quantity="other">نقل %1$d%2$s مدخل؟</item>
-    </plurals>
     <plurals name="humanize_month">
         <item quantity="zero">%1$d شهر مضى</item>
         <item quantity="one">%1$dشهر مضت</item>
@@ -111,14 +71,6 @@
         <item quantity="few">منذ %1$dشهر</item>
         <item quantity="many">منذ %1$dشهر</item>
         <item quantity="other">منذ %1$dشهر</item>
-    </plurals>
-    <plurals name="browse_language_and_pages">
-        <item quantity="zero">%2$s، لا يوجد صفحات</item>
-        <item quantity="one">%2$s، صفحة واحدة</item>
-        <item quantity="two">%2$s، صفحتان</item>
-        <item quantity="few">%2$s، %1$d صفحات</item>
-        <item quantity="many">%2$s، %1$d صفحة</item>
-        <item quantity="other">%2$s، %1$dصفحة</item>
     </plurals>
     <plurals name="humanize_year">
         <item quantity="zero">منذ %1$d عام</item>

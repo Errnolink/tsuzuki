@@ -80,11 +80,8 @@ data class Manga(
 
     val expectedNextUpdate: Instant?
         get() = nextUpdate
-            /* KMK -->
-            Always predict release date even for Completed entries
-            .takeIf { status != SManga.COMPLETED.toLong() }?
-             KMK <-- */
-            .let { Instant.ofEpochMilli(it) }
+            .takeIf { it > 0 }
+            ?.let { Instant.ofEpochMilli(it) }
 
     val sorting: Long
         get() = chapterFlags and CHAPTER_SORTING_MASK

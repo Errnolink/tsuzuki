@@ -2,6 +2,8 @@ package eu.kanade.tachiyomi.data.track.anilist
 
 import android.net.Uri
 import androidx.core.net.toUri
+import dev.errnolink.tsuzuki.data.track.TrackerApps
+import dev.errnolink.tsuzuki.data.track.trying
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.anilist.dto.ALAddMangaResult
 import eu.kanade.tachiyomi.data.track.anilist.dto.ALCurrentUserResult
@@ -14,6 +16,7 @@ import eu.kanade.tachiyomi.data.track.anilist.dto.ALSearchResult
 import eu.kanade.tachiyomi.data.track.anilist.dto.ALUserListMangaQueryResult
 import eu.kanade.tachiyomi.data.track.model.TrackMangaMetadata
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
+import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.network.POST
 import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.network.interceptor.rateLimit
@@ -44,7 +47,8 @@ class AnilistApi(val client: OkHttpClient, interceptor: AnilistInterceptor) {
 
     private val authClient = client.newBuilder()
         .addInterceptor(interceptor)
-        .rateLimit(permits = 85, period = 1.minutes)
+        // Tsuzuki: 90 a minute, but only 30 for now, https://docs.anilist.co/guide/rate-limiting, read 25 December 2026
+        .rateLimit(permits = 28, period = 1.minutes)
         .build()
 
     // KMK -->
@@ -66,7 +70,7 @@ class AnilistApi(val client: OkHttpClient, interceptor: AnilistInterceptor) {
         if (!response.isSuccessful) {
             val code = response.code
             response.close()
-            throw eu.kanade.tachiyomi.network.HttpException(code).apply { stackTrace = callStack }
+            throw HttpException(code).apply { stackTrace = callStack }
         }
         return response
     }
@@ -86,9 +90,10 @@ class AnilistApi(val client: OkHttpClient, interceptor: AnilistInterceptor) {
         errorObj?.errors?.firstOrNull()?.let {
             val msg = it.message
             if (msg.contains("Invalid token") || it.status == 401) {
-                throw Exception("AniList token expired, please login again")
+                throw Exception("AniList token expired, please login again", HttpException(401))
             }
-            throw Exception(msg)
+            // Tsuzuki: the code says whether the title is missing or the site is down
+            throw Exception(msg, HttpException(it.status ?: code))
         }
     }
     // KMK <--
@@ -414,10 +419,10 @@ class AnilistApi(val client: OkHttpClient, interceptor: AnilistInterceptor) {
     }
 
     fun createOAuth(token: String): ALOAuth {
-        return ALOAuth(token, "Bearer", System.currentTimeMillis() + 31536000000, 31536000000)
+        return ALOAuth(token, "Bearer", System.currentTimeMillis() + 31536000000, 31536000000, TrackerApps.current.aniList.signIn.id)
     }
 
-    suspend fun getCurrentUser(): ALUserViewerData {
+    suspend fun getCurrentUser(trial: ALOAuth? = null): ALUserViewerData {
         return withIOContext {
             val query = """
             |query User {
@@ -439,7 +444,7 @@ class AnilistApi(val client: OkHttpClient, interceptor: AnilistInterceptor) {
                     POST(
                         API_URL,
                         body = payload.toString().toRequestBody(jsonMime),
-                    ),
+                    ).trying(trial),
                 )
                     // KMK -->
                     .awaitALSuccess()
@@ -523,7 +528,7 @@ class AnilistApi(val client: OkHttpClient, interceptor: AnilistInterceptor) {
     }
 
     // SY -->
-    suspend fun searchById(id: String): TrackSearch {
+    suspend fun searchById(id: Int): TrackSearch {
         return withIOContext {
             val query = $$"""
             |query ($mangaId: Int!) {
@@ -545,6 +550,18 @@ class AnilistApi(val client: OkHttpClient, interceptor: AnilistInterceptor) {
                         |day
                     |}
                     |averageScore
+                    |staff {
+                        |edges {
+                            |role
+                            |node {
+                                |name {
+                                    |full
+                                    |userPreferred
+                                    |native
+                                |}
+                            |}
+                        |}
+                    |}
                 |}
             |}
             |
@@ -593,7 +610,7 @@ class AnilistApi(val client: OkHttpClient, interceptor: AnilistInterceptor) {
 
     companion object {
         // Registered under KMK's MAL account
-        private const val CLIENT_ID = "16801"
+        internal const val CLIENT_ID = "16801"
         private const val API_URL = "https://graphql.anilist.co/"
         private const val BASE_URL = "https://anilist.co/api/v2/"
         private const val BASE_MANGA_URL = "https://anilist.co/manga/"
@@ -603,7 +620,7 @@ class AnilistApi(val client: OkHttpClient, interceptor: AnilistInterceptor) {
         }
 
         fun authUrl(): Uri = "${BASE_URL}oauth/authorize".toUri().buildUpon()
-            .appendQueryParameter("client_id", CLIENT_ID)
+            .appendQueryParameter("client_id", TrackerApps.current.aniList.signIn.id)
             .appendQueryParameter("response_type", "token")
             .appendQueryParameter("state", dev.errnolink.tsuzuki.data.track.TrackerOAuth.instance.begin("anilist-auth").state)
             .build()

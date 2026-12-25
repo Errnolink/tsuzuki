@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -37,12 +38,8 @@ import androidx.compose.ui.unit.toOffset
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import coil3.request.transformations
 import coil3.size.Precision
-import coil3.transform.Transformation
 import dev.errnolink.tsuzuki.reader.engine.GlLimits
-import dev.errnolink.tsuzuki.reader.engine.decode.ColorEInk16Bit
-import dev.errnolink.tsuzuki.reader.engine.decode.CropBordersTransformation
 import dev.errnolink.tsuzuki.reader.engine.decode.readerPageSizeLimits
 import dev.errnolink.tsuzuki.reader.engine.domain.CheckWidePageUseCase
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderPage
@@ -152,24 +149,50 @@ fun DoublePageLayout(
             )
         }
 
-    val renderedWidthPx = dimensions.totalWidth * effectiveScale
-    val renderedHeightPx = dimensions.maxHeight * effectiveScale
+    val fold = LocalPageFold.current
+    val folded =
+        remember(fold, hasBothSizes, scaleType, dimensions, gapPx, viewportWidthPx, viewportHeightPx) {
+            if (fold == null || !hasBothSizes) {
+                null
+            } else {
+                DoublePageLayoutPolicy.calculateBesideFold(
+                    scaleType = scaleType,
+                    dimensions = dimensions,
+                    fold = fold,
+                    gapPx = gapPx,
+                    viewportWidth = viewportWidthPx,
+                    viewportHeight = viewportHeightPx,
+                )
+            }
+        }
+
+    val renderedWidthPx = folded?.width?.toFloat() ?: (dimensions.totalWidth * effectiveScale)
+    val renderedHeightPx = folded?.height?.toFloat() ?: (dimensions.maxHeight * effectiveScale)
 
     val rowAlignment =
         remember(
+            folded,
             doublePageAlignment,
             renderedWidthPx,
             renderedHeightPx,
             viewportWidthPx,
             viewportHeightPx,
         ) {
-            DoublePageLayoutPolicy.calculateRowAlignment(
-                doublePageAlignment = doublePageAlignment,
-                renderedWidthPx = renderedWidthPx,
-                renderedHeightPx = renderedHeightPx,
-                viewportWidthPx = viewportWidthPx,
-                viewportHeightPx = viewportHeightPx,
-            )
+            if (folded != null) {
+                val middle = folded.gap / 2f
+                FoldAlignment(
+                    share = (folded.w1 + middle) / folded.width,
+                    centre = folded.gapLeft + middle,
+                )
+            } else {
+                DoublePageLayoutPolicy.calculateRowAlignment(
+                    doublePageAlignment = doublePageAlignment,
+                    renderedWidthPx = renderedWidthPx,
+                    renderedHeightPx = renderedHeightPx,
+                    viewportWidthPx = viewportWidthPx,
+                    viewportHeightPx = viewportHeightPx,
+                )
+            }
         }
 
     val isTrueSpread =
@@ -220,6 +243,7 @@ fun DoublePageLayout(
             !autoZoomApplied &&
                 isReady &&
                 shouldAutoZoom &&
+                folded == null &&
                 !config.disableZoomIn &&
                 viewportWidthPx > 0f &&
                 viewportHeightPx > 0f
@@ -292,18 +316,7 @@ fun DoublePageLayout(
                 .readerPageSizeLimits(GlLimits.maxTextureSize)
                 .precision(Precision.EXACT)
                 .crossfade(true)
-                .apply {
-                    val transforms = mutableListOf<Transformation>()
-                    if (config.cropBorders) {
-                        transforms.add(CropBordersTransformation(cropTopBottom = true))
-                    }
-                    if (config.eInkMode) {
-                        transforms.add(ColorEInk16Bit())
-                    }
-                    if (transforms.isNotEmpty()) {
-                        transformations(transforms)
-                    }
-                }
+                .pageTransformations(pagePairTransformations(config))
                 .build()
         }
     val secondModel =
@@ -313,18 +326,7 @@ fun DoublePageLayout(
                 .readerPageSizeLimits(GlLimits.maxTextureSize)
                 .precision(Precision.EXACT)
                 .crossfade(true)
-                .apply {
-                    val transforms = mutableListOf<Transformation>()
-                    if (config.cropBorders) {
-                        transforms.add(CropBordersTransformation(cropTopBottom = true))
-                    }
-                    if (config.eInkMode) {
-                        transforms.add(ColorEInk16Bit())
-                    }
-                    if (transforms.isNotEmpty()) {
-                        transformations(transforms)
-                    }
-                }
+                .pageTransformations(pagePairTransformations(config))
                 .build()
         }
 
@@ -343,8 +345,20 @@ fun DoublePageLayout(
             val w2Dp: Dp
             val hDp: Dp
             val effectiveGapDp: Dp
+            // Pages that are still coming already wait on their own side.
+            val sides =
+                if (fold != null && !hasBothSizes) {
+                    DoublePageLayoutPolicy.gapAtFold(fold, gapPx)
+                } else {
+                    null
+                }
 
-            if (hasBothSizes) {
+            if (folded != null) {
+                w1Dp = with(density) { folded.w1.toDp() }
+                w2Dp = with(density) { folded.w2.toDp() }
+                hDp = with(density) { folded.height.toDp() }
+                effectiveGapDp = with(density) { folded.gap.toDp() }
+            } else if (hasBothSizes) {
                 w1Dp = with(density) { (dimensions.w1 * effectiveScale).toDp() }
                 w2Dp = with(density) { (dimensions.w2 * effectiveScale).toDp() }
                 hDp = with(density) { renderedHeightPx.toDp() }
@@ -353,7 +367,12 @@ fun DoublePageLayout(
                 w1Dp = Dp.Unspecified
                 w2Dp = Dp.Unspecified
                 hDp = Dp.Unspecified
-                effectiveGapDp = 4.dp * config.doublePageGap
+                effectiveGapDp =
+                    if (sides != null) {
+                        with(density) { (sides.right - sides.left).toDp() }
+                    } else {
+                        4.dp * config.doublePageGap
+                    }
             }
 
             Row(
@@ -376,6 +395,8 @@ fun DoublePageLayout(
                     modifier =
                         if (hasBothSizes) {
                             Modifier.size(width = w1Dp, height = hDp)
+                        } else if (sides != null) {
+                            Modifier.width(with(density) { sides.left.toDp() }).fillMaxHeight()
                         } else {
                             Modifier.weight(1f).fillMaxHeight()
                         },

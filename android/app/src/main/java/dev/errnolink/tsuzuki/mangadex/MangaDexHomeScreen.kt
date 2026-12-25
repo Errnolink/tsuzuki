@@ -54,7 +54,7 @@ class MangaDexHomeScreen : Screen() {
                 InsetGroupedList {
                     GroupedRow("Your feed", subtitle = "Chapters from titles you follow", chevron = true, onClick = { navigator.push(MangaDexFeedScreen()) })
                     GroupedRow("MD Lists", subtitle = "Your MangaDex collections", chevron = true, onClick = { navigator.push(MangaDexListsScreen()) })
-                    GroupedRow("Search creators and groups", chevron = true, divider = false, onClick = { navigator.push(MangaDexLookupScreen()) })
+                    GroupedRow("Search creators and groups", chevron = true, onClick = { navigator.push(MangaDexLookupScreen()) })
                 }
             }
             if (!state.sourceAvailable) item {
@@ -74,7 +74,7 @@ class MangaDexHomeScreen : Screen() {
                             }
                         }
                         if (row.error != null) {
-                            InsetGroupedList { GroupedRow("Could not load this shelf", subtitle = row.error, divider = false) }
+                            InsetGroupedList { GroupedRow("Could not load this shelf", subtitle = row.error) }
                         } else if (row.manga.isEmpty()) {
                             TsuzukiText("No titles match your content settings.", Modifier.padding(horizontal = 20.dp), color = TsuzukiTheme.colors.secondary)
                         } else {
@@ -113,8 +113,4 @@ fun openMangaDexDestination(navigator: Navigator, destination: MangaDexDestinati
             else -> error("This destination requires a manga or list identifier")
         },
     )
-}
-
-fun openMangaDexCovers(navigator: Navigator, mangaId: Long) {
-    navigator.push(MangaDexCoverGalleryScreen(mangaId))
 }

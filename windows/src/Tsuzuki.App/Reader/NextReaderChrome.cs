@@ -13,9 +13,6 @@ namespace Tsuzuki.App.Reader;
 
 public sealed partial class ReaderPage
 {
-    private static readonly Windows.UI.Color NextBarColor = Windows.UI.Color.FromArgb(235, 0x14, 0x15, 0x19);
-    private static readonly Windows.UI.Color NextStrokeColor = Windows.UI.Color.FromArgb(28, 255, 255, 255);
-    private static readonly Windows.UI.Color NextSecondaryColor = Windows.UI.Color.FromArgb(200, 255, 255, 255);
     private static readonly int[] AutoHideChoices = [2000, 4000, 8000, 0];
     private static readonly string[] BackgroundChoices = ["black", "gray", "white"];
 
@@ -25,21 +22,18 @@ public sealed partial class ReaderPage
     private Grid? nextDrag;
     private ColumnDefinition? nextCaption;
     private TextBlock? nextTitle;
-    private TextBlock? nextScanlator;
-    private DropDownButton? nextCopies;
+    private TextBlock? nextSubtitle;
     private FontIcon? nextFullIcon;
     private Button? nextPrev;
     private Button? nextNext;
-    private Grid? navCluster;
+    private FontIcon? nextPrevIcon;
+    private FontIcon? nextNextIcon;
+    private Grid? navRow;
+    private Button? goToButton;
     private ScrollView? filmScroll;
     private ItemsRepeater? filmRepeater;
-    private ThumbFactory? filmFactory;
-    private ToggleButton? filmToggle;
-    private ToggleButton? spreadsPill;
-    private TextBlock? spreadsText;
-    private ToggleButton? offsetPill;
+    private FilmFactory? filmFactory;
     private Slider? nextSlider;
-    private TextBlock? nextLabel;
     private Grid? explorer;
     private ItemsRepeater? explorerRepeater;
     private ThumbFactory? explorerFactory;
@@ -50,12 +44,12 @@ public sealed partial class ReaderPage
     private FrameworkElement ChromeBottom => nextBottom!;
     private UIElement ActiveDragArea => nextDrag!;
     private Slider ActiveSlider => nextSlider!;
-    private float TopShift => 48;
-    private float BottomShift => (float)Math.Max(64, nextBottom.ActualHeight);
-    private double BottomRevealZone => Math.Max(110, nextBottom.ActualHeight + 24);
+    private float TopShift => (float)(nextTop?.ActualHeight > 0 ? nextTop.ActualHeight : Tz.Size.ReaderTop);
+    private float BottomShift => (float)Math.Max(TopShift, nextBottom.ActualHeight);
+    private double BottomRevealZone => chromeVisible ? nextBottom.ActualHeight : TopShift;
     private bool ExplorerOpen => explorer?.Visibility == Visibility.Visible;
 
-    private static FontFamily SymbolFont => (FontFamily)Application.Current.Resources["SymbolThemeFontFamily"];
+    private static FontFamily SymbolFont => (FontFamily)Application.Current.Resources["TzIconFont"];
 
     private static Style TextStyle(string key) => (Style)Application.Current.Resources[key];
 
@@ -63,80 +57,45 @@ public sealed partial class ReaderPage
 
     private static Button IconButton(string glyph, string name)
     {
-        var button = new Button
-        {
-            Content = Icon(glyph),
-            Width = 40,
-            Height = 36,
-            Padding = new Thickness(0),
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            BorderThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(4),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        ToolTipService.SetToolTip(button, name);
-        AutomationProperties.SetName(button, name);
+        var button = Design.ToolButton.Create(glyph, name);
+        button.Foreground = Design.Theme.Brush("TzOnImage");
         return button;
-    }
-
-    private static ToggleButton ModePill(string glyph, TextBlock label, string name)
-    {
-        var pill = new ToggleButton
-        {
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { Icon(glyph, 12), label } },
-            Height = 28,
-            Padding = new Thickness(12, 0, 12, 0),
-            CornerRadius = new CornerRadius(14),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        ToolTipService.SetToolTip(pill, name);
-        AutomationProperties.SetName(pill, name);
-        return pill;
     }
 
     private void BuildNextChrome()
     {
-        HintBar.Margin = new Thickness(0, 0, 0, 200);
-        var bar = new SolidColorBrush(NextBarColor);
-        var stroke = new SolidColorBrush(NextStrokeColor);
-        var secondary = new SolidColorBrush(NextSecondaryColor);
+        HintBar.Margin = new Thickness(0, 0, 0, Tz.Space.ListEnd);
+        var bar = Design.Theme.Brush("TzReaderChrome");
+        var stroke = Design.Theme.Brush("TzOnImageStroke");
 
-        var back = IconButton("\uE72B", "Close reader (Esc)");
+        var back = IconButton(Icons.ArrowLeft, "Close reader (Esc)");
         back.Click += (_, _) => _ = CloseAsync();
-        nextTitle = new TextBlock { Style = TextStyle("BodyStrongTextBlockStyle"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 520 };
-        nextScanlator = new TextBlock { Style = TextStyle("BodyTextBlockStyle"), Foreground = secondary, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0), Visibility = Visibility.Collapsed };
-        nextCopies = new DropDownButton
-        {
-            Foreground = secondary,
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            BorderThickness = new Thickness(0),
-            Padding = new Thickness(8, 4, 8, 4),
-            VerticalAlignment = VerticalAlignment.Center,
-            Visibility = Visibility.Collapsed,
-            Flyout = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft },
-        };
-        ToolTipService.SetToolTip(nextCopies, "Switch scanlation group");
-        AutomationProperties.SetName(nextCopies, "Scanlation group");
-        var heading = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0), Children = { nextTitle, nextScanlator, nextCopies } };
+        nextTitle = new TextBlock { Style = TextStyle("TzBodyStrong"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = Tz.Measure.Message };
+        nextSubtitle = new TextBlock { Style = TextStyle("TzCaption"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, Visibility = Visibility.Collapsed };
+        var heading = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tz.Space.Medium, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Tz.Space.Compact, 0, 0, 0), Children = { nextTitle, nextSubtitle } };
+        Root.SizeChanged += (_, _) => nextTitle.MaxWidth = Math.Clamp(Root.ActualWidth - 480, 100, Tz.Measure.Message);
         nextDrag = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
-        var thumbs = IconButton("\uF0E2", "Thumbnails (T)");
-        thumbs.Click += (_, _) => ToggleExplorer();
-        var gear = IconButton("\uE713", "Reader settings");
+        var readingMode = IconButton(Icons.BookOpen, "Reading mode");
+        readingMode.Content = new FontIcon { Glyph = Icons.BookOpen, FontFamily = (FontFamily)Application.Current.Resources["TzIconFont"], FontSize = Tz.Icon.Medium };
+        readingMode.Click += (_, _) => CycleReadingMode();
+        var gear = IconButton(Icons.Settings, "Reader settings");
         gear.Flyout = BuildSettingsFlyout();
-        var full = IconButton("\uE740", "Full screen (F11)");
+        var full = IconButton(Icons.Maximize, "Full screen (F11)");
         nextFullIcon = (FontIcon)full.Content;
         full.Click += (_, _) => ToggleFullscreen();
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { thumbs, gear, full } };
-        nextCaption = new ColumnDefinition { Width = new GridLength(140) };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tz.Space.Tiny, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0), Children = { readingMode, gear, full } };
+        nextCaption = new ColumnDefinition { Width = new GridLength(Tz.Size.CaptionButtons + Tz.Space.Medium) };
+        var captionHeight = App.MainWindow.AppWindow.TitleBar.Height / (Root.XamlRoot?.RasterizationScale ?? 1);
         nextTop = new Grid
         {
-            Height = 48,
+            Name = "ReaderTop",
+            Height = captionHeight,
             VerticalAlignment = VerticalAlignment.Top,
-            Padding = new Thickness(8, 0, 0, 0),
-            ColumnSpacing = 4,
+            Padding = new Thickness(Tz.Space.Small, 0, 0, 0),
+            ColumnSpacing = Tz.Space.XSmall,
             Background = bar,
             BorderBrush = stroke,
-            BorderThickness = new Thickness(0, 0, 0, 1),
+            BorderThickness = new Thickness(0, 0, 0, Tz.Space.Hairline),
             RequestedTheme = ElementTheme.Dark,
             ColumnDefinitions =
             {
@@ -152,11 +111,11 @@ public sealed partial class ReaderPage
         Grid.SetColumn(nextDrag, 2);
         Grid.SetColumn(actions, 3);
 
-        filmFactory = new ThumbFactory(thumbnails, 60, 88, JumpToPage);
+        filmFactory = new FilmFactory(this, thumbnails);
         filmRepeater = new ItemsRepeater
         {
             ItemTemplate = filmFactory,
-            Layout = new StackLayout { Orientation = Orientation.Horizontal, Spacing = 6 },
+            Layout = new StackLayout { Orientation = Orientation.Horizontal, Spacing = Tz.Space.Compact },
             XYFocusKeyboardNavigation = XYFocusKeyboardNavigationMode.Enabled,
             TabFocusNavigation = KeyboardNavigationMode.Once,
         };
@@ -169,143 +128,122 @@ public sealed partial class ReaderPage
             VerticalScrollMode = ScrollingScrollMode.Disabled,
             HorizontalScrollBarVisibility = ScrollingScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollingScrollBarVisibility.Hidden,
-            Height = 100,
+            Height = Tz.Size.FilmHeight + Tz.Space.XSmall,
+            HorizontalAlignment = HorizontalAlignment.Center,
             Visibility = Services.Settings.ReaderFilmstrip ? Visibility.Visible : Visibility.Collapsed,
-        };
-
-        filmToggle = new ToggleButton
-        {
-            Content = Icon("\uE786"),
-            Width = 40,
-            Height = 32,
-            Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(4),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        ToolTipService.SetToolTip(filmToggle, "Filmstrip (S)");
-        AutomationProperties.SetName(filmToggle, "Filmstrip (S)");
-        filmToggle.Click += (_, _) => ToggleFilmstrip();
-
-        spreadsText = new TextBlock { FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        spreadsPill = ModePill("\uE89A", spreadsText, "Spreads (D)");
-        spreadsPill.Click += (_, _) =>
-        {
-            SetLayout(layout == ReaderLayout.Double ? ReaderLayout.Single : ReaderLayout.Double);
-            ApplyNextState();
-        };
-        offsetPill = ModePill("\uE8AB", new TextBlock { Text = "Offset +1", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center }, "Offset pages by one (O)");
-        offsetPill.Click += (_, _) =>
-        {
-            ToggleOffset();
-            ApplyNextState();
         };
 
         nextSlider = new Slider
         {
+            Style = (Style)Application.Current.Resources["TzReaderSlider"],
             Minimum = 1,
             Maximum = 1,
             StepFrequency = 1,
             TickPlacement = TickPlacement.Inline,
-            IsThumbToolTipEnabled = true,
+            IsThumbToolTipEnabled = false,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(6, 0, 6, 0),
+            Margin = new Thickness(Tz.Space.Compact, 0, Tz.Space.Compact, 0),
         };
         AutomationProperties.SetName(nextSlider, "Page");
         nextSlider.ValueChanged += (_, e) => OnSliderChanged(e.NewValue, e.OldValue);
-
-        nextLabel = new TextBlock { Style = TextStyle("CaptionTextBlockStyle"), Foreground = secondary, VerticalAlignment = VerticalAlignment.Center, MinWidth = 96, TextAlignment = TextAlignment.Right };
-        var goTo = new Button
+        WireScrubber(nextSlider, vertical: false);
+        goToButton = new Button
         {
-            Content = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 8,
-                Children =
-                {
-                    new Border
-                    {
-                        BorderBrush = stroke,
-                        BorderThickness = new Thickness(1),
-                        CornerRadius = new CornerRadius(4),
-                        Padding = new Thickness(6, 0, 6, 1),
-                        Child = new TextBlock { Text = "G", FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
-                    },
-                    new TextBlock { Text = "Go to", FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
-                },
-            },
-            Height = 28,
-            Padding = new Thickness(8, 0, 10, 0),
-            CornerRadius = new CornerRadius(14),
+            Style = (Style)Application.Current.Resources["TzGhostButton"],
+            Content = string.Empty,
+            Padding = new Thickness(Tz.Space.Small, 0, Tz.Space.Small, 0),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        ToolTipService.SetToolTip(goTo, "Go to page (G)");
-        AutomationProperties.SetName(goTo, "Go to page (G)");
-        goTo.Click += (_, _) => ShowGoTo();
+        ToolTipService.SetToolTip(goToButton, "Go to page (G)");
+        AutomationProperties.SetName(goToButton, "Go to page (G)");
+        goToButton.Click += (_, _) => ShowGoTo();
 
-        nextPrev = IconButton("\uE892", "Previous chapter ([)");
+        nextPrev = IconButton(Icons.SkipBack, "Previous chapter ([)");
         nextPrev.Click += (_, _) => _ = GoChapterAsync(-1);
-        nextNext = IconButton("\uE893", "Next chapter (])");
+        nextPrevIcon = (FontIcon)nextPrev.Content;
+        nextPrevIcon.MirroredWhenRightToLeft = true;
+        nextNext = IconButton(Icons.SkipForward, "Next chapter (])");
         nextNext.Click += (_, _) => _ = NextChapterAsync();
-        foreach (var button in new[] { nextPrev, nextNext })
-        {
-            if (button.Content is FontIcon glyph)
-            {
-                glyph.MirroredWhenRightToLeft = true;
-            }
-        }
+        nextNextIcon = (FontIcon)nextNext.Content;
+        nextNextIcon.MirroredWhenRightToLeft = true;
 
-        navCluster = new Grid
+        navRow = new Grid
         {
-            ColumnSpacing = 6,
-            ColumnDefinitions =
-            {
-                new ColumnDefinition { Width = GridLength.Auto },
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                new ColumnDefinition { Width = GridLength.Auto },
-            },
-            Children = { nextPrev, nextSlider, nextNext },
+            ColumnSpacing = Tz.Space.Small,
+            ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition(), new ColumnDefinition(), new ColumnDefinition() },
+            Children = { nextPrev, nextSlider, goToButton, nextNext },
         };
-        Grid.SetColumn(nextSlider, 1);
-        Grid.SetColumn(nextNext, 2);
 
-        var controls = new Grid
-        {
-            ColumnSpacing = 6,
-            ColumnDefinitions =
-            {
-                new ColumnDefinition { Width = GridLength.Auto },
-                new ColumnDefinition { Width = GridLength.Auto },
-                new ColumnDefinition { Width = GridLength.Auto },
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                new ColumnDefinition { Width = GridLength.Auto },
-                new ColumnDefinition { Width = GridLength.Auto },
-            },
-            Children = { filmToggle, spreadsPill, offsetPill, navCluster, nextLabel, goTo },
-        };
-        UIElement[] order = [filmToggle, spreadsPill, offsetPill, navCluster, nextLabel, goTo];
-        for (var i = 0; i < order.Length; i++)
-        {
-            Grid.SetColumn((FrameworkElement)order[i], i);
-        }
-        Grid.SetRow(controls, 1);
+        Grid.SetRow(navRow, 1);
         nextBottom = new Grid
         {
+            Name = "ReaderBottom",
             VerticalAlignment = VerticalAlignment.Bottom,
-            Padding = new Thickness(12, 8, 12, 10),
-            RowSpacing = 8,
+            Padding = new Thickness(Tz.Space.Medium, Tz.Space.XSmall, Tz.Space.Medium, Tz.Space.XSmall),
+            RowSpacing = Tz.Space.Tiny,
             Background = bar,
             BorderBrush = stroke,
-            BorderThickness = new Thickness(0, 1, 0, 0),
+            BorderThickness = new Thickness(0, Tz.Space.Hairline, 0, 0),
             RequestedTheme = ElementTheme.Dark,
             RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Auto } },
-            Children = { filmScroll, controls },
+            Children = { filmScroll, navRow },
         };
 
         Root.Children.Insert(Root.Children.IndexOf(HintBar), nextBottom);
         Root.Children.Insert(Root.Children.IndexOf(HintBar), nextTop);
+        Root.SizeChanged += (_, _) => AlignTopChrome();
+        BuildPreviewControls();
+        Root.SizeChanged += (_, _) => ApplyBarsClass();
+        ApplyBarsClass();
         ApplyBackground();
         ApplyAutoHide();
         ApplyNextState();
+    }
+
+    private void AlignTopChrome()
+    {
+        if (nextTop is not { } top || Root.XamlRoot is null)
+        {
+            return;
+        }
+        var captionHeight = App.MainWindow.AppWindow.TitleBar.Height / Root.XamlRoot.RasterizationScale;
+        if (captionHeight > 0 && Math.Abs(top.Height - captionHeight) > 0.5)
+        {
+            top.Height = captionHeight;
+        }
+    }
+
+    private void ApplyBarsClass()
+    {
+        var paged = layout != ReaderLayout.Strip;
+        nextBottom!.Visibility = paged ? Visibility.Visible : Visibility.Collapsed;
+        filmScroll!.Visibility = paged && Services.Settings.ReaderFilmstrip ? Visibility.Visible : Visibility.Collapsed;
+        LayoutRail();
+    }
+
+    private void CycleReadingMode() => SetLayout(layout switch
+    {
+        ReaderLayout.Single => ReaderLayout.Double,
+        ReaderLayout.Double => ReaderLayout.Strip,
+        _ => ReaderLayout.Single,
+    });
+
+    private void ArrangeBarRow(bool rightToLeft)
+    {
+        if (navRow is null) return;
+        var order = Tsuzuki.Presentation.ReaderBarOrder.For(rightToLeft).LeftToRight;
+        for (var i = 0; i < order.Length; i++)
+        {
+            FrameworkElement part = order[i] switch
+            {
+                Tsuzuki.Presentation.ReaderBarPart.PrevChapter => nextPrev!,
+                Tsuzuki.Presentation.ReaderBarPart.Track => nextSlider!,
+                Tsuzuki.Presentation.ReaderBarPart.Position => goToButton!,
+                _ => nextNext!,
+            };
+            Grid.SetColumn(part, i);
+            navRow.ColumnDefinitions[i].Width = part == nextSlider ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+        }
     }
 
     private Flyout BuildSettingsFlyout()
@@ -315,14 +253,32 @@ public sealed partial class ReaderPage
         var fitChoice = new RadioButtons { Header = "Fit", Items = { "Fit to screen", "Fit width", "Original size" } };
         var offsetSwitch = new ToggleSwitch { Header = "Offset page pairs by one" };
         var backgroundChoice = new RadioButtons { Header = "Background", Items = { "Black", "Dark gray", "White" } };
-        var hideChoice = new ComboBox { Header = "Hide controls after", Items = { "2 seconds", "4 seconds", "8 seconds", "Never" }, MinWidth = 200 };
-        var wheelChoice = new ComboBox { Header = "Wheel scroll (long strip)", Items = { "System", "Quarter page", "Half page", "Full page" }, MinWidth = 200 };
+        var hideChoice = new ComboBox { Header = "Hide controls after", Items = { "2 seconds", "4 seconds", "8 seconds", "Never" }, MinWidth = Tz.Measure.Field };
+        var wheelChoice = new ComboBox { Header = "Wheel scroll (long strip)", Items = { "System", "Quarter page", "Half page", "Full page" }, MinWidth = Tz.Measure.Field };
+        var sideChoice = new ComboBox { Header = "Scroll slider", Items = { "Left", "Right" } };
+        sideChoice.SelectionChanged += (_, _) =>
+        {
+            if (syncingSettings || sideChoice.SelectedIndex < 0) return;
+            Services.Settings.StripSliderLeft = sideChoice.SelectedIndex == 0;
+            Services.Settings.Save();
+            LayoutRail();
+        };
+        var copiesChoice = new RadioButtons { Header = "Scanlation group" };
+        var filmstripItem = new ToggleMenuFlyoutItem { Text = "Filmstrip (S)" };
+        var explorerItem = new MenuFlyoutItem { Text = "Page thumbnails (T)" };
         AutomationProperties.SetName(layoutChoice, "Layout");
         AutomationProperties.SetName(directionChoice, "Reading direction");
         AutomationProperties.SetName(fitChoice, "Fit");
         AutomationProperties.SetName(offsetSwitch, "Offset page pairs by one");
         AutomationProperties.SetName(backgroundChoice, "Background");
         AutomationProperties.SetName(hideChoice, "Hide controls after");
+        AutomationProperties.SetName(copiesChoice, "Scanlation group");
+        filmstripItem.Click += (_, _) =>
+        {
+            ToggleFilmstrip();
+            filmstripItem.IsChecked = Services.Settings.ReaderFilmstrip;
+        };
+        explorerItem.Click += (_, _) => ToggleExplorer();
 
         void Sync()
         {
@@ -334,7 +290,27 @@ public sealed partial class ReaderPage
             backgroundChoice.SelectedIndex = Math.Max(0, Array.IndexOf(BackgroundChoices, Services.Settings.ReaderBackground));
             hideChoice.SelectedIndex = Math.Max(0, Array.IndexOf(AutoHideChoices, Services.Settings.ReaderAutoHideMs));
             wheelChoice.SelectedIndex = Math.Min(3, Math.Max(0, Services.Settings.ReaderWheelScroll));
+            var copies = CurrentCopies();
+            if (copies.Count > 1)
+            {
+                copiesChoice.Items.Clear();
+                foreach (var copy in copies)
+                {
+                    copiesChoice.Items.Add(copy.Scanlator ?? "Unknown group");
+                }
+                copiesChoice.SelectedIndex = copies.FindIndex(c => c.ChapterId == chapter!.ChapterId);
+                copiesChoice.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                copiesChoice.Items.Clear();
+                copiesChoice.Visibility = Visibility.Collapsed;
+            }
+            filmstripItem.IsChecked = Services.Settings.ReaderFilmstrip;
             var paged = layout != ReaderLayout.Strip;
+            filmstripItem.Visibility = paged ? Visibility.Visible : Visibility.Collapsed;
+            sideChoice.Visibility = paged ? Visibility.Collapsed : Visibility.Visible;
+            sideChoice.SelectedIndex = Services.Settings.StripSliderLeft ? 0 : 1;
             directionChoice.IsEnabled = paged;
             fitChoice.IsEnabled = paged;
             offsetSwitch.IsEnabled = layout == ReaderLayout.Double;
@@ -400,15 +376,26 @@ public sealed partial class ReaderPage
                 UpdateStripWheelOwnership();
             }
         };
+        copiesChoice.SelectionChanged += (_, _) =>
+        {
+            if (!syncingSettings && copiesChoice.SelectedIndex >= 0)
+            {
+                var copies = CurrentCopies();
+                if (copiesChoice.SelectedIndex < copies.Count)
+                {
+                    _ = Log.Guard("reader switch copy", () => SwitchCopyAsync(copies[copiesChoice.SelectedIndex]));
+                }
+            }
+        };
 
         var flyout = new Flyout
         {
             Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
             Content = new StackPanel
             {
-                Spacing = 16,
-                Width = 260,
-                Children = { layoutChoice, directionChoice, fitChoice, offsetSwitch, backgroundChoice, hideChoice, wheelChoice },
+                Spacing = Tz.Space.Large,
+                Width = Tz.Measure.Menu,
+                Children = { layoutChoice, directionChoice, fitChoice, offsetSwitch, sideChoice, backgroundChoice, hideChoice, wheelChoice, copiesChoice, filmstripItem, explorerItem },
             },
         };
         flyout.Opening += (_, _) => Sync();
@@ -416,20 +403,31 @@ public sealed partial class ReaderPage
         return flyout;
     }
 
+    private static Windows.UI.Color ResourceColor(string key) => Application.Current.Resources[key] switch
+    {
+        Windows.UI.Color color => color,
+        SolidColorBrush brush => brush.Color,
+        _ => Microsoft.UI.Colors.Transparent,
+    };
+
     private void ApplyBackground()
     {
         var choice = Services.Settings.ReaderBackground;
         var light = choice == "white";
-        Root.Background = new SolidColorBrush(choice switch
+        if (current == this)
         {
-            "gray" => Windows.UI.Color.FromArgb(255, 0x14, 0x15, 0x19),
-            "white" => Microsoft.UI.Colors.White,
-            _ => Microsoft.UI.Colors.Black,
+            App.MainWindow.SetCaptionContrast(chromeVisible || !light);
+        }
+        Ground.Background = new SolidColorBrush(choice switch
+        {
+            "gray" => Design.Theme.Color("TzReaderChrome"),
+            "white" => ResourceColor("TzOnImageColor"),
+            _ => ResourceColor("TzOnImageScrimBase"),
         });
-        var ink = new SolidColorBrush(light ? Windows.UI.Color.FromArgb(255, 0x1A, 0x1A, 0x1A) : Microsoft.UI.Colors.White);
+        var ink = new SolidColorBrush(light ? ResourceColor("TzReaderBackground") : ResourceColor("TzOnImageColor"));
         MessageTitle.Foreground = ink;
         LoadingRing.Foreground = ink;
-        MessageBody.Foreground = new SolidColorBrush(light ? Windows.UI.Color.FromArgb(178, 0, 0, 0) : Windows.UI.Color.FromArgb(176, 255, 255, 255));
+        MessageBody.Foreground = Design.Theme.Brush(light ? "TzOnImageScrim" : "TzOnImageSecondary");
     }
 
     private void ApplyAutoHide()
@@ -447,20 +445,22 @@ public sealed partial class ReaderPage
 
     private void ApplyNextState()
     {
-        if (spreadsPill is null || offsetPill is null || spreadsText is null || filmToggle is null)
+        if (nextBottom is not null)
         {
-            return;
+            ApplyBarsClass();
+            RebuildFilm();
+            StepStage(animate: false);
         }
-        var spreads = layout == ReaderLayout.Double;
-        spreadsPill.IsChecked = spreads;
-        spreadsText.Text = spreads ? "Spreads on" : "Spreads off";
-        offsetPill.IsChecked = spreadOffset;
-        offsetPill.Visibility = spreads ? Visibility.Visible : Visibility.Collapsed;
-        filmToggle.IsChecked = Services.Settings.ReaderFilmstrip;
         var flow = rightToLeft && layout != ReaderLayout.Strip ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
-        if (navCluster is not null)
+        ArrangeBarRow(flow == FlowDirection.RightToLeft);
+        if (nextSlider is not null)
         {
-            navCluster.FlowDirection = flow;
+            nextSlider.FlowDirection = flow;
+        }
+        if (nextPrevIcon is not null && nextNextIcon is not null)
+        {
+            nextPrevIcon.FlowDirection = flow;
+            nextNextIcon.FlowDirection = flow;
         }
         if (filmScroll is not null)
         {
@@ -479,38 +479,14 @@ public sealed partial class ReaderPage
 
     private void UpdateNextTitle()
     {
-        if (nextTitle is null || nextScanlator is null || nextCopies is null || chapter is not { } current)
+        if (nextTitle is null || nextSubtitle is null || chapter is not { } current)
         {
             return;
         }
         var number = current.ChapterNumber >= 0 ? "Ch. " + Format.ChapterNumber(current.ChapterNumber) : current.Name;
-        nextTitle.Text = manga?.Title is { Length: > 0 } title ? $"{number} · {title}" : number;
-        var copies = CurrentCopies();
-        if (copies.Count > 1)
-        {
-            var menu = (MenuFlyout)nextCopies.Flyout;
-            menu.Items.Clear();
-            foreach (var copy in copies)
-            {
-                var item = new RadioMenuFlyoutItem
-                {
-                    Text = copy.Scanlator ?? "Unknown group",
-                    GroupName = "copies",
-                    IsChecked = copy.ChapterId == current.ChapterId,
-                };
-                item.Click += (_, _) => _ = Log.Guard("reader switch copy", () => SwitchCopyAsync(copy));
-                menu.Items.Add(item);
-            }
-            nextCopies.Content = current.Scanlator ?? "Unknown group";
-            nextCopies.Visibility = Visibility.Visible;
-            nextScanlator.Visibility = Visibility.Collapsed;
-        }
-        else
-        {
-            nextScanlator.Text = current.Scanlator ?? string.Empty;
-            nextScanlator.Visibility = current.Scanlator is null ? Visibility.Collapsed : Visibility.Visible;
-            nextCopies.Visibility = Visibility.Collapsed;
-        }
+        nextTitle.Text = manga?.Title is { Length: > 0 } title ? title : number;
+        nextSubtitle.Text = current.ChapterNumber >= 0 ? "Chapter " + Format.ChapterNumber(current.ChapterNumber) : current.Name;
+        nextSubtitle.Visibility = nextTitle.Text == number ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private List<ChapterRow> CurrentCopies()
@@ -536,14 +512,11 @@ public sealed partial class ReaderPage
 
     private void ToggleFilmstrip()
     {
-        if (filmScroll is null)
-        {
-            return;
-        }
+        if (filmScroll is null || layout == ReaderLayout.Strip) return;
         var show = !Services.Settings.ReaderFilmstrip;
         Services.Settings.ReaderFilmstrip = show;
         Services.Settings.Save();
-        filmScroll.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        ApplyBarsClass();
         Flash(show ? "Filmstrip on" : "Filmstrip off");
         SetChrome(true);
         ApplyNextState();
@@ -559,22 +532,17 @@ public sealed partial class ReaderPage
         {
             explorerRepeater.ItemsSource = null;
         }
+        CancelPreview();
         filmFactory?.Reset();
         explorerFactory?.Reset();
         if (pages.Count == 0 || chapter is null)
         {
             thumbnails.Clear();
-            if (nextLabel is not null)
-            {
-                nextLabel.Text = string.Empty;
-            }
+            goToButton!.Content = string.Empty;
             return;
         }
         thumbnails.Load(pages, chapter.Source);
-        if (filmRepeater is not null)
-        {
-            filmRepeater.ItemsSource = Enumerable.Range(0, pages.Count).ToList();
-        }
+        RebuildFilm();
         if (explorerRepeater is not null)
         {
             explorerRepeater.ItemsSource = Enumerable.Range(0, pages.Count).ToList();
@@ -588,27 +556,11 @@ public sealed partial class ReaderPage
     private void UpdateThumbPosition(int first, int? second)
     {
         var last = second ?? first;
-        filmFactory?.SetCurrent(first, last);
         explorerFactory?.SetCurrent(first, last);
-        if (nextLabel is not null)
-        {
-            nextLabel.Text = pages.Count == 0 ? string.Empty : PositionLabel(first, second);
-        }
-        if (filmScroll?.Visibility == Visibility.Visible && filmRepeater?.ItemsSource is not null && first < pages.Count)
-        {
-            var element = filmRepeater.GetOrCreateElement(first);
-            element.StartBringIntoView(new BringIntoViewOptions { HorizontalAlignmentRatio = 0.5, AnimationDesired = !Motion.Reduced });
-        }
-    }
-
-    private string PositionLabel(int first, int? second)
-    {
-        if (layout != ReaderLayout.Double)
-        {
-            return $"Page {first + 1} / {pages.Count}";
-        }
-        var (at, count) = Planner().Position(first);
-        return second is { } s ? $"Spread {at} / {count} · pp. {first + 1}–{s + 1}" : $"Spread {at} / {count} · p. {first + 1}";
+        if (layout == ReaderLayout.Strip) return;
+        goToButton!.Content = second is int end ? $"{first + 1}–{end + 1} of {pages.Count}" : $"{first + 1} of {pages.Count}";
+        AutomationProperties.SetName(goToButton, $"{goToButton.Content}, go to page");
+        HighlightFilm(first);
     }
 
     private void OnSliderChanged(double value, double previous)
@@ -663,7 +615,7 @@ public sealed partial class ReaderPage
         {
             BuildExplorer();
         }
-        explorerTitle!.Text = $"{ChapterTitle(chapter)} · {pages.Count} pages";
+        explorerTitle!.Text = $"{ChapterTitle(chapter)}, {pages.Count} pages";
         explorerRepeater!.ItemsSource ??= Enumerable.Range(0, pages.Count).ToList();
         var (first, second) = layout == ReaderLayout.Strip ? (index, null) : SpreadFor(index);
         explorerFactory!.SetCurrent(first, second ?? first);
@@ -700,33 +652,33 @@ public sealed partial class ReaderPage
 
     private void BuildExplorer()
     {
-        explorerFactory = new ThumbFactory(thumbnails, 120, 176, page =>
+        explorerFactory = new ThumbFactory(thumbnails, Tz.Size.ExplorerWidth, Tz.Size.ExplorerHeight, page =>
         {
             CloseExplorer();
             JumpToPage(page);
-        });
+        }, Tz.Radius("TzCoverRadius"));
         explorerRepeater = new ItemsRepeater
         {
             ItemTemplate = explorerFactory,
             Layout = new UniformGridLayout
             {
-                MinItemWidth = 120,
-                MinItemHeight = 176,
-                MinRowSpacing = 12,
-                MinColumnSpacing = 12,
+                MinItemWidth = Tz.Size.ExplorerWidth,
+                MinItemHeight = Tz.Size.ExplorerHeight,
+                MinRowSpacing = Tz.Space.Medium,
+                MinColumnSpacing = Tz.Space.Medium,
                 ItemsJustification = UniformGridLayoutItemsJustification.Center,
             },
             XYFocusKeyboardNavigation = XYFocusKeyboardNavigationMode.Enabled,
             TabFocusNavigation = KeyboardNavigationMode.Once,
-            Margin = new Thickness(24, 4, 24, 24),
+            Margin = new Thickness(Tz.Space.Section, Tz.Space.XSmall, Tz.Space.Section, Tz.Space.Section),
         };
         AutomationProperties.SetName(explorerRepeater, "Pages");
-        explorerTitle = new TextBlock { Style = TextStyle("SubtitleTextBlockStyle"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        var close = IconButton("\uE711", "Close thumbnails (Esc)");
+        explorerTitle = new TextBlock { Style = TextStyle("TzSubtitle"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var close = IconButton(Icons.Close, "Close thumbnails (Esc)");
         close.Click += (_, _) => CloseExplorer();
         var header = new Grid
         {
-            Padding = new Thickness(24, 16, 12, 12),
+            Padding = new Thickness(Tz.Space.Section, Tz.Space.Large, Tz.Space.Medium, Tz.Space.Medium),
             ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }, new ColumnDefinition { Width = GridLength.Auto } },
             Children = { explorerTitle, close },
         };
@@ -735,19 +687,19 @@ public sealed partial class ReaderPage
         Grid.SetRow(scroll, 1);
         var panel = new Grid
         {
-            MaxWidth = 1120,
-            Margin = new Thickness(48, 40, 48, 40),
-            CornerRadius = new CornerRadius(8),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(250, 0x14, 0x15, 0x19)),
-            BorderBrush = new SolidColorBrush(NextStrokeColor),
-            BorderThickness = new Thickness(1),
+            MaxWidth = Tz.Measure.List,
+            Margin = new Thickness(Tz.Space.ListEnd, Tz.Space.Block, Tz.Space.ListEnd, Tz.Space.Block),
+            CornerRadius = Tz.Radius("TzCardRadius"),
+            Background = Design.Theme.Brush("TzReaderChrome"),
+            BorderBrush = Design.Theme.Brush("TzOnImageStroke"),
+            BorderThickness = new Thickness(Tz.Space.Hairline),
             RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = new GridLength(1, GridUnitType.Star) } },
             Children = { header, scroll },
         };
         AutomationProperties.SetName(panel, "Page thumbnails");
         explorer = new Grid
         {
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(153, 0, 0, 0)),
+            Background = Design.Theme.Brush("TzOnImageScrim"),
             RequestedTheme = ElementTheme.Dark,
             Visibility = Visibility.Collapsed,
             Children = { panel },
@@ -764,3 +716,4 @@ public sealed partial class ReaderPage
         Root.Children.Insert(Root.Children.IndexOf(ShortcutLayer), explorer);
     }
 }
+

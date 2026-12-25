@@ -2,20 +2,32 @@ package dev.errnolink.tsuzuki.mangadex
 
 import exh.md.MangaDexPreferences
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
 class AutoTrackState(private val store: PreferenceStore = Injekt.get()) {
-    private fun cursorPref() = store.getLong(CURSOR_KEY, 0L)
+    private fun progressPref() = store.getString(PROGRESS_KEY, "")
+    private fun signedInPref() = store.getStringSet(SIGNED_IN_KEY, emptySet())
     private fun summaryPref() = store.getString(SUMMARY_KEY, "")
     private fun noLinkPref() = store.getStringSet(NO_LINK_KEY, emptySet())
 
-    fun cursor(): Long = cursorPref().get()
+    fun progress(): AutoTrackProgress = progressPref().get().takeIf { it.isNotEmpty() }
+        ?.let { runCatching { Json.decodeFromString<AutoTrackProgress>(it) }.getOrNull() } ?: AutoTrackProgress()
 
-    fun setCursor(value: Long) {
-        cursorPref().set(value)
-    }
+    fun setProgress(value: AutoTrackProgress) = progressPref().set(Json.encodeToString(value))
+
+    fun clearProgress() = progressPref().delete()
+
+    /** The reader signed in to [services]. Every title is still open for them, however far the run got before. */
+    fun signedIn(services: Set<String>) = signedInPref().set(signedInPref().get() + services)
+
+    /** The sign-ins since this was asked last. */
+    fun takeSignedIn(): Set<String> = signedInPref().get().also { if (it.isNotEmpty()) signedInPref().delete() }
 
     fun summary(): String = summaryPref().get()
 
@@ -25,15 +37,20 @@ class AutoTrackState(private val store: PreferenceStore = Injekt.get()) {
 
     fun cacheNoLink(mangaId: Long, services: Collection<String>, nowMs: Long) {
         if (services.isEmpty()) return
-        noLinkPref().set(noLinkPref().get() + services.map { encodeNoLink(mangaId, it, nowMs) })
+        val fresh = noLinkPref().get().filter { entry -> parseNoLink(entry)?.let { nowMs - it.third < NO_LINK_TTL_MS } == true }
+        noLinkPref().set(fresh.toSet() + services.map { encodeNoLink(mangaId, it, nowMs) })
     }
 
     fun activeNoLink(nowMs: Long): Map<Long, Set<String>> = activeNoLinkPairs(noLinkPref().get(), nowMs)
 
     companion object {
-        const val CURSOR_KEY = "tsuzuki_auto_track_cursor"
+        /** App state, so not in backups: another phone has other ids. */
+        val PROGRESS_KEY = Preference.appStateKey("tsuzuki_auto_track_progress")
+        val SIGNED_IN_KEY = Preference.appStateKey("tsuzuki_auto_track_signed_in")
         const val SUMMARY_KEY = "tsuzuki_auto_track_summary"
-        const val NO_LINK_KEY = "tsuzuki_auto_track_nolink"
+
+        /** A new name, because the old list also holds every title that was tried during an outage, and all of AniList. */
+        val NO_LINK_KEY = Preference.appStateKey("tsuzuki_auto_track_nolink")
         const val NO_LINK_TTL_MS = 30L * 24 * 60 * 60 * 1000
 
         fun encodeNoLink(mangaId: Long, service: String, nowMs: Long) = "$mangaId|$service|$nowMs"
@@ -58,11 +75,6 @@ data class AutoTrackCandidate(
     val mangaId: Long,
     val services: Set<String>,
 )
-
-fun remainingAfter(candidates: List<AutoTrackCandidate>, cursorId: Long): List<AutoTrackCandidate> {
-    val index = candidates.indexOfFirst { it.mangaId == cursorId }
-    return if (index < 0) candidates else candidates.drop(index + 1)
-}
 
 fun buildCandidates(
     favorites: List<Pair<Long, Long>>,
@@ -94,6 +106,7 @@ fun buildSummary(
     alreadyLinked: Int,
     noLinkTitles: Int,
     skippedByRating: Int,
+    unchecked: Int = 0,
 ): String {
     val parts = mutableListOf<String>()
     val linkedParts = MangaDexPreferences.serviceCodes
@@ -103,17 +116,17 @@ fun buildSummary(
     if (alreadyLinked > 0) parts += "${groupedCount(alreadyLinked)} already linked"
     if (noLinkTitles > 0) parts += "${groupedCount(noLinkTitles)} have no link on MangaDex"
     if (skippedByRating > 0) parts += "${groupedCount(skippedByRating)} skipped by content rating"
+    if (unchecked > 0) parts += "${groupedCount(unchecked)} could not be checked"
     return parts.joinToString(". ") + "."
 }
 
-internal class AutoTrackPacer(private val intervalMs: Long) {
-    private var first = true
+/** Lets one caller through every [intervalMs]. */
+internal class AutoTrackPacer(private val intervalMs: Long, private val now: () -> Long = { System.nanoTime() / 1_000_000 }) {
+    private val turn = Mutex()
+    private var last: Long? = null
 
-    suspend fun gate() {
-        if (first) {
-            first = false
-        } else {
-            delay(intervalMs)
-        }
+    suspend fun gate() = turn.withLock {
+        last?.let { delay(it + intervalMs - now()) }
+        last = now()
     }
 }

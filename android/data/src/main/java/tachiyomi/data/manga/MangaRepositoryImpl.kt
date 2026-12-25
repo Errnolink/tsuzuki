@@ -14,6 +14,7 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.model.MangaWithChapterCount
 import tachiyomi.domain.manga.repository.MangaRepository
+import tachiyomi.domain.merge.MergeUseSwitch
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -53,6 +54,11 @@ class MangaRepositoryImpl(
         return handler.awaitList { mangasQueries.getFavorites(MangaMapper::mapManga) }
     }
 
+    override suspend fun getFavoritesByIds(ids: List<Long>): List<Manga> {
+        if (ids.isEmpty()) return emptyList()
+        return handler.awaitList { mangasQueries.getFavoritesByIds(ids, MangaMapper::mapManga) }
+    }
+
     override fun getFavoritesAsFlow(): Flow<List<Manga>> {
         return handler.subscribeToList(debounceMillis = 300) { mangasQueries.getFavorites(MangaMapper::mapManga) }
             .distinctUntilChanged()
@@ -63,12 +69,20 @@ class MangaRepositoryImpl(
     }
 
     override suspend fun getLibraryManga(): List<LibraryManga> {
-        return handler.awaitList { libraryViewQueries.library(MangaMapper::mapLibraryManga) }
+        return if (MergeUseSwitch.enabled) {
+            handler.awaitList { merge_libraryQueries.libraryConverted(MangaMapper::mapLibraryManga) }
+        } else {
+            handler.awaitList { libraryViewQueries.library(MangaMapper::mapLibraryManga) }
+        }
     }
 
     override fun getLibraryMangaAsFlow(): Flow<List<LibraryManga>> {
         return handler.subscribeToList(debounceMillis = 300) {
-            libraryViewQueries.library(MangaMapper::mapLibraryManga)
+            if (MergeUseSwitch.enabled) {
+                merge_libraryQueries.libraryConverted(MangaMapper::mapLibraryManga)
+            } else {
+                libraryViewQueries.library(MangaMapper::mapLibraryManga)
+            }
         }.distinctUntilChanged()
     }
 
@@ -134,14 +148,60 @@ class MangaRepositoryImpl(
         updateInfo: Boolean,
         // KMK <--
     ): List<Manga> {
+        if (manga.isEmpty()) return emptyList()
+        val resolvedOwners: Map<Pair<Long, String>, Manga> = if (MergeUseSwitch.enabled) {
+            handler.await {
+                buildMap {
+                    manga.groupBy { it.source }.forEach { (source, items) ->
+                        for (chunk in items.map { it.url }.distinct().chunked(500)) {
+                            merge_libraryQueries.liveOwnerMangasBySourceAndUrls(
+                                source = source,
+                                urls = chunk,
+                                mapper = MangaMapper::mapOriginOwnerManga,
+                            ).executeAsList().forEach { (originUrl, owner) ->
+                                putIfAbsent(source to originUrl, owner)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            emptyMap()
+        }
+
         if (!updateInfo) {
-            val existing = manga.map { getMangaByUrlAndSourceId(it.url, it.source) }
+            val unmatched = manga.filter { (it.source to it.url) !in resolvedOwners }
+            val existingByKey = if (unmatched.isEmpty()) {
+                emptyMap()
+            } else {
+                handler.await {
+                    buildMap {
+                        unmatched.groupBy { it.source }.forEach { (source, items) ->
+                            for (chunk in items.map { it.url }.distinct().chunked(500)) {
+                                mangasQueries.getMangasBySourceAndUrls(source, chunk, MangaMapper::mapManga)
+                                    .executeAsList()
+                                    .forEach { row -> putIfAbsent(row.source to row.url, row) }
+                            }
+                        }
+                    }
+                }
+            }
+            val existing = manga.map { resolvedOwners[it.source to it.url] ?: existingByKey[it.source to it.url] }
             val missing = manga.filterIndexed { index, _ -> existing[index] == null }
             if (missing.isEmpty()) return existing.map { it!! }
             val inserted = insertNetworkMangaRows(missing, updateInfo).iterator()
             return existing.map { it ?: inserted.next() }
         }
-        return insertNetworkMangaRows(manga, updateInfo)
+        if (resolvedOwners.isEmpty()) {
+            return insertNetworkMangaRows(manga, updateInfo)
+        }
+        val toInsert = manga.filter { (it.source to it.url) !in resolvedOwners }
+        val inserted = if (toInsert.isEmpty()) {
+            emptyList<Manga>().iterator()
+        } else {
+            insertNetworkMangaRows(toInsert, updateInfo).iterator()
+        }
+        return manga.map { resolvedOwners[it.source to it.url] ?: inserted.next() }
     }
 
     private suspend fun insertNetworkMangaRows(manga: List<Manga>, updateInfo: Boolean): List<Manga> {
@@ -189,6 +249,11 @@ class MangaRepositoryImpl(
     private suspend fun partialUpdate(vararg mangaUpdates: MangaUpdate) {
         handler.await(inTransaction = true) {
             mangaUpdates.forEach { value ->
+                // Browse, bulk-add and follows can all hold a stale copy of a now-merged child.
+                val owned = value.favorite == true && (
+                    mergedQueries.activeParent(value.id).executeAsOneOrNull() != null ||
+                        (MergeUseSwitch.enabled && merge_libraryQueries.liveOriginOwnerOfMangaRow(value.id).executeAsOneOrNull() != null)
+                    )
                 mangasQueries.update(
                     source = value.source,
                     url = value.url,
@@ -199,7 +264,7 @@ class MangaRepositoryImpl(
                     title = value.title,
                     status = value.status,
                     thumbnailUrl = value.thumbnailUrl,
-                    favorite = value.favorite,
+                    favorite = if (owned) false else value.favorite,
                     lastUpdate = value.lastUpdate,
                     nextUpdate = value.nextUpdate,
                     calculateInterval = value.fetchInterval?.toLong(),
@@ -207,7 +272,7 @@ class MangaRepositoryImpl(
                     viewer = value.viewerFlags,
                     chapterFlags = value.chapterFlags,
                     coverLastModified = value.coverLastModified,
-                    dateAdded = value.dateAdded,
+                    dateAdded = if (owned) null else value.dateAdded,
                     mangaId = value.id,
                     updateStrategy = value.updateStrategy?.let(UpdateStrategyColumnAdapter::encode),
                     version = value.version,
@@ -246,7 +311,11 @@ class MangaRepositoryImpl(
     }
 
     override suspend fun getReadMangaNotInLibraryView(): List<LibraryManga> {
-        return handler.awaitList { libraryViewQueries.readMangaNonLibrary(MangaMapper::mapLibraryManga) }
+        return if (MergeUseSwitch.enabled) {
+            handler.awaitList { merge_libraryQueries.readMangaNonLibraryConverted(MangaMapper::mapLibraryManga) }
+        } else {
+            handler.awaitList { libraryViewQueries.readMangaNonLibrary(MangaMapper::mapLibraryManga) }
+        }
     }
     // SY <--
 }

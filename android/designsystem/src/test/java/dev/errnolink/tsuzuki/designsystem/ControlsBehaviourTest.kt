@@ -5,6 +5,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class ControlsBehaviourTest {
+    @Test
+    fun `segmented gestures cancel vertical drags and claim horizontal drags`() {
+        assertEquals(SegmentGestureDirection.Pending, segmentGestureDirection(2f, 3f, 8f))
+        assertEquals(SegmentGestureDirection.Vertical, segmentGestureDirection(4f, 12f, 8f))
+        assertEquals(SegmentGestureDirection.Horizontal, segmentGestureDirection(12f, 4f, 8f))
+    }
+
 
     // slider value from a drag or tap position
 

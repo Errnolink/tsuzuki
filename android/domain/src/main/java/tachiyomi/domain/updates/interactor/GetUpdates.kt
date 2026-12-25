@@ -19,16 +19,23 @@ class GetUpdates(
         return repository.awaitWithRead(read, after, limit = 500)
     }
 
+    suspend fun awaitFeedChapterIds(
+        after: Long,
+        query: String,
+        hideExcludedScanlators: Boolean,
+    ): List<Long> = repository.awaitFeedChapterIds(after, query, hideExcludedScanlators)
+
     fun subscribe(
         instant: Instant,
         unread: Boolean?,
         started: Boolean?,
         bookmarked: Boolean?,
         hideExcludedScanlators: Boolean,
+        limit: Long = 500,
     ): Flow<List<UpdatesWithRelations>> {
         return repository.subscribeAll(
             instant.toEpochMilli(),
-            limit = 500,
+            limit = limit,
             unread = unread,
             started = started,
             bookmarked = bookmarked,

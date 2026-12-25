@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
@@ -38,6 +39,8 @@ import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 
@@ -62,6 +65,7 @@ class DownloadJobTest {
         workerParams = mockk(relaxed = true)
 
         downloadManager = mockk {
+            coEvery { awaitRestored() } just runs
             every { downloaderStart() } answers
                 {
                     downloaderRunning = true
@@ -69,6 +73,7 @@ class DownloadJobTest {
                 }
             every { downloaderStop(any()) } answers { downloaderRunning = false }
             every { pauseDownloads() } answers { downloaderRunning = false }
+            every { interruptDownloads() } answers { downloaderRunning = false }
             every { isRunning } answers { downloaderRunning }
         }
         Injekt.addSingleton(downloadManager)
@@ -124,34 +129,42 @@ class DownloadJobTest {
             verify(exactly = 0) { downloadManager.downloaderStop(any()) }
         }
 
-    @Test
-    fun `given system stops the worker when doWork then downloader is paused`() = runTest {
-        val worker = DownloadJob(context, workerParams)
-        val work = async { worker.doWork() }
-        delay(5.seconds)
+    @ParameterizedTest
+    @ValueSource(
+        ints = [
+            WorkInfo.STOP_REASON_QUOTA,
+            // Android 15 ends the work after six hours in the background
+            WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT,
+            // Below API 31
+            WorkInfo.STOP_REASON_UNKNOWN,
+        ],
+    )
+    fun `given system stops the worker when doWork then downloads wait for its return`(reason: Int) = runTest {
+        stopDuringWork(reason)
 
-        worker.stop(WorkInfo.STOP_REASON_QUOTA)
-        work.cancel()
-        advanceUntilIdle()
-
-        verify(exactly = 1) { downloadManager.pauseDownloads() }
+        verify(exactly = 1) { downloadManager.interruptDownloads() }
+        verify(exactly = 0) { downloadManager.pauseDownloads() }
         assertEquals(false, downloaderRunning)
     }
 
     @Test
-    fun `given system stops the worker below API 31 when doWork then downloader is paused`() =
-        runTest {
-            val worker = DownloadJob(context, workerParams)
-            val work = async { worker.doWork() }
-            delay(5.seconds)
+    fun `given user stops the app's work when doWork then downloader stays paused`() = runTest {
+        stopDuringWork(WorkInfo.STOP_REASON_USER)
 
-            worker.stop(WorkInfo.STOP_REASON_UNKNOWN)
-            work.cancel()
-            advanceUntilIdle()
+        verify(exactly = 1) { downloadManager.pauseDownloads() }
+        verify(exactly = 0) { downloadManager.interruptDownloads() }
+        assertEquals(false, downloaderRunning)
+    }
 
-            verify(exactly = 1) { downloadManager.pauseDownloads() }
-            assertEquals(false, downloaderRunning)
-        }
+    private suspend fun TestScope.stopDuringWork(reason: Int) {
+        val worker = DownloadJob(context, workerParams)
+        val work = async { worker.doWork() }
+        delay(5.seconds)
+
+        worker.stop(reason)
+        work.cancel()
+        advanceUntilIdle()
+    }
 
     @Test
     fun `given network watcher fails when doWork then downloader is paused`() = runTest {

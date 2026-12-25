@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.runtime.Immutable
 import cafe.adriel.voyager.core.model.StateScreenModel
 import cafe.adriel.voyager.core.model.screenModelScope
+import dev.errnolink.tsuzuki.data.library.MissReason
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.extension.interactor.GetExtensionsByType
@@ -12,9 +13,14 @@ import eu.kanade.presentation.components.SEARCH_DEBOUNCE_MILLIS
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
+import eu.kanade.tachiyomi.extension.model.identityKey
+import eu.kanade.tachiyomi.source.getHomeUrlOrNull
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.util.system.LocaleHelper
+import eu.kanade.tachiyomi.util.system.isOnline
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
@@ -43,6 +49,8 @@ class ExtensionsScreenModel(
     private val getExtensions: GetExtensionsByType = Injekt.get(),
 ) : StateScreenModel<ExtensionsScreenModel.State>(State()) {
 
+    private var refreshJob: Job? = null
+
     private val currentDownloads = MutableStateFlow<Map<String, InstallStep>>(hashMapOf())
 
     init {
@@ -51,12 +59,9 @@ class ExtensionsScreenModel(
             {
                 ExtensionUiModel.Item(
                     it,
-                    map[
-                        it.pkgName +
-                            // KMK -->
-                            "_${it.signatureHash}",
-                        // KMK <--
-                    ] ?: InstallStep.Idle,
+                    // KMK -->
+                    map[it.identityKey] ?: InstallStep.Idle,
+                    // KMK <--
                 )
             }
         }
@@ -154,7 +159,11 @@ class ExtensionsScreenModel(
                 when (extension) {
                     is Extension.Installed -> extension.sources.any { source ->
                         source.name.contains(subquery, ignoreCase = true) ||
-                            (source as? HttpSource)?.getHomeUrl()?.contains(subquery, ignoreCase = true) == true ||
+                            // KMK -->
+                            // An extension that fails to give its URL would crash the app
+                            (source as? HttpSource)?.getHomeUrlOrNull()
+                                ?.contains(subquery, ignoreCase = true) == true ||
+                            // KMK <--
                             source.id == subquery.toLongOrNull()
                     }
 
@@ -205,24 +214,17 @@ class ExtensionsScreenModel(
 
     private fun addDownloadState(extension: Extension, installStep: InstallStep) {
         currentDownloads.update {
-            it + Pair(
-                extension.pkgName +
-                    // KMK -->
-                    "_${extension.signatureHash}",
-                // KMK <--
-                installStep,
-            )
+            // KMK -->
+            it + Pair(extension.identityKey, installStep)
+            // KMK <--
         }
     }
 
     private fun removeDownloadState(extension: Extension) {
         currentDownloads.update {
-            it - (
-                extension.pkgName +
-                    // KMK -->
-                    "_${extension.signatureHash}"
-                // KMK <--
-                )
+            // KMK -->
+            it - extension.identityKey
+            // KMK <--
         }
     }
 
@@ -238,16 +240,27 @@ class ExtensionsScreenModel(
     }
 
     fun findAvailableExtensions() {
-        screenModelScope.launchIO {
-            mutableState.update { it.copy(isRefreshing = true) }
-
-            extensionManager.findAvailableExtensions(force = true)
+        if (refreshJob?.isActive == true) return
+        mutableState.update { it.copy(isRefreshing = true, refreshFault = null) }
+        refreshJob = screenModelScope.launchIO {
+            var fault: MissReason? = null
+            extensionManager.findAvailableExtensions(
+                force = true,
+                onFailure = { fault = MissReason.of(it, online = Injekt.get<Application>().isOnline()) },
+            )
 
             // Fake slower refresh so it doesn't seem like it's not doing anything
             delay(1.seconds)
 
-            mutableState.update { it.copy(isRefreshing = false) }
+            ensureActive()
+            mutableState.update { it.copy(isRefreshing = false, refreshFault = fault) }
         }
+    }
+
+    /** What was there stays. */
+    fun cancelRefresh() {
+        refreshJob?.cancel()
+        mutableState.update { it.copy(isRefreshing = false) }
     }
 
     fun trustExtension(extension: Extension.Untrusted) {
@@ -268,6 +281,8 @@ class ExtensionsScreenModel(
     data class State(
         val isLoading: Boolean = true,
         val isRefreshing: Boolean = false,
+        /** Why the last refresh brought nothing. */
+        val refreshFault: MissReason? = null,
         val items: ItemGroups = mutableMapOf(),
         val updates: Int = 0,
         val installer: BasePreferences.ExtensionInstaller? = null,

@@ -2,6 +2,7 @@ package eu.kanade.presentation.theme
 
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.LocalOverscrollFactory
+import dev.errnolink.tsuzuki.designsystem.TsuzukiCorners
 import dev.errnolink.tsuzuki.ui.utils.rememberIosOverscrollFactory
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,7 +33,9 @@ fun TachiyomiTheme(
     val mode by preferences.themeMode().collectAsState()
     val tsuzukiPreferences = remember { Injekt.get<dev.errnolink.tsuzuki.preference.TsuzukiPreferences>() }
     val coloursFromWallpaper by tsuzukiPreferences.coloursFromWallpaper().collectAsState()
+    val bookEdge by tsuzukiPreferences.bookEdge().collectAsState()
     TsuzukiTheme(
+        bookEdge = bookEdge,
         dark = when (mode) {
             ThemeMode.SYSTEM -> isSystemInDarkTheme()
             ThemeMode.LIGHT -> false
@@ -54,8 +57,7 @@ fun TachiyomiPreviewTheme(
 
 @Composable
 private fun BaseTachiyomiTheme(content: @Composable () -> Unit) {
-    val typography = remember { TsuzukiTypography() }
-    BaseTachiyomiThemeBody(typography, content)
+    BaseTachiyomiThemeBody(TsuzukiTheme.typography, content)
 }
 
 @Composable
@@ -125,9 +127,9 @@ private fun BaseTachiyomiThemeBody(tsuzukiType: TsuzukiTypography, content: @Com
         Shapes(
             extraSmall = RoundedCornerShape(8.dp),
             small = RoundedCornerShape(12.dp),
-            medium = RoundedCornerShape(14.dp),
-            large = RoundedCornerShape(20.dp),
-            extraLarge = RoundedCornerShape(28.dp),
+            medium = RoundedCornerShape(TsuzukiCorners.field),
+            large = RoundedCornerShape(TsuzukiCorners.group),
+            extraLarge = RoundedCornerShape(TsuzukiCorners.menu),
         )
     }
     MaterialExpressiveTheme(colorScheme = scheme, typography = m3Typography, shapes = shapes) {

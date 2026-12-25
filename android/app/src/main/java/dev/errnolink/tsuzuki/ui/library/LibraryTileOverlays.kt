@@ -9,15 +9,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -33,15 +28,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
-import dev.errnolink.tsuzuki.designsystem.CapsuleRestRadius
-import dev.errnolink.tsuzuki.designsystem.Check
 import dev.errnolink.tsuzuki.designsystem.ContinueButton
-import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
-import dev.errnolink.tsuzuki.designsystem.pressScale
-import dev.errnolink.tsuzuki.designsystem.pressShapeScale
-import dev.errnolink.tsuzuki.designsystem.rememberPressShapeState
 import dev.errnolink.tsuzuki.designsystem.M3Motion
 import dev.errnolink.tsuzuki.ui.shell.ShellBadge
 import eu.kanade.tachiyomi.ui.library.LibraryItem
@@ -81,9 +70,9 @@ data class LibraryTileOverlays(
             downloads = item.downloadCount.coerceAtLeast(0),
             read = item.libraryManga.unreadCount <= 0L,
             isLocal = item.isLocal,
-            sourceLanguage = item.sourceLanguage.takeIf { it.isNotEmpty() && item.source?.id != MERGED_SOURCE_ID },
+            sourceLanguage = item.sourceLanguage.takeIf { it.isNotEmpty() && !item.isMerged && item.source?.id != MERGED_SOURCE_ID },
             useLangIcon = item.useLangIcon,
-            sourceName = if (item.source?.id == MERGED_SOURCE_ID) mergedLabel else item.source?.name,
+            sourceName = if (item.isMerged || item.source?.id == MERGED_SOURCE_ID) mergedLabel else item.source?.name,
             continueChapterId = target?.chapterId,
             continueProgress = target?.progress,
             continueChapterNumber = target?.chapterNumber,
@@ -106,6 +95,8 @@ data class LibraryTileBadges(
     val languageIcon: Boolean = false,
     val source: Boolean = false,
     val continueButton: Boolean = false,
+    /** The play button stands apart from the count of unread chapters. */
+    val separatePlay: Boolean = false,
 )
 
 enum class LibraryTileBadgeKind {
@@ -219,22 +210,11 @@ fun BadgeNumberText(label: String, style: TextStyle, color: Color, modifier: Mod
 fun LibraryTileOverlayStack(
     overlays: LibraryTileOverlays,
     badges: LibraryTileBadges,
-    selected: Boolean,
     onResume: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val colors = TsuzukiTheme.colors
     val words = libraryBadgeWords()
     Box(modifier) {
-        if (selected) {
-            Box(
-                Modifier.align(Alignment.TopStart).padding(7.dp).size(26.dp)
-                    .background(colors.accent, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(TsuzukiIcons.Check, stringResource(MR.strings.tsuzuki_selected), Modifier.size(17.dp), tint = colors.onAccent)
-            }
-        }
         val badgeValues = overlays.resolvedBadges(badges, words.localLabel)
         if (badgeValues.isNotEmpty()) {
             Column(

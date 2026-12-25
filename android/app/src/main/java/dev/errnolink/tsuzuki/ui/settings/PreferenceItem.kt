@@ -1,40 +1,41 @@
 package dev.errnolink.tsuzuki.ui.settings
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import dev.errnolink.tsuzuki.designsystem.TsuzukiCorners
-import dev.errnolink.tsuzuki.designsystem.TsuzukiSpacing
-import dev.errnolink.tsuzuki.designsystem.TsuzukiText
-import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import dev.errnolink.tsuzuki.data.track.TrackerSignIn
+import dev.errnolink.tsuzuki.designsystem.GroupSurface
+import dev.errnolink.tsuzuki.designsystem.TsuzukiSpacing
+import dev.errnolink.tsuzuki.designsystem.TsuzukiText
+import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.SearchableSettings
 import eu.kanade.tachiyomi.data.track.RefreshResult
 import eu.kanade.tachiyomi.util.system.toast
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -42,9 +43,18 @@ import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
-import kotlin.time.Duration.Companion.seconds
 
 val LocalPreferenceHighlighted = compositionLocalOf(structuralEqualityPolicy()) { false }
+
+/** A search can ask for a row of a page that is already open; a page that opens looks for its row by itself. */
+internal object SettingsHighlight {
+    var asked by mutableIntStateOf(0)
+        private set
+
+    fun askAgain() {
+        asked++
+    }
+}
 
 @Composable
 fun PreferenceScaffold(
@@ -57,10 +67,11 @@ fun PreferenceScaffold(
     val preferences = itemsProvider()
     val sections = remember(preferences) { preferenceSections(preferences) }
     val state = rememberLazyListState()
+    val asked = SettingsHighlight.asked
     val highlightKey = SearchableSettings.highlightKey
     // The scaffold list starts after the large-title header item when large titles are shown.
-    val listStart = if (dev.errnolink.tsuzuki.designsystem.largeTitlesEnabled()) 1 else 0
-    LaunchedEffect(sections, highlightKey) {
+    val listStart = if (settingsLargeTitles()) 1 else 0
+    LaunchedEffect(sections, highlightKey, asked) {
         if (highlightKey != null) {
             for ((sectionIndex, section) in sections.withIndex()) {
                 val row = section.items.indexOfFirst { it.highlightIdentity() == highlightKey }
@@ -163,15 +174,8 @@ private fun LazyListScope.renderPreferenceSections(sections: List<PreferenceSect
                 section.title?.let { title ->
                     SettingsSectionHeader(title)
                 }
-                Column(
-                    Modifier
-                        .padding(horizontal = TsuzukiSpacing.gutter)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(TsuzukiCorners.group))
-                        .background(TsuzukiTheme.colors.grouped),
-                ) {
-                    section.items.forEachIndexed { row, item ->
-                        if (row > 0) GroupDivider(section.items[row - 1].leadingWidthForDivider())
+                GroupSurface(Modifier.padding(horizontal = TsuzukiSpacing.gutter)) {
+                    section.items.forEach { item ->
                         PreferenceItem(item = item, highlightKey = highlightKey)
                     }
                 }
@@ -221,7 +225,6 @@ internal fun PreferenceItem(
                             subtitle = item.subtitle,
                             icon = item.icon,
                             checked = value,
-                            divider = false,
                             onCheckedChanged = { newValue ->
                                 scope.launch {
                                     if (item.onValueChanged(newValue)) {
@@ -232,15 +235,24 @@ internal fun PreferenceItem(
                         )
                     }
                     is Preference.PreferenceItem.SliderPreference -> {
+                        var draftValue by remember(item.value) { mutableStateOf<Int?>(null) }
+                        val shownValue = draftValue ?: item.value
+                        val shownLabel = if (draftValue != null || item.valueString.isNullOrEmpty()) {
+                            shownValue.toString()
+                        } else {
+                            item.valueString!!
+                        }
                         dev.errnolink.tsuzuki.designsystem.SliderRow(
                             title = item.title,
-                            value = item.value,
-                            valueString = item.valueString.takeUnless { it.isNullOrEmpty() } ?: item.value.toString(),
+                            value = shownValue,
+                            valueString = shownLabel,
                             range = item.valueRange,
                             enabled = item.enabled,
-                            onChange = {
+                            onChange = { draftValue = it },
+                            onChangeFinished = { committed ->
+                                draftValue = null
                                 scope.launch {
-                                    item.onValueChanged(it)
+                                    item.onValueChanged(committed)
                                 }
                             },
                         )
@@ -253,7 +265,6 @@ internal fun PreferenceItem(
                             subtitle = item.internalSubtitleProvider(value, item.entries),
                             icon = item.icon,
                             entries = item.entries,
-                            divider = false,
                             onValueChange = { newValue ->
                                 scope.launch {
                                     if (item.internalOnValueChanged(newValue!!)) {
@@ -270,7 +281,6 @@ internal fun PreferenceItem(
                             subtitle = item.subtitleProvider(item.value, item.entries),
                             icon = item.icon,
                             entries = item.entries,
-                            divider = false,
                             onValueChange = { scope.launch { item.onValueChanged(it) } },
                         )
                     }
@@ -279,7 +289,6 @@ internal fun PreferenceItem(
                         MultiSelectListPreferenceWidget(
                             preference = item,
                             values = values,
-                            divider = false,
                             onValuesChange = { newValues ->
                                 scope.launch {
                                     if (item.onValueChanged(newValues)) {
@@ -296,7 +305,6 @@ internal fun PreferenceItem(
                             subtitle = item.subtitle,
                             icon = item.icon,
                             value = values,
-                            divider = false,
                             onConfirm = {
                                 val accepted = item.onValueChanged(it)
                                 if (accepted) item.preference.set(it)
@@ -309,7 +317,6 @@ internal fun PreferenceItem(
                             title = item.title,
                             subtitle = item.subtitle,
                             icon = item.icon,
-                            divider = false,
                             onPreferenceClick = item.onClick,
                         )
                     }
@@ -333,10 +340,13 @@ internal fun PreferenceItem(
                             tracker.isLoggedInFlow.collectAsState(tracker.isLoggedIn)
                         }
                         val isRefreshing by item.tracker.isRefreshingFlow.collectAsState()
+                        val needsSignIn by remember(item.tracker) { TrackerSignIn.isNeededFlow(item.tracker) }
+                            .collectAsState(TrackerSignIn.isNeeded(item.tracker))
                         TrackingPreferenceWidget(
                             tracker = item.tracker,
                             checked = isLoggedIn,
                             isRefreshing = isRefreshing,
+                            onSignInAgain = item.login.takeIf { isLoggedIn && needsSignIn },
                             onRefresh = { scope.launch { item.tracker.refreshUser() } },
                             onClick = { if (isLoggedIn) item.logout() else item.login() },
                         )

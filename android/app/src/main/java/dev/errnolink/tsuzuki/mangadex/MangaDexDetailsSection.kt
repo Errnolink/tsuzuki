@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -426,22 +427,21 @@ fun MangaDexAboutRows(mangaId: Long) {
                     },
                 )
                 stats.estimatedMissing?.let { missing ->
-                    GroupedRow("Estimated missing chapters", value = numbers.format(missing), divider = stats.unavailable > 0)
+                    GroupedRow("Estimated missing chapters", value = numbers.format(missing))
                 }
-                if (stats.unavailable > 0) GroupedRow("Unavailable chapters", value = numbers.format(stats.unavailable), divider = false)
+                if (stats.unavailable > 0) GroupedRow("Unavailable chapters", value = numbers.format(stats.unavailable))
             }
             if (data.altTitles.isNotEmpty()) {
-                GroupedRow("Alt titles", subtitle = data.altTitles.joinToString("\n"), divider = false)
+                GroupedRow("Alt titles", subtitle = data.altTitles.joinToString("\n"))
             }
         }
         val namedCreators = remember(data.creators) { data.creators.filter { !it.attributes?.name.isNullOrBlank() } }
         if (namedCreators.isNotEmpty()) {
             InsetGroupedList(title = "Creators") {
-                namedCreators.forEachIndexed { index, creator ->
+                namedCreators.forEach { creator ->
                     CreatorBrowseRow(
                         creator = creator,
                         sourceId = sourceContext.source.id,
-                        last = index == namedCreators.lastIndex,
                     )
                 }
             }
@@ -468,24 +468,55 @@ fun MangaDexSimilarGrid(mangaId: Long, modifier: Modifier = Modifier) {
         return
     }
     if (data.recommendations.isEmpty()) {
-        Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            repeat(3) {
-                Skeleton(
-                    Modifier.fillMaxWidth().aspectRatio(2.4f).clip(RoundedCornerShape(TsuzukiCorners.cover)),
-                )
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            modifier = modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(6) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Skeleton(
+                        Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(2f / 3f)
+                            .clip(RoundedCornerShape(TsuzukiCorners.cover)),
+                    )
+                    Skeleton(
+                        Modifier
+                            .fillMaxWidth(0.9f)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                    )
+                    Skeleton(
+                        Modifier
+                            .fillMaxWidth(0.55f)
+                            .height(12.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                    )
+                }
             }
         }
         return
     }
     val arrivals = rememberCoverArrivalState()
     val source = data.source ?: return
-    LazyVerticalGrid(flingBehavior = dev.errnolink.tsuzuki.designsystem.tsuzukiFlingBehavior(), columns = GridCells.Fixed(3),
-    modifier = modifier.fillMaxSize(),
-    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) { gridItems(data.recommendations, key = { it.dexId ?: it.openUrl ?: it.title }) { item ->
-        RecommendationCard(item, source, arrivals)
-    } }
+    val showBadge = remember(data.recommendations) {
+        data.recommendations.mapTo(HashSet()) { it.badge }.size > 1
+    }
+    LazyVerticalGrid(
+        flingBehavior = dev.errnolink.tsuzuki.designsystem.tsuzukiFlingBehavior(),
+        columns = GridCells.Fixed(3),
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        gridItems(data.recommendations, key = { it.dexId ?: it.openUrl ?: it.title }) { item ->
+            RecommendationCard(item, source, arrivals, showBadge = showBadge)
+        }
+    }
 }
 
 @Composable
@@ -508,7 +539,7 @@ fun MangaDexDetailsSection(mangaId: Long) {
             },
         ) {
             state.statistics?.let { stats ->
-                GroupedRow("Rating", value = stats.rating?.let { String.format("%.2f / 10", it) } ?: "Not rated", chevron = true, onClick = { showDistribution = true })
+                GroupedRow("Rating", value = stats.rating?.let { String.format(java.util.Locale.getDefault(), "%.2f / 10", it) } ?: "Not rated", chevron = true, onClick = { showDistribution = true })
                 GroupedRow("Follows", value = stats.follows?.let(numbers::format) ?: "Not available")
                 GroupedRow(
                     "Comments",
@@ -517,30 +548,37 @@ fun MangaDexDetailsSection(mangaId: Long) {
                     onClick = stats.threadId?.let { thread -> { source.openThread(context, thread) } },
                 )
                 stats.estimatedMissing?.let { missing ->
-                    GroupedRow("Estimated missing chapters", value = numbers.format(missing), divider = stats.unavailable > 0)
+                    GroupedRow("Estimated missing chapters", value = numbers.format(missing))
                 }
-                if (stats.unavailable > 0) GroupedRow("Unavailable chapters", value = numbers.format(stats.unavailable), divider = false)
+                if (stats.unavailable > 0) GroupedRow("Unavailable chapters", value = numbers.format(stats.unavailable))
             }
-            state.error?.let { GroupedRow("Statistics unavailable", subtitle = it, value = "Retry", divider = false, onClick = { MangaDexDetailsStore.refresh(mangaId) }) }
-            if (state.statistics == null && state.error == null) GroupedRow("Loading statistics…", divider = false)
+            state.error?.let { GroupedRow("Statistics unavailable", subtitle = it, value = "Retry", onClick = { MangaDexDetailsStore.refresh(mangaId) }) }
+            if (state.statistics == null && state.error == null) GroupedRow("Loading statistics…")
         }
         if (namedCreators.isNotEmpty()) InsetGroupedList(title = "Creators") {
-            namedCreators.forEachIndexed { index, creator ->
+            namedCreators.forEach { creator ->
                 CreatorBrowseRow(
                     creator = creator,
                     sourceId = source.source.id,
-                    last = index == namedCreators.lastIndex,
                 )
             }
         }
         if (state.recommendations.isNotEmpty()) {
             val arrivals = rememberCoverArrivalState()
+            val showBadge = remember(state.recommendations) {
+                state.recommendations.mapTo(HashSet()) { it.badge }.size > 1
+            }
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 TsuzukiText("Recommendations", Modifier.padding(horizontal = 20.dp), TsuzukiTheme.typography.title3)
-                LazyRow(flingBehavior = dev.errnolink.tsuzuki.designsystem.tsuzukiFlingBehavior(), contentPadding = PaddingValues(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),) { items(state.recommendations, key = { it.dexId ?: it.openUrl ?: it.title }) { item ->
-                    RecommendationCard(item, source, arrivals, width = 138.dp)
-                } }
+                LazyRow(
+                    flingBehavior = dev.errnolink.tsuzuki.designsystem.tsuzukiFlingBehavior(),
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    items(state.recommendations, key = { it.dexId ?: it.openUrl ?: it.title }) { item ->
+                        RecommendationCard(item, source, arrivals, width = 138.dp, showBadge = showBadge)
+                    }
+                }
             }
         }
     }
@@ -587,7 +625,7 @@ private fun RatingDistributionRows(
 }
 
 @Composable
-private fun CreatorBrowseRow(creator: RelationshipDto, sourceId: Long, last: Boolean) {
+private fun CreatorBrowseRow(creator: RelationshipDto, sourceId: Long) {
     val context = LocalContext.current
     val navigator = LocalNavigator.currentOrThrow
     val name = creator.attributes?.name ?: return
@@ -600,7 +638,7 @@ private fun CreatorBrowseRow(creator: RelationshipDto, sourceId: Long, last: Boo
         ),
         onClick = browse,
     ) {
-        GroupedRow(name, subtitle = creator.type.replaceFirstChar(Char::uppercase), chevron = true, divider = !last)
+        GroupedRow(name, subtitle = creator.type.replaceFirstChar(Char::uppercase), chevron = true)
     }
 }
 
@@ -610,6 +648,7 @@ private fun RecommendationCard(
     context: MangaDexContext,
     arrivals: dev.errnolink.tsuzuki.designsystem.CoverArrivalState,
     width: androidx.compose.ui.unit.Dp? = null,
+    showBadge: Boolean = true,
 ) {
     val navigator = LocalNavigator.currentOrThrow
     val activity = LocalContext.current
@@ -644,11 +683,19 @@ private fun RecommendationCard(
                 arrivals = arrivals,
                 heroMangaId = heroId,
             )
-            Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
-                ShellBadge(item.badge)
+            if (showBadge && item.badge.isNotBlank()) {
+                Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
+                    ShellBadge(item.badge)
+                }
             }
         }
-        TsuzukiText(item.title, style = TsuzukiTheme.typography.subhead, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        TsuzukiText(
+            item.title,
+            modifier = Modifier.heightIn(min = 40.dp),
+            style = TsuzukiTheme.typography.subhead,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
         TsuzukiText(item.subtitle, style = TsuzukiTheme.typography.caption1, color = TsuzukiTheme.colors.secondary, maxLines = 1)
     }
 }

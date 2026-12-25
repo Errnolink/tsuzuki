@@ -4,6 +4,7 @@ package dev.errnolink.tsuzuki.ui.reader.viewer
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
@@ -25,6 +26,8 @@ class TapNavigationClaim {
 
     fun isClaimed(id: PointerId): Boolean = claimed == id
 }
+
+val LocalTapNavigationClaim = staticCompositionLocalOf<TapNavigationClaim?> { null }
 
 /** Claims every pointer that goes down on this element, so tap navigation ignores its taps. */
 fun Modifier.claimTapNavigation(claim: TapNavigationClaim?): Modifier =

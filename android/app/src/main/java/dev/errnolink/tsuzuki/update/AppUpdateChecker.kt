@@ -25,6 +25,7 @@ class AppUpdateChecker(
         supportedAbis: Array<String> = Build.SUPPORTED_ABIS,
         currentVersionCode: Long = BuildConfig.VERSION_CODE.toLong(),
         currentVersionName: String = BuildConfig.VERSION_NAME,
+        deviceSdk: Int = Build.VERSION.SDK_INT,
     ): CheckResult = withContext(Dispatchers.IO) {
         try {
             val headers = Headers.Builder()
@@ -32,25 +33,18 @@ class AppUpdateChecker(
                 .build()
             val request = GET(LATEST_RELEASE_URL, headers, CacheControl.FORCE_NETWORK)
             val response = client.newCall(request).awaitSuccess()
-            val release = response.body.string().let { UpdateLogic.parseReleases(it) }
-                .let(UpdateLogic::latestAndroidRelease)
+            val releases = UpdateLogic.parseReleases(response.body.string())
 
             preferences.lastAppCheck().set(System.currentTimeMillis())
-            if (release == null) return@withContext CheckResult.NoNewUpdate
-
-            val candidate = UpdateLogic.findReleaseCandidate(
-                release = release,
+            UpdateLogic.decide(
+                releases = releases,
                 applicationId = applicationId,
                 supportedAbis = supportedAbis,
                 currentVersionCode = currentVersionCode,
                 currentVersionName = currentVersionName,
+                deviceSdk = deviceSdk,
+                learnedSdks = preferences.learnedSdks(),
             )
-
-            if (candidate != null) {
-                CheckResult.NewUpdate(candidate)
-            } else {
-                CheckResult.NoNewUpdate
-            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

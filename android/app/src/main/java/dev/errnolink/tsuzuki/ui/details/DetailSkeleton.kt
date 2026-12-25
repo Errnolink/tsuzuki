@@ -1,9 +1,5 @@
 package dev.errnolink.tsuzuki.ui.details
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -27,43 +23,29 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.errnolink.tsuzuki.designsystem.Skeleton
-import dev.errnolink.tsuzuki.designsystem.TsuzukiCorners
 import dev.errnolink.tsuzuki.designsystem.TsuzukiSpacing
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.designsystem.LocalWindowWidthClass
 import dev.errnolink.tsuzuki.designsystem.WindowWidthClass
+import androidx.compose.ui.platform.LocalConfiguration
+import dev.errnolink.tsuzuki.ui.shell.clearOfSides
+import dev.errnolink.tsuzuki.ui.shell.fitsWide
 import dev.errnolink.tsuzuki.designsystem.coverShape
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.pointerInput
-import kotlin.math.PI
-import kotlin.math.cos
-import tachiyomi.presentation.core.util.collectAsState
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
-import uy.kohesive.injekt.api.get
 
 internal const val DetailSkeletonChapterRowCount: Int = 8
 
@@ -76,13 +58,11 @@ internal fun DetailSkeletonChapterTitleFraction(index: Int): Float = when (index
 
 @Composable
 fun MangaDetailSkeleton(mangaId: Long, coverModifier: Modifier = Modifier) {
-    val preferences = remember { uy.kohesive.injekt.Injekt.get<dev.errnolink.tsuzuki.preference.TsuzukiPreferences>() }
-    val header by preferences.detailsHeader().collectAsState()
     val ratio = remember(mangaId) { detailsCoverRatio(knownCoverRatio(mangaId)) }
     val twoPane = LocalWindowWidthClass.current == WindowWidthClass.Expanded
     DetailsCardTheme(mangaId) {
         DetailSkeleton(
-            centered = twoPane || header == dev.errnolink.tsuzuki.preference.DetailsHeader.CENTERED,
+            centered = twoPane && !fitsWide() || currentDetailsHeader() == dev.errnolink.tsuzuki.preference.DetailsHeader.CENTERED,
             twoPane = twoPane,
             coverRatio = ratio,
             coverModifier = coverModifier,
@@ -101,7 +81,6 @@ fun DetailSkeleton(
     twoPane: Boolean = false,
 ) {
     val topPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + dev.errnolink.tsuzuki.designsystem.TsuzukiTopBar.bodyHeightDp.dp
-    val lineShape = RoundedCornerShape(4.dp)
     var taps by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var hintVisible by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(taps) {
@@ -119,6 +98,7 @@ fun DetailSkeleton(
     ) {
     if (twoPane) {
         DetailSkeletonTwoPane(
+            centered = centered,
             coverRatio = coverRatio,
             coverModifier = coverModifier,
             coverImage = coverImage,
@@ -135,54 +115,8 @@ fun DetailSkeleton(
         item(key = "skeleton:hero") {
             if (centered) {
                 SkeletonCenteredHeader(coverRatio, coverModifier, coverImage)
-                return@item
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 20.dp, top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DetailsCoverSlot(centered = false, ratio = coverRatio) { slot ->
-                    SkeletonCover(coverImage, coverModifier.then(slot))
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Skeleton(
-                        modifier = Modifier
-                            .fillMaxWidth(0.92f)
-                            .height(24.dp),
-                        shape = lineShape,
-                    )
-                    Skeleton(
-                        modifier = Modifier
-                            .fillMaxWidth(0.60f)
-                            .height(20.dp),
-                        shape = lineShape,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Skeleton(
-                        modifier = Modifier
-                            .fillMaxWidth(0.48f)
-                            .height(14.dp),
-                        shape = lineShape,
-                    )
-                    Skeleton(
-                        modifier = Modifier
-                            .fillMaxWidth(0.38f)
-                            .height(12.dp),
-                        shape = lineShape,
-                    )
-                    Skeleton(
-                        modifier = Modifier
-                            .fillMaxWidth(0.42f)
-                            .height(12.dp),
-                        shape = lineShape,
-                    )
-                }
+            } else {
+                SkeletonBesideHeader(coverRatio, coverModifier, coverImage)
             }
         }
 
@@ -251,13 +185,41 @@ fun DetailSkeleton(
 }
 
 @Composable
+private fun SkeletonBesideHeader(
+    coverRatio: Float,
+    coverModifier: Modifier,
+    coverImage: androidx.compose.ui.graphics.ImageBitmap?,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = TsuzukiTheme.spacing.gutter, end = TsuzukiTheme.spacing.gutter, top = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DetailsCoverSlot(centered = false, ratio = coverRatio) { slot ->
+            SkeletonCover(coverImage, coverModifier.then(slot))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val lineShape = RoundedCornerShape(4.dp)
+            Skeleton(Modifier.fillMaxWidth(0.92f).height(24.dp), shape = lineShape)
+            Skeleton(Modifier.fillMaxWidth(0.60f).height(20.dp), shape = lineShape)
+            Spacer(Modifier.height(2.dp))
+            Skeleton(Modifier.fillMaxWidth(0.48f).height(14.dp), shape = lineShape)
+            Skeleton(Modifier.fillMaxWidth(0.38f).height(12.dp), shape = lineShape)
+            Skeleton(Modifier.fillMaxWidth(0.42f).height(12.dp), shape = lineShape)
+        }
+    }
+}
+
+@Composable
 private fun SkeletonCenteredHeader(
     coverRatio: Float,
     coverModifier: Modifier,
     coverImage: androidx.compose.ui.graphics.ImageBitmap?,
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = TsuzukiTheme.spacing.gutter, end = TsuzukiTheme.spacing.gutter, top = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(TsuzukiTheme.spacing.medium),
     ) {
@@ -286,30 +248,10 @@ private fun SkeletonActionsBlock() {
         Skeleton(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(CapsuleHeight),
-            shape = RoundedCornerShape(CapsuleHeight / 2),
+                .padding(vertical = (ContinueTouch - ContinueHeight) / 2)
+                .height(ContinueHeight),
+            shape = RoundedCornerShape(ContinueHeight / 2),
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(ActionGap),
-        ) {
-            repeat(5) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Skeleton(
-                        modifier = Modifier.size(CircleSize),
-                        shape = RoundedCornerShape(CircleSize / 2),
-                    )
-                    Skeleton(
-                        modifier = Modifier.size(width = 40.dp, height = 14.dp),
-                        shape = RoundedCornerShape(4.dp),
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -378,19 +320,22 @@ private fun SkeletonChaptersHeaderBlock() {
 
 @Composable
 private fun DetailSkeletonTwoPane(
+    centered: Boolean,
     coverRatio: Float,
     coverModifier: Modifier,
     coverImage: androidx.compose.ui.graphics.ImageBitmap?,
     topPadding: Dp,
 ) {
-    Row(Modifier.fillMaxSize()) {
+    val wide = fitsWide()
+    val pane = if (wide) besidePaneWidth(LocalConfiguration.current.screenWidthDp.dp) else DetailsStartPaneWidth
+    Row(Modifier.fillMaxSize().clearOfSides()) {
         LazyColumn(
             flingBehavior = dev.errnolink.tsuzuki.designsystem.tsuzukiFlingBehavior(),
-            modifier = Modifier.width(DetailsStartPaneWidth).background(TsuzukiTheme.colors.background),
+            modifier = Modifier.width(pane).background(TsuzukiTheme.colors.background),
             contentPadding = PaddingValues(top = topPadding, bottom = TsuzukiSpacing.touchTarget),
         ) {
             item(key = "skeleton:hero") {
-                SkeletonCenteredHeader(coverRatio, coverModifier, coverImage)
+                if (centered) SkeletonCenteredHeader(coverRatio, coverModifier, coverImage) else SkeletonBesideHeader(coverRatio, coverModifier, coverImage)
             }
             item(key = "skeleton:actions") {
                 SkeletonActionsBlock()

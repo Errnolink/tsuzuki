@@ -13,6 +13,7 @@ import eu.kanade.presentation.browse.FeedItemUI
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.util.system.LocaleHelper
+import exh.log.xLogE
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -296,7 +297,17 @@ open class FeedScreenModel(
                         } else {
                             emptyList()
                         }
-                    } catch (_: Exception) {
+                        // KMK -->
+                        // Throwable, not Exception: an Error from an extension (TODO(), a class missing from the app)
+                        // would crash the app. The feed only shows empty, so log the Error's stack trace.
+                    } catch (e: Throwable) {
+                        if (e is Error) {
+                            this@FeedScreenModel.xLogE(
+                                "Feed failed in ${itemUI.source?.name} (${itemUI.source?.lang}, ${itemUI.source?.id})",
+                                e,
+                            )
+                        }
+                        // KMK <--
                         emptyList()
                     }
 
@@ -306,6 +317,7 @@ open class FeedScreenModel(
                                 .map { it.toDomainManga(itemUI.source!!.id) }
                                 .distinctBy { it.url }
                                 .let { networkToLocalManga(it) }
+                                .distinctBy { it.id.takeIf { id -> id > 0L } ?: (it.source to it.url) }
                                 // KMK -->
                                 .filter { !hideInLibraryFeedItems.get() || !it.favorite },
                             // KMK <--

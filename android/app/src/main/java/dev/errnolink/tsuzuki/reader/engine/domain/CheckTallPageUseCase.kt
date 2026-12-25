@@ -32,6 +32,9 @@ class CheckTallPageUseCase {
             } catch (_: Exception) {
                 return null
             }
+        if (options.outWidth > 0 && options.outHeight > 0 && page.aspectRatio <= 0f) {
+            page.aspectRatio = options.outWidth.toFloat() / options.outHeight.toFloat()
+        }
         return computeSplits(
             page = page,
             outWidth = options.outWidth,
@@ -40,6 +43,27 @@ class CheckTallPageUseCase {
             maxTextureSize = maxTextureSize,
             bytesPerPixel = bytesPerPixel,
         )
+    }
+
+    /**
+     * Reads image dimensions off the main thread and populates [ReaderPage.aspectRatio] when not
+     * already known, preventing height jumps when a webtoon item enters the viewport.
+     */
+    fun probeAspectRatio(page: ReaderPage): Float {
+        if (page.aspectRatio > 0f) return page.aspectRatio
+        val streamFn = page.stream ?: return 0f
+        val options =
+            try {
+                streamFn().source().buffer().use { extractImageOptions(it) }
+            } catch (_: Exception) {
+                return 0f
+            }
+        if (options.outWidth > 0 && options.outHeight > 0) {
+            val ratio = options.outWidth.toFloat() / options.outHeight.toFloat()
+            page.aspectRatio = ratio
+            return ratio
+        }
+        return 0f
     }
 
     /** Pure calculation of optimal slice splits given dimensions and maximum texture sizes. */
@@ -52,6 +76,9 @@ class CheckTallPageUseCase {
         bytesPerPixel: Long = 4L, // Assuming ARGB_8888, adjust if other configs are possible
     ): List<ReaderPageSplit>? {
         if (outHeight <= 0 || outWidth <= 0) return null
+        if (page.aspectRatio <= 0f) {
+            page.aspectRatio = outWidth.toFloat() / outHeight.toFloat()
+        }
         val displayMaxHeight =
             if (screenHeight > 0) {
                 minOf(

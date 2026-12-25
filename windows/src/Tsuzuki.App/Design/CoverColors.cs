@@ -9,10 +9,11 @@ namespace Tsuzuki.App.Design;
 public static class CoverColors
 {
     private static readonly Dictionary<string, CoverTint?> Cache = [];
+    private static readonly Dictionary<string, Rgb> Footers = [];
 
     public static async Task<CoverTint?> TintAsync(string? url, long sourceId)
     {
-        if (url is null || Services.Engine is null || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        if (url is null)
         {
             return null;
         }
@@ -20,10 +21,40 @@ public static class CoverColors
         {
             return known;
         }
+        if (await PixelsAsync(url, sourceId) is not { } pixels)
+        {
+            return null;
+        }
+        return Cache[url] = CoverPalette.Tint(pixels);
+    }
+
+    public static async Task<Rgb> FooterAsync(string? url, long sourceId)
+    {
+        if (url is null)
+        {
+            return CoverPalette.NeutralFooter;
+        }
+        if (Footers.TryGetValue(url, out var known))
+        {
+            return known;
+        }
+        if (await PixelsAsync(url, sourceId) is not { } pixels)
+        {
+            return CoverPalette.NeutralFooter;
+        }
+        return Footers[url] = CoverPalette.Footer(pixels);
+    }
+
+    private static async Task<byte[]?> PixelsAsync(string url, long sourceId)
+    {
+        if (Services.Engine is not { } engine || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
         try
         {
-            var path = await Services.Engine.Covers.GetFileAsync(ImageRequest.Cover(sourceId, uri), ImagePriority.Visible);
-            var pixels = await Task.Run(async () =>
+            var path = await engine.Covers.GetFileAsync(ImageRequest.Cover(sourceId, uri), ImagePriority.Visible);
+            return await Task.Run(async () =>
             {
                 using var file = File.OpenRead(path);
                 var decoder = await BitmapDecoder.CreateAsync(file.AsRandomAccessStream());
@@ -32,13 +63,9 @@ public static class CoverColors
                     ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
                 return data.DetachPixelData();
             });
-            var tint = CoverPalette.Tint(pixels);
-            Cache[url] = tint;
-            return tint;
         }
         catch (Exception)
         {
-            Cache[url] = null;
             return null;
         }
     }

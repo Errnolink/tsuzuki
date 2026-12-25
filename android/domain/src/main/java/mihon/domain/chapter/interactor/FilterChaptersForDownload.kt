@@ -1,12 +1,15 @@
 package mihon.domain.chapter.interactor
 
 import exh.source.MERGED_SOURCE_ID
+import exh.source.isEhBasedManga
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.interactor.GetMergedChaptersByMangaId
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.repository.MergeOriginRepository
+import tachiyomi.domain.merge.MergeUseSwitch
 
 /**
  * Interactor responsible for determining which chapters of a manga should be downloaded.
@@ -20,6 +23,7 @@ class FilterChaptersForDownload(
     private val getMergedChaptersByMangaId: GetMergedChaptersByMangaId,
     private val downloadPreferences: DownloadPreferences,
     private val getCategories: GetCategories,
+    private val mergeOriginRepository: MergeOriginRepository? = null,
 ) {
 
     /**
@@ -33,6 +37,9 @@ class FilterChaptersForDownload(
     suspend fun await(manga: Manga, newChapters: List<Chapter>): List<Chapter> {
         if (
             newChapters.isEmpty() ||
+            // SY --> A new version of a gallery is the whole gallery again, which counts against the image limit
+            manga.isEhBasedManga() ||
+            // SY <--
             !downloadPreferences.downloadNewChapters().get() ||
             !manga.shouldDownloadNewChapters()
         ) {
@@ -42,7 +49,10 @@ class FilterChaptersForDownload(
         if (!downloadPreferences.downloadNewUnreadChaptersOnly().get()) return newChapters
 
         // SY -->
-        val existingChapters = if (manga.source == MERGED_SOURCE_ID) {
+        val existingChapters = if (
+            manga.source == MERGED_SOURCE_ID ||
+            (MergeUseSwitch.enabled && (mergeOriginRepository?.isConverted(manga.id) == true || getMergedChaptersByMangaId.isConverted(manga.id)))
+        ) {
             getMergedChaptersByMangaId.await(manga.id, /* KMK --> */ applyFilter = true /* KMK <-- */)
         } else {
             getChaptersByMangaId.await(manga.id, /* KMK --> */ applyFilter = true /* KMK <-- */)

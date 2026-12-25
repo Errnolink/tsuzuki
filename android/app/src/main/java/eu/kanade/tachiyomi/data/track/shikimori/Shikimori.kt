@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.track.shikimori
 
+import dev.errnolink.tsuzuki.data.track.TrackerPerson
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.database.models.Track
@@ -139,15 +140,12 @@ class Shikimori(id: Long) : BaseTracker(id, "Shikimori"), DeletableTracker {
     override suspend fun login(username: String, password: String) = login(password)
 
     suspend fun login(code: String) {
-        try {
-            val oauth = api.accessToken(code)
-            interceptor.newAuth(oauth)
-            val user = api.getCurrentUser()
-            saveCredentials(user.id.toString(), oauth.accessToken)
-        } catch (e: Throwable) {
-            logout()
-            throw e
-        }
+        // Tsuzuki: a sign-in that fails leaves the old login, if there is one, as it was
+        interceptor.signIn(
+            token = { api.accessToken(code) },
+            profile = api::getCurrentUser,
+            person = { TrackerPerson(it.nickname ?: it.id.toString(), setOf(TrackerPerson.id(it.id))) },
+        ) { oauth, user -> saveCredentials(user.id.toString(), oauth.accessToken) }
     }
 
     fun saveToken(oauth: SMOAuth?) {
@@ -163,9 +161,10 @@ class Shikimori(id: Long) : BaseTracker(id, "Shikimori"), DeletableTracker {
     }
 
     override fun logout() {
-        super.logout()
-        trackPreferences.trackToken(this).delete()
-        interceptor.newAuth(null)
+        interceptor.signOut {
+            super.logout()
+            trackPreferences.trackToken(this).delete()
+        }
     }
 
     // KMK -->

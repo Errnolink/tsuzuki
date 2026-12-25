@@ -17,38 +17,48 @@ public sealed record ChapterRowClick(ChapterTableRow Row, bool Toggle, bool Rang
 
 public sealed partial class ChapterTableRow : Button
 {
-    public const double RowHeight = 44;
+    public static double RowHeight => Tz.Size.ChapterRow;
 
-    private readonly CheckBox check = new() { MinWidth = 0, Width = 20, Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Center, IsTabStop = false };
-    private readonly TextBlock number = new() { Style = DetailsTheme.Style("BodyTextBlockStyle"), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
-    private readonly TextBlock title = new() { Style = DetailsTheme.Style("BodyTextBlockStyle"), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
-    private readonly Grid downloadMark = new() { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0), Visibility = Visibility.Collapsed };
-    private readonly FontIcon trailing = new() { FontFamily = DetailsTheme.Symbols, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0), Foreground = DetailsTheme.Brush("TextFillColorTertiaryBrush") };
-    private readonly TextBlock scanlator = new() { Style = DetailsTheme.Style("BodyTextBlockStyle"), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1, Margin = new Thickness(0, 0, 12, 0) };
-    private readonly TextBlock date = new() { Style = DetailsTheme.Style("BodyTextBlockStyle"), VerticalAlignment = VerticalAlignment.Center };
-    private readonly Grid progressHost = new() { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 12, 0) };
-    private readonly StackPanel hoverActions = new() { Orientation = Orientation.Horizontal, Spacing = 2, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
-    private readonly Border selectionFill = new() { CornerRadius = new CornerRadius(4), IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+    private readonly CheckBox check = new() { MinWidth = 0, Width = Tz.Size.Badge, Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Center, IsTabStop = false };
+    private readonly TextBlock title = new() { Style = DetailsTheme.Style("TzBody"), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
+    private readonly Grid downloadMark = new() { Width = Tz.Size.GlyphBox, Height = Tz.Size.GlyphBox, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Tz.Space.Small, 0, 0, 0), Visibility = Visibility.Collapsed };
+    private readonly FontIcon trailing = new() { FontFamily = DetailsTheme.Symbols, FontSize = Tz.Icon.Small, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Tz.Space.Small, 0, 0, 0), Foreground = DetailsTheme.Brush("TextFillColorTertiaryBrush") };
+    private readonly TextBlock scanlator = new() { Style = DetailsTheme.Style("TzBody"), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1, Margin = new Thickness(0, 0, Tz.Space.Medium, 0) };
+    private readonly TextBlock date = new() { Style = DetailsTheme.Style("TzBody"), VerticalAlignment = VerticalAlignment.Center };
+    private readonly ReadingMark mark = new();
+    private readonly StackPanel rowActions = new() { Orientation = Orientation.Horizontal, Spacing = Tz.Space.Tiny, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Border selectionFill = new() { CornerRadius = Design.Tz.Radius("TzControlRadius"), IsHitTestVisible = false, Visibility = Visibility.Collapsed };
     private readonly Button expander = new()
     {
-        Width = 24,
-        Height = 24,
+        Width = Tz.Size.Chip,
+        Height = Tz.Size.Chip,
         MinWidth = 0,
         MinHeight = 0,
         Padding = new Thickness(0),
-        Margin = new Thickness(0, 0, 6, 0),
+        Margin = new Thickness(0, 0, Tz.Space.Compact, 0),
         VerticalAlignment = VerticalAlignment.Center,
         Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
         BorderThickness = new Thickness(0),
         Visibility = Visibility.Collapsed,
     };
-    private readonly FontIcon expanderIcon = new() { FontFamily = DetailsTheme.Symbols, FontSize = 10, Glyph = "\uE70D" };
-    private readonly Button markPrevious;
+    private readonly FontIcon expanderIcon = new() { FontFamily = DetailsTheme.Symbols, FontSize = Tz.Icon.Tiny, Glyph = Icons.ChevronDown };
+    private readonly Button download;
     private readonly Button toggleRead;
     private readonly Button more;
     private bool pointerOver;
     private bool selected;
     private bool selectionMode;
+
+    private bool narrow;
+
+    public void Fit(bool narrow)
+    {
+        this.narrow = narrow;
+        if (Content is Grid grid)
+        {
+            ChapterColumns.Fit(grid, narrow);
+        }
+    }
 
     public ChapterTableRow()
     {
@@ -59,19 +69,19 @@ public sealed partial class ChapterTableRow : Button
         VerticalContentAlignment = VerticalAlignment.Stretch;
         Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         BorderThickness = new Thickness(0);
-        CornerRadius = new CornerRadius(4);
+        CornerRadius = Design.Tz.Radius("TzControlRadius");
         selectionFill.Background = DetailsTheme.Brush("SubtleFillColorSecondaryBrush");
         selectionFill.BorderBrush = DetailsTheme.Brush("AccentFillColorDefaultBrush");
-        selectionFill.BorderThickness = new Thickness(3, 0, 0, 0);
+        selectionFill.BorderThickness = new Thickness(Tz.Space.Tiny, 0, 0, 0);
 
-        toggleRead = ActionButton("\uE8FB", "Mark as read");
-        markPrevious = ActionButton("\uE762", "Mark previous as read");
-        more = ActionButton("\uE712", "More chapter actions");
-        hoverActions.Children.Add(toggleRead);
-        hoverActions.Children.Add(markPrevious);
-        hoverActions.Children.Add(more);
+        toggleRead = ActionButton(Icons.Check, "Mark as read");
+        download = ActionButton(Icons.ArrowDownToLine, "Download");
+        more = ActionButton(Icons.More, "More chapter actions");
+        rowActions.Children.Add(toggleRead);
+        rowActions.Children.Add(download);
+        rowActions.Children.Add(more);
         toggleRead.Click += (_, _) => ToggleReadRequested?.Invoke(this, EventArgs.Empty);
-        markPrevious.Click += (_, _) => MarkPreviousRequested?.Invoke(this, EventArgs.Empty);
+        download.Click += (_, _) => DownloadRequested?.Invoke(this, EventArgs.Empty);
         more.Click += (_, _) => MenuRequested?.Invoke(this, more);
         check.Click += (_, _) => SelectRequested?.Invoke(this, new ChapterRowClick(this, Toggle: true, Range: false));
         expander.Content = expanderIcon;
@@ -87,23 +97,23 @@ public sealed partial class ChapterTableRow : Button
         Grid.SetColumn(downloadMark, 2);
         titleCell.Children.Add(downloadMark);
         titleCell.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
-        titleCell.Margin = new Thickness(0, 0, 12, 0);
+        titleCell.Margin = new Thickness(0, 0, Tz.Space.Medium, 0);
 
         var grid = ChapterColumns.Create();
-        grid.Padding = new Thickness(12, 0, 8, 0);
+        grid.Padding = new Thickness(Tz.Space.Medium, 0, Tz.Space.Small, 0);
         grid.Children.Add(selectionFill);
         Grid.SetColumnSpan(selectionFill, ChapterColumns.Count);
-        selectionFill.Margin = new Thickness(-12, 2, -8, 2);
+        selectionFill.Margin = new Thickness(-Tz.Space.Medium, Tz.Space.Tiny, -Tz.Space.Small, Tz.Space.Tiny);
+        grid.Children.Add(mark);
         grid.Children.Add(check);
-        Place(grid, number, 1);
-        Place(grid, titleCell, 2);
+        Place(grid, titleCell, 1);
         var scanCell = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         scanCell.Children.Add(expander);
         scanCell.Children.Add(scanlator);
-        Place(grid, scanCell, 3);
-        Place(grid, date, 4);
-        Place(grid, progressHost, 5);
-        Place(grid, hoverActions, 6);
+        Place(grid, scanCell, 2);
+        Place(grid, date, 3);
+        Place(grid, rowActions, 4);
+        grid.Children.Add(ChapterColumns.Divider());
         Content = grid;
 
         PointerEntered += (_, _) => SetPointer(true);
@@ -142,7 +152,7 @@ public sealed partial class ChapterTableRow : Button
 
     public event EventHandler? ToggleReadRequested;
 
-    public event EventHandler? MarkPreviousRequested;
+    public event EventHandler? DownloadRequested;
 
     public event EventHandler<FrameworkElement>? MenuRequested;
 
@@ -182,15 +192,16 @@ public sealed partial class ChapterTableRow : Button
     {
         var button = new Button
         {
-            Width = 32,
-            Height = 32,
+            Width = Tz.Size.ControlSmall,
+            Height = Tz.Size.ControlSmall,
             MinHeight = 0,
             MinWidth = 0,
             Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(4),
+            CornerRadius = Design.Tz.Radius("TzControlRadius"),
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             BorderThickness = new Thickness(0),
-            Content = new FontIcon { Glyph = glyph, FontFamily = DetailsTheme.Symbols, FontSize = 14 },
+            Foreground = DetailsTheme.Brush("TextFillColorSecondaryBrush"),
+            Content = new FontIcon { Glyph = glyph, FontFamily = DetailsTheme.Symbols, FontSize = Tz.Icon.Medium },
         };
         ToolTipService.SetToolTip(button, name);
         AutomationProperties.SetName(button, name);
@@ -205,10 +216,11 @@ public sealed partial class ChapterTableRow : Button
 
     private void UpdateChrome()
     {
-        var focused = FocusState != FocusState.Unfocused || hoverActions.Children.OfType<Control>().Any(c => c.FocusState != FocusState.Unfocused);
-        hoverActions.Visibility = (pointerOver || focused) && !selectionMode ? Visibility.Visible : Visibility.Collapsed;
+        var focused = FocusState != FocusState.Unfocused || rowActions.Children.OfType<Control>().Any(c => c.FocusState != FocusState.Unfocused);
+        rowActions.Visibility = selectionMode ? Visibility.Collapsed : Visibility.Visible;
+        toggleRead.Visibility = pointerOver || focused ? Visibility.Visible : Visibility.Collapsed;
         check.Visibility = pointerOver || focused || selectionMode ? Visibility.Visible : Visibility.Collapsed;
-        number.Opacity = check.Visibility == Visibility.Visible ? 0 : 1;
+        mark.Opacity = check.Visibility == Visibility.Visible ? 0 : 1;
         selectionFill.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -225,18 +237,17 @@ public sealed partial class ChapterTableRow : Button
     {
         Group = group;
         pointerOver = false;
+        Fit(narrow);
         var c = group.Primary;
-        var read = group.Read;
-        var primaryText = DetailsTheme.Brush(read ? "TextFillColorTertiaryBrush" : "TextFillColorPrimaryBrush");
-        var secondaryText = DetailsTheme.Brush(read ? "TextFillColorTertiaryBrush" : "TextFillColorSecondaryBrush");
+        var read = group.Finished;
+        var primaryText = DetailsTheme.Brush(read ? "TextFillColorSecondaryBrush" : "TextFillColorPrimaryBrush");
+        var secondaryText = DetailsTheme.Brush("TextFillColorSecondaryBrush");
 
-        number.Text = c.ChapterNumber >= 0 ? Format.ChapterNumber(c.ChapterNumber) : "–";
-        number.Foreground = secondaryText;
         var name = ChapterTitle(c);
         var label = c.ChapterNumber >= 0 ? "Chapter " + Format.ChapterNumber(c.ChapterNumber) : string.IsNullOrWhiteSpace(c.Name) ? "Chapter" : c.Name;
-        title.Text = name ?? label;
+        title.Inlines.Clear();
+        title.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = name is null ? label : $"{label}: {name}" });
         title.Margin = new Thickness(group.Nested ? 20 : 0, 0, 0, 0);
-        number.Visibility = group.Nested ? Visibility.Collapsed : Visibility.Visible;
         title.FontWeight = read ? FontWeights.Normal : FontWeights.SemiBold;
         title.Foreground = primaryText;
 
@@ -246,51 +257,49 @@ public sealed partial class ChapterTableRow : Button
             : scan ?? string.Empty;
         scanlator.Foreground = secondaryText;
         expander.Visibility = group.Alternates.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        expanderIcon.Glyph = expanded ? "\uE70E" : "\uE70D";
+        expanderIcon.Glyph = expanded ? Icons.ChevronUp : Icons.ChevronDown;
         var copiesName = expanded ? "Hide other groups" : $"Show {group.Alternates.Count} other {(group.Alternates.Count == 1 ? "group" : "groups")}";
         ToolTipService.SetToolTip(expander, copiesName);
         AutomationProperties.SetName(expander, copiesName);
         date.Text = c.DateUpload > 0 ? Format.Relative(c.DateUpload) : string.Empty;
         date.Foreground = secondaryText;
 
-        progressHost.Children.Clear();
         string state;
         if (read)
         {
-            var done = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            done.Children.Add(new FontIcon { Glyph = "\uE73E", FontFamily = DetailsTheme.Symbols, FontSize = 12, Foreground = DetailsTheme.Brush("SystemFillColorSuccessBrush") });
-            done.Children.Add(new TextBlock { Text = "Read", Style = DetailsTheme.Style("CaptionTextBlockStyle"), Foreground = secondaryText, VerticalAlignment = VerticalAlignment.Center });
-            progressHost.Children.Add(done);
+            mark.Show(1);
             state = "read";
         }
-        else if (group.InProgress)
+        else if (group.Resume is { } copy)
         {
-            var page = Math.Max(c.LastPageRead, group.Alternates.Select(a => a.LastPageRead).DefaultIfEmpty(0).Max());
-            var total = c.PageCount is > 0 ? c.PageCount.Value : 0;
-            var stack = new StackPanel { Spacing = 3 };
-            stack.Children.Add(new TextBlock { Text = total > 0 ? $"Page {page + 1} of {total}" : $"Page {page + 1}", Style = DetailsTheme.Style("CaptionTextBlockStyle"), Foreground = DetailsTheme.Brush("AccentTextFillColorPrimaryBrush") });
-            if (total > 0)
+            var page = copy.LastPageRead;
+            var total = copy.PageCount.GetValueOrDefault();
+            var place = total > 0 ? $"Page {page + 1} of {total}" : $"Page {page + 1}";
+            title.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run
             {
-                stack.Children.Add(new ProgressBar { Minimum = 0, Maximum = total, Value = page + 1, MinHeight = 3, IsTabStop = false });
-            }
-            progressHost.Children.Add(stack);
-            state = "in progress, page " + (page + 1);
+                Text = "\u2003" + place,
+                FontSize = Tz.Type.Caption,
+                FontWeight = FontWeights.Normal,
+                Foreground = DetailsTheme.Brush("AccentTextFillColorPrimaryBrush"),
+            });
+            mark.Show(total > 0 ? Math.Clamp((page + 1d) / total, 0.05, 0.95) : 0.5);
+            state = "in progress, " + place.ToLowerInvariant();
         }
         else
         {
-            progressHost.Children.Add(new Ellipse { Width = 8, Height = 8, Fill = DetailsTheme.Brush("AccentFillColorDefaultBrush"), HorizontalAlignment = HorizontalAlignment.Left });
+            mark.Show(0);
             state = "unread";
         }
 
         if (!c.Readable)
         {
-            trailing.Glyph = "\uE8EA";
+            trailing.Glyph = Icons.Puzzle;
             trailing.Visibility = Visibility.Visible;
-            ToolTipService.SetToolTip(this, "This source reads on your phone");
+            ToolTipService.SetToolTip(this, "Source not on this PC");
         }
         else if (c.ExternalUrl is not null)
         {
-            trailing.Glyph = "\uE8A7";
+            trailing.Glyph = Icons.ExternalLink;
             trailing.Visibility = Visibility.Visible;
             ToolTipService.SetToolTip(this, "Opens on the publisher's site");
         }
@@ -307,8 +316,8 @@ public sealed partial class ChapterTableRow : Button
         var toggleName = read ? $"Mark {shortLabel} as unread" : $"Mark {shortLabel} as read";
         AutomationProperties.SetName(toggleRead, toggleName);
         ToolTipService.SetToolTip(toggleRead, read ? "Mark as unread" : "Mark as read");
-        ((FontIcon)toggleRead.Content).Glyph = read ? "\uE7BA" : "\uE8FB";
-        AutomationProperties.SetName(markPrevious, $"Mark chapters before {shortLabel} as read");
+        ((FontIcon)toggleRead.Content).Glyph = read ? Icons.Undo2 : Icons.Check;
+        AutomationProperties.SetName(download, "Download " + shortLabel);
         AutomationProperties.SetName(more, $"More actions for {shortLabel}");
         SetSelection(isSelected, inSelectionMode);
     }
@@ -316,6 +325,7 @@ public sealed partial class ChapterTableRow : Button
     public string? BindDownload()
     {
         downloadMark.Children.Clear();
+        download.Visibility = Visibility.Collapsed;
         if (Group is not { } group)
         {
             downloadMark.Visibility = Visibility.Collapsed;
@@ -324,14 +334,15 @@ public sealed partial class ChapterTableRow : Button
         var status = DownloadActions.StatusOf(group.Primary);
         (UIElement? mark, string? text) = status.State switch
         {
-            Tsuzuki.Core.Downloads.ChapterDownloadState.Downloaded => ((UIElement?)new FontIcon { Glyph = "\uE896", FontFamily = DetailsTheme.Symbols, FontSize = 12, Foreground = DetailsTheme.Brush("SystemFillColorSuccessBrush") }, "downloaded"),
-            Tsuzuki.Core.Downloads.ChapterDownloadState.Downloading => (new ProgressRing { IsIndeterminate = status.PagesTotal == 0, Minimum = 0, Maximum = 1, Value = status.Progress, Width = 14, Height = 14 }, "downloading"),
-            Tsuzuki.Core.Downloads.ChapterDownloadState.Queued => (new FontIcon { Glyph = "\uE896", FontFamily = DetailsTheme.Symbols, FontSize = 12, Foreground = DetailsTheme.Brush("TextFillColorTertiaryBrush") }, "queued for download"),
-            Tsuzuki.Core.Downloads.ChapterDownloadState.Failed => (new FontIcon { Glyph = "\uE7BA", FontFamily = DetailsTheme.Symbols, FontSize = 12, Foreground = DetailsTheme.Brush("SystemFillColorCautionBrush") }, "download failed"),
+            Tsuzuki.Core.Downloads.ChapterDownloadState.Downloaded => ((UIElement?)new FontIcon { Glyph = Icons.ArrowDownToLine, FontFamily = DetailsTheme.Symbols, FontSize = Tz.Icon.Small, Foreground = DetailsTheme.Brush("SystemFillColorSuccessBrush") }, "downloaded"),
+            Tsuzuki.Core.Downloads.ChapterDownloadState.Downloading => (new ProgressRing { IsIndeterminate = status.PagesTotal == 0, Minimum = 0, Maximum = 1, Value = status.Progress, Width = Tz.Size.Glyph, Height = Tz.Size.Glyph }, "downloading"),
+            Tsuzuki.Core.Downloads.ChapterDownloadState.Queued => (new FontIcon { Glyph = Icons.ArrowDownToLine, FontFamily = DetailsTheme.Symbols, FontSize = Tz.Icon.Small, Foreground = DetailsTheme.Brush("TextFillColorTertiaryBrush") }, "queued for download"),
+            Tsuzuki.Core.Downloads.ChapterDownloadState.Failed => (new FontIcon { Glyph = Icons.Alert, FontFamily = DetailsTheme.Symbols, FontSize = Tz.Icon.Small, Foreground = DetailsTheme.Brush("SystemFillColorCautionBrush") }, "download failed"),
             _ => (null, null),
         };
         if (mark is null)
         {
+            download.Visibility = group.Primary.Readable && group.Primary.ExternalUrl is null ? Visibility.Visible : Visibility.Collapsed;
             downloadMark.Visibility = Visibility.Collapsed;
             return null;
         }
@@ -362,16 +373,55 @@ public sealed partial class ChapterTableRow : Button
     }
 }
 
+public sealed partial class ReadingMark : Grid
+{
+    private readonly Ellipse unread = new() { Width = Tz.Size.Mark, Height = Tz.Size.Mark, Fill = DetailsTheme.Brush("AccentFillColorDefaultBrush") };
+    private readonly Ellipse track = new() { StrokeThickness = Tz.Space.Tiny, Stroke = DetailsTheme.Brush("ControlStrongStrokeColorDefaultBrush") };
+    private readonly Ellipse arc = new() { StrokeThickness = Tz.Space.Tiny, Stroke = DetailsTheme.Brush("AccentFillColorDefaultBrush"), RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5), RenderTransform = new RotateTransform { Angle = -90 } };
+
+    public ReadingMark()
+    {
+        Width = Height = Tz.Size.Glyph;
+        HorizontalAlignment = HorizontalAlignment.Left;
+        VerticalAlignment = VerticalAlignment.Center;
+        IsHitTestVisible = false;
+        Children.Add(unread);
+        Children.Add(track);
+        Children.Add(arc);
+    }
+
+    public void Show(double read)
+    {
+        unread.Visibility = read <= 0 ? Visibility.Visible : Visibility.Collapsed;
+        track.Visibility = arc.Visibility = read is > 0 and < 1 ? Visibility.Visible : Visibility.Collapsed;
+        if (arc.Visibility == Visibility.Visible)
+        {
+            var around = Math.PI * (Width - Tz.Space.Tiny) / Tz.Space.Tiny;
+            arc.StrokeDashArray = [read * around, around];
+        }
+    }
+}
+
 public static class ChapterColumns
 {
-    public const int Count = 7;
+    public const int Count = 5;
+    private static readonly int[] Droppable = [2, 3];
+
+    public static Thickness Outset => new(-Tz.Space.Medium, 0, -Tz.Space.Small, 0);
+
+    public static Border Divider()
+    {
+        var line = new Border { Height = Tz.Space.Hairline, VerticalAlignment = VerticalAlignment.Bottom, Background = DetailsTheme.Brush("DividerStrokeColorDefaultBrush"), IsHitTestVisible = false };
+        Grid.SetColumnSpan(line, Count);
+        return line;
+    }
 
     public static Grid Create()
     {
         var grid = new Grid();
-        foreach (var width in new[] { new GridLength(28), new GridLength(56), new GridLength(1, GridUnitType.Star), new GridLength(200), new GridLength(120), new GridLength(150), new GridLength(104) })
+        foreach (var width in Tz.Layout.ChapterColumns)
         {
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = Design.ColumnFit.Length(width) });
         }
         return grid;
     }
@@ -379,20 +429,26 @@ public static class ChapterColumns
     public static Grid Header()
     {
         var grid = Create();
-        grid.Padding = new Thickness(12, 0, 8, 0);
-        grid.Height = 36;
-        string[] labels = ["", "#", "Title", "Group", "Released", "Progress"];
+        grid.Padding = new Thickness(Tz.Space.Medium, 0, Tz.Space.Small, 0);
+        grid.Margin = Outset;
+        grid.MinHeight = Tz.Size.ControlSmall;
+        grid.Children.Add(Divider());
+        string[] labels = ["", "Chapter", "Group", "Released"];
         for (var i = 1; i < labels.Length; i++)
         {
-            var text = new TextBlock { Text = labels[i], Style = DetailsTheme.Style("CaptionTextBlockStyle"), Foreground = DetailsTheme.Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(text, i);
+            var text = new TextBlock { Text = labels[i], Style = DetailsTheme.Style("TzCaption"), Foreground = DetailsTheme.Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
+            // The first label starts on the gutter, above the reading marks.
+            Grid.SetColumn(text, i == 1 ? 0 : i);
+            Grid.SetColumnSpan(text, i == 1 ? 2 : 1);
             grid.Children.Add(text);
         }
         return grid;
     }
+
+    public static void Fit(Grid grid, bool narrow) => Design.ColumnFit.Apply(grid, Tz.Layout.ChapterColumns, Droppable, narrow);
 }
 
-public sealed partial class ChapterTableFactory(Func<ChapterGroup, bool> isSelected, Func<bool> selectionMode, Func<ChapterGroup, bool> isExpanded, Action<ChapterTableRow> wire) : IElementFactory
+public sealed partial class ChapterTableFactory(Func<ChapterGroup, bool> isSelected, Func<bool> selectionMode, Func<ChapterGroup, bool> isExpanded, Func<bool> narrow, Action<ChapterTableRow> wire) : IElementFactory
 {
     private readonly Stack<ChapterTableRow> pool = new();
 
@@ -404,6 +460,7 @@ public sealed partial class ChapterTableFactory(Func<ChapterGroup, bool> isSelec
             wire(row);
         }
         var group = (ChapterGroup)args.Data;
+        row.Fit(narrow());
         row.Bind(group, isSelected(group), selectionMode(), isExpanded(group));
         return row;
     }

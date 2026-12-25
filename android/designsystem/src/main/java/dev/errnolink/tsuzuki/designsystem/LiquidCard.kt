@@ -29,6 +29,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -97,6 +99,11 @@ fun LiquidCard(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     maxHeight: Dp = 360.dp,
+    maxWidth: Dp = Dp.Unspecified,
+    /** Where the card rests; at a side it stands beside what it changes. */
+    alignment: Alignment = Alignment.BottomCenter,
+    /** How much the page behind darkens. None where the card changes that page and the reader judges it by eye. */
+    dim: Float = LiquidScrimAlpha,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val motion = TsuzukiTheme.motion
@@ -187,7 +194,7 @@ fun LiquidCard(
     }
     if (!mounted) return
 
-    val radius = TsuzukiCorners.group
+    val radius = TsuzukiCorners.menu
     val restBottom = with(density) { restingPx.toDp() }
     fun triggerInCard(): Rect {
         val raw = source.boundsOnScreen
@@ -272,7 +279,8 @@ fun LiquidCard(
                                 else -> liquid.content.value.coerceIn(0f, 1f)
                             }
                         }
-                        .background(Color.Black.copy(alpha = LiquidScrimAlpha))
+                        .background(Color.Black.copy(alpha = dim))
+                        .focusProperties { canFocus = false }
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                             focus.clearFocus()
                             onDismissRequest()
@@ -369,8 +377,7 @@ fun LiquidCard(
                                     } else {
                                         hostGlass(frame())
                                     }
-                                    shape = LiquidGlassShape(g)
-                                    clip = true
+                                    clipToLiquid(g)
                                 }
                             }
                             .background(fallback),
@@ -394,28 +401,30 @@ fun LiquidCard(
                                 } else {
                                     hostGlass(frame())
                                 }
-                                shape = LiquidGlassShape(g)
-                                clip = true
+                                clipToLiquid(g)
                             }
                         },
                 ) {
                     Box(
                         modifier
-                            .align(Alignment.BottomCenter)
+                            .align(alignment)
                             // N9: the bottom is decided (IME target / frozen), never ridden frame by frame.
                             .padding(bottom = restBottom)
                             .padding(horizontal = 12.dp, vertical = 12.dp)
+                            .widthIn(max = maxWidth)
                             .fillMaxWidth()
                             .heightIn(max = maxHeight)
                             .onGloballyPositioned {
                                 val p = it.positionOnScreen()
                                 cardOnScreen = Rect(p.x, p.y, p.x + it.size.width, p.y + it.size.height)
                             }
+                            .focusProperties { canFocus = false }
                             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
                     ) {
                         Column(
                             Modifier
                                 .fillMaxWidth()
+                                .keyboardStartsHere(yields = true)
                                 .graphicsLayer {
                                     if (!motion.reduced && pourStarted && cardOnScreen != Rect.Zero) {
                                         val f = frame()

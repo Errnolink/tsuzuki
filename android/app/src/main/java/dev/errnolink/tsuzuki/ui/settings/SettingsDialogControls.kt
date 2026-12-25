@@ -28,11 +28,16 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import dev.errnolink.tsuzuki.designsystem.DetentSheet
+import dev.errnolink.tsuzuki.designsystem.LocalTsuzukiContentColor
+import dev.errnolink.tsuzuki.designsystem.SheetKind
 import dev.errnolink.tsuzuki.designsystem.TsuzukiCorners
 import dev.errnolink.tsuzuki.designsystem.TsuzukiSpacing
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
@@ -46,24 +51,34 @@ fun SettingsAlert(
     dismissButton: (@Composable () -> Unit)? = null,
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
-    properties: DialogProperties = DialogProperties(),
+    @Suppress("UNUSED_PARAMETER") properties: DialogProperties = DialogProperties(),
 ) {
     val colors = TsuzukiTheme.colors
-    Dialog(onDismissRequest, properties = properties) {
-        Column(
-            modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(max = 640.dp)
-                .clip(RoundedCornerShape(24.dp)).background(colors.grouped).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+    DetentSheet(
+        visible = true,
+        title = "",
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+        kind = SheetKind.Confirm,
+        centered = true,
+    ) {
+        CompositionLocalProvider(
+            LocalContentColor provides colors.text,
+            LocalTsuzukiContentColor provides colors.text,
         ) {
-            CompositionLocalProvider(LocalContentColor provides colors.text) {
-                title?.let { ProvideTextStyle(TsuzukiTheme.typography.headline, it) }
-                text?.let { body ->
-                    Box(Modifier.weight(1f, fill = false)) { ProvideTextStyle(TsuzukiTheme.typography.callout, body) }
+            title?.let { ProvideTextStyle(TsuzukiTheme.typography.headline, it) }
+            text?.let { body ->
+                Box(Modifier.fillMaxWidth()) {
+                    ProvideTextStyle(TsuzukiTheme.typography.callout, body)
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-                    dismissButton?.invoke()
-                    confirmButton()
-                }
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                dismissButton?.invoke()
+                confirmButton()
             }
         }
     }
@@ -131,6 +146,7 @@ fun SettingsTextField(
     isError: Boolean = false,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     lineLimits: TextFieldLineLimits = TextFieldLineLimits.SingleLine,
+    onKeyboardAction: (() -> Unit)? = null,
 ) {
     FieldLabel(label) {
         BasicTextField(
@@ -138,7 +154,14 @@ fun SettingsTextField(
             modifier = modifier.fillMaxWidth(),
             readOnly = readOnly,
             textStyle = TsuzukiTheme.typography.body.copy(color = TsuzukiTheme.colors.text),
-            keyboardOptions = keyboardOptions,
+            keyboardOptions = if (onKeyboardAction != null) {
+                keyboardOptions.copy(imeAction = ImeAction.Done)
+            } else {
+                keyboardOptions
+            },
+            onKeyboardAction = onKeyboardAction?.let { submit ->
+                KeyboardActionHandler { submit() }
+            },
             lineLimits = lineLimits,
             cursorBrush = SolidColor(TsuzukiTheme.colors.accent),
             decorator = { FieldDecoration(isError, null, it) },

@@ -153,6 +153,47 @@ public sealed class ExtensionStoreTests
     }
 
     [Fact]
+    public async Task A_title_without_its_extension_finds_it_in_a_store_that_came_with_the_library()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (db, _) = TestLib.NewLibrary();
+        using (var connection = db.Open())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "INSERT INTO section(kind, key, payload, seq) VALUES ('ext_store', $key, $payload, 1)";
+            command.Parameters.AddWithValue("$key", IndexUrl);
+            command.Parameters.AddWithValue("$payload", new Tsuzuki.Core.Proto.BackupExtensionStore { IndexUrl = IndexUrl, Name = "Keiyoushi" }.ToByteArray());
+            command.ExecuteNonQuery();
+        }
+        var site = new FakeWeb(new Dictionary<string, HttpResponseMessage>
+        {
+            [IndexUrl] = new(HttpStatusCode.OK) { Content = new ByteArrayContent(ProtoIndex()) },
+        });
+        var root = Directory.CreateDirectory(Path.Combine(TestLib.TempRoot, Guid.NewGuid().ToString("N"))).FullName;
+        await using var extensions = new ExtensionManager(root, new HttpClient(site), db, new NoSources(), Path.Combine(root, "host.jar"));
+
+        var offer = await extensions.FindSourceAsync(6247824327199706550, ct);
+
+        Assert.Equal("eu.kanade.tachiyomi.extension.en.asurascans", offer!.Entry.Extension.Package);
+        Assert.True(offer.NewStore);
+        Assert.Empty(extensions.Stores);
+        Assert.Null(await extensions.FindSourceAsync(12345, ct));
+    }
+
+    private sealed class NoSources : IExtensionSourceSink
+    {
+        public bool IsNative(long sourceId) => false;
+
+        public void Register(Tsuzuki.Core.Sources.ISource source)
+        {
+        }
+
+        public void Unregister(long sourceId)
+        {
+        }
+    }
+
+    [Fact]
     public void Extensions_built_for_a_newer_library_are_not_offered_as_runnable()
     {
         Assert.False(ExtensionManager.IsSupportedLib("1.7"));

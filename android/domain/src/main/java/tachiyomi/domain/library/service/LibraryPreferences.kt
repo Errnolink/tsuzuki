@@ -151,6 +151,9 @@ class LibraryPreferences(
 
     fun unreadBadge() = preferenceStore.getBoolean("display_unread_badge", true)
 
+    /** Keeps the play button and the unread count apart in a style that joins them. */
+    fun separatePlayButton() = preferenceStore.getBoolean("tsuzuki_library_separate_play_button", false)
+
     fun localBadge() = preferenceStore.getBoolean("display_local_badge", true)
 
     fun languageBadge() = preferenceStore.getBoolean("display_language_badge", true)

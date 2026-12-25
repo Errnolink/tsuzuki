@@ -6,12 +6,26 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import tachiyomi.domain.manga.model.Manga
 
 class ReaderOverlayStateTest {
+    @Test
+    fun hiddenLoadingSurfaceReceivesColdTitle() = runTest {
+        val initial = ReaderViewModel.State(menuVisible = false)
+        val loaded = initial.copy(manga = Manga.create().copy(ogTitle = "Paper Lanterns"))
+        val chrome = listOf(initial, loaded, loaded.copy(currentPage = 2)).asFlow().readerChromeState().toList()
+        assertEquals(listOf(null, "Paper Lanterns"), chrome.map { it.manga?.title })
+    }
     @Test
     fun `hidden chrome does not receive ten page turns`() = runTest {
         val pages = (0..10).map { ReaderViewModel.State(currentPage = it, currentPageText = "${it + 1}") }
         assertEquals(1, pages.asFlow().readerChromeState().toList().size)
+    }
+
+    @Test
+    fun `status line follows every page turn while chrome is hidden`() = runTest {
+        val pages = (1..4).map { ReaderViewModel.State(currentPage = it) }
+        assertEquals(listOf(1, 2, 3, 4), pages.asFlow().readerStatus().toList().map { it.currentPage })
     }
 
     @Test

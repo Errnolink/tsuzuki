@@ -23,13 +23,13 @@ import dev.errnolink.tsuzuki.designsystem.InsetGroupedList
 import dev.errnolink.tsuzuki.designsystem.PillButton
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
+import dev.errnolink.tsuzuki.mangadex.UnlinkTracker
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.track.DeletableTracker
 import eu.kanade.tachiyomi.data.track.Tracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.system.logcat
-import tachiyomi.domain.track.interactor.DeleteTrack
 import tachiyomi.domain.track.model.Track
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -93,7 +93,7 @@ data class TrackerRemoveScreen(
         private val mangaId: Long,
         private val track: Track,
         private val tracker: Tracker,
-        private val deleteTrack: DeleteTrack = Injekt.get(),
+        private val unlink: UnlinkTracker = UnlinkTracker(),
     ) : ScreenModel {
 
         fun getName() = tracker.name
@@ -111,7 +111,7 @@ data class TrackerRemoveScreen(
         }
 
         fun unregisterTracking(serviceId: Long) {
-            screenModelScope.launchNonCancellable { deleteTrack.await(mangaId, serviceId) }
+            screenModelScope.launchNonCancellable { unlink.await(mangaId, serviceId) }
         }
     }
 }

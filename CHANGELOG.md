@@ -1,6 +1,149 @@
 # Changelog
 
-From 0.2.0 on, one release covers both apps, tagged `v<version>`. 0.1.0 is tagged `v0.1.0`. 0.3.0 and 0.3.1 ship Android only; the next Windows update comes later.
+From 0.2.0 on, one release covers both apps, tagged `v<version>`. 0.1.0 is tagged `v0.1.0`. 0.3.0 and 0.3.1 shipped Android only.
+
+## 0.4.0 (Android and Windows)
+
+The biggest update so far: a new look and a rebuilt reader on Android, and a Windows app that stands on its own as a manga reader. It installs over the last version and keeps your library.
+
+**Before you update**
+- **Make a backup.** This version upgrades the library database, and older versions can't open it afterwards.
+- **Android 10 or newer is now needed.** On Android 8 and 9, stay on 0.3.1.
+
+**Install**
+- **Android:** `tsuzuki-arm64-v8a.apk` for almost every recent phone, `tsuzuki-universal.apk` for other CPUs.
+- **Windows:** `TsuzukiReader-win-Setup.exe` (Windows 10 or 11, 64-bit), or update from inside the app. The installer is not code-signed: in SmartScreen choose **More info**, then **Run anyway**.
+
+**Highlights**
+- A new look called Blend, with big covers and colours from your wallpaper
+- Pull down to update, and watch new chapters drop in as covers
+- A new reader layout, with less waiting and less wasted data
+- Links from other apps open in a card, without leaving what you were doing
+- A home screen widget that shows up when a title you picked has a new chapter
+- Merged titles that are one library entry with every source in it
+- MangaBaka tracking
+- Windows: read, search, download and track without a phone
+
+### Android
+
+#### New look
+- **Blend.** Larger covers, calmer pages, and accent colours taken from your wallpaper. It's the app's one look now.
+- **Choosing several items works the same everywhere.** Hold a cover or chapter: what you chose is outlined, and the actions sit at the bottom, near your thumb.
+- **The bottom bar folds away** as you scroll, and holding the Library tab brings your categories up to your thumb.
+- **Calmer movement.** Pages, sheets, tabs and menus now move at one pace, and covers no longer blink when a title opens or closes.
+- **Tablets, foldables and phones on their side** get their own layouts: a side rail, settings in two panes, and covers that use the full width.
+- **Better with large text, right-to-left languages and a keyboard or mouse.**
+
+#### Library and updates
+- **Pull down to update.** New chapters drop in as covers while the check runs. If something failed, it says why and lets you retry just those titles.
+- **Pull again soon after** and you still see what the last update found. Titles that simply have no chapters no longer count as failed.
+- **An icon for every category**, synced and included in backups.
+- **Smart updates (off by default)** learn when a title usually releases and check around that time.
+- **Filter updates by category.**
+- **Chapters you've read or bookmarked stay** when MangaDex takes them down, marked as unavailable. Before, they disappeared along with your read marks.
+
+#### Merged titles
+- **Merging no longer makes an extra title.** The one you already have stays, and the other source's chapters go straight into it.
+- **The same chapter from two sources is one row.** Unfold it to pick another version.
+- **Taking a source out deletes nothing.** Its chapters, read marks and downloads are kept.
+- **Titles you merged before can be updated.** Tsuzuki asks once after this update. It saves a backup first and keeps your read marks, pages, bookmarks, history and downloads.
+- **Not now is fine too.** Your old merged titles keep working, and **Update merged titles** waits under Settings, Advanced.
+
+#### Feed, History and calendar
+- **Feed groups each day's chapters by cover.** Tap a cover to read or download its chapters in place.
+- **History by day and month**, with a quick way back to today.
+- **The release calendar** has a new page of its own, reached from History.
+- **Faster "Mark all as read"**, which now covers everything and not only the newest 500.
+- **Scanlators you blocked are hidden in the Feed too**, and "Mark all as read" skips them.
+
+#### Reader
+- **New layout.** The page steps back when the controls open, and the slider, buttons and chapter list sit together below it.
+- **Page overview.** See the whole chapter as thumbnails, or as one long zoomable strip for webtoons.
+- **Less waiting, less data.** The page on screen always loads first, and pages you flick past are no longer downloaded for nothing.
+- **Pages keep clear of the hinge** on foldables when two are shown side by side.
+- **Reading settings fit on one short sheet**, and a reading mode applies to that series unless you say otherwise.
+- **A thin progress line** along the edge of the page while you read.
+
+#### Title page and covers
+- **Swipe up on a cover** to see every cover the title has, then save one or set it as yours.
+- **Pick a cover from your photos**, or from MangaBaka when MangaDex doesn't have the title.
+- **The cover follows the volume you're reading.**
+- **Categories and tracking change right inside their menus**, without another page.
+- **Compare sources before merging** and see which chapters each one has.
+
+#### Browse and search
+- **Browse opens with covers to flick through** and says whose list you're looking at. Tap the name to pick another source.
+- **Your sources as icons**, in the order you choose.
+- **Settings have their own search** in the header.
+- **Global search includes your local files.**
+
+#### Links and widget
+- **Links from other apps open in a card** over the app you're in. Pull it up to open the full page, or push it down to go back.
+- **Links, notifications and widgets open on the first tap.**
+- **New chapter widget.** Pick titles, and their covers appear on a shelf on your home screen when there's something new.
+
+#### Tracking
+- **MangaBaka** is a new tracker.
+- **Tsuzuki signs in under its own name** at AniList, MyAnimeList, Bangumi and Shikimori. You don't need to sign in again.
+- **Automatic linking is reliable.** It carries on after a site or your network goes down, and never links a title again after you unlinked it.
+- **Finishing a chapter never lowers your progress** on a tracker.
+
+#### Downloads
+- **One notification for the whole queue**, with overall progress.
+- **Long downloads you start keep going** in the background on Android 14 and newer.
+- **The queue survives restarts**, retries ask for fresh page addresses, and cancelling can be undone.
+- **Chapters of a merged title** download from the source they belong to.
+
+#### Sync, backup and safety
+- **Quieter sync with your PC.** It finds your PC again after an address change, and runs without banners.
+- **Syncing through WebDAV or Google Drive keeps the further progress** when you read on both devices.
+- **An old automatic backup is only deleted once the new one is complete.**
+- **Safer extension stores.** Updates only come from the store that signed the extension, and every install is checked first.
+- **Sturdier restores and Neko imports**, which no longer lose errors or stop halfway.
+- **The unlock page can't be covered** by other apps on Android 12 and newer.
+- **See why the app closed** in the advanced settings, next to the crash log.
+
+#### E-Hentai
+- **Built in**, with its own settings, favourites sync and batch add.
+- **Page previews on a gallery's page**, and the newest version of a gallery opens first.
+- **Far fewer requests.** Opening a gallery takes one request, and the app stops at the first ban or limit page.
+- **Galleries as rows** with their kind, language, rating and pages.
+
+### Windows
+
+The Windows app is now a full manga reader. Your phone can sync with it, but it doesn't need one.
+
+#### New
+- **New design** with cover shelves on Home, a sidebar with your categories, and a library that shows whole covers.
+- **Search every source at once.**
+- **Extensions work in the app**, with their own filters and settings, and the sources your library needs can be installed for you.
+- **AniList and MyAnimeList**, signed in through your browser. Changes show right away and finished chapters are sent for you.
+- **Automatic linking to trackers**, off until you turn it on.
+- **Checks for new chapters by itself** while it runs in the tray.
+- **Merged titles work as on the phone**: one title, with the chapters of every source in it. It asks once whether to update the ones you merged before.
+- **Faster with big libraries.** Pages open with less waiting, even with thousands of titles.
+- **Works down to small laptop windows** and with Windows' larger text.
+
+#### Reader
+- **New controls, page thumbnails and long-strip previews**, and zoom that's remembered per title.
+- **A clear end-of-chapter page** that takes you to the next chapter.
+- **Arrow keys, Escape and the mouse back button** work wherever you are in the reader.
+
+#### Sync and backup
+- **Reading on both your phone and PC keeps the further page**, both histories and your categories.
+- **Restoring an older backup never moves your reading place back.**
+- **Your PC proves who it is** before a phone syncs with it.
+- **Update the phone and PC in any order.** Reading keeps syncing if only one has this version; changing merged titles waits until both do.
+
+### Fixed
+- **Android:** tapping to turn a page could reload the whole chapter or jump back to the top (#6).
+- **Android:** a chapter downloaded from a title outside your library could crash the reader, and **Add** in its message did nothing (#4).
+- **Android:** the About screen could hang and then crash (#5).
+- **Android:** "Remove from library" in History's menu now removes the title.
+- **Android:** when a title's source isn't installed, the message now says so in plain words.
+
+### Not included yet
+- Signing in to MangaBaka, Bangumi and Shikimori on Windows.
 
 ## 0.3.1 (Android)
 

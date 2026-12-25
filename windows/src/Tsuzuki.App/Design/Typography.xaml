@@ -9,32 +9,32 @@
   </Style>
   <Style x:Key="TzDisplay" TargetType="TextBlock" BasedOn="{StaticResource TzBaseText}">
     <Setter Property="FontFamily" Value="{StaticResource TzDisplayFont}" />
-    <Setter Property="FontSize" Value="38" />
-    <Setter Property="LineHeight" Value="46" />
-    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="FontSize" Value="{StaticResource TzTypeDisplay}" />
+    <Setter Property="LineHeight" Value="{StaticResource TzTypeDisplayLine}" />
+    <Setter Property="FontWeight" Value="Bold" />
     <Setter Property="CharacterSpacing" Value="-12" />
   </Style>
   <Style x:Key="TzLargeTitle" TargetType="TextBlock" BasedOn="{StaticResource TzBaseText}">
     <Setter Property="FontFamily" Value="{StaticResource TzDisplayFont}" />
-    <Setter Property="FontSize" Value="30" />
-    <Setter Property="LineHeight" Value="38" />
-    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="FontSize" Value="{StaticResource TzTypePage}" />
+    <Setter Property="LineHeight" Value="{StaticResource TzTypePageLine}" />
+    <Setter Property="FontWeight" Value="Bold" />
     <Setter Property="CharacterSpacing" Value="-10" />
   </Style>
   <Style x:Key="TzTitle" TargetType="TextBlock" BasedOn="{StaticResource TzBaseText}">
     <Setter Property="FontFamily" Value="{StaticResource TzDisplayFont}" />
-    <Setter Property="FontSize" Value="21" />
-    <Setter Property="LineHeight" Value="28" />
+    <Setter Property="FontSize" Value="{StaticResource TzTypeTitle}" />
+    <Setter Property="LineHeight" Value="{StaticResource TzTypeTitleLine}" />
     <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
   <Style x:Key="TzSubtitle" TargetType="TextBlock" BasedOn="{StaticResource TzBaseText}">
-    <Setter Property="FontSize" Value="16" />
-    <Setter Property="LineHeight" Value="22" />
+    <Setter Property="FontSize" Value="{StaticResource TzTypeSubtitle}" />
+    <Setter Property="LineHeight" Value="{StaticResource TzTypeSubtitleLine}" />
     <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
   <Style x:Key="TzBody" TargetType="TextBlock" BasedOn="{StaticResource TzBaseText}">
-    <Setter Property="FontSize" Value="14" />
-    <Setter Property="LineHeight" Value="20" />
+    <Setter Property="FontSize" Value="{StaticResource TzTypeBody}" />
+    <Setter Property="LineHeight" Value="{StaticResource TzTypeBodyLine}" />
   </Style>
   <Style x:Key="TzBodyStrong" TargetType="TextBlock" BasedOn="{StaticResource TzBody}">
     <Setter Property="FontWeight" Value="SemiBold" />
@@ -43,18 +43,14 @@
     <Setter Property="Foreground" Value="{ThemeResource TzTextSecondary}" />
   </Style>
   <Style x:Key="TzCaption" TargetType="TextBlock" BasedOn="{StaticResource TzBaseText}">
-    <Setter Property="FontSize" Value="12" />
-    <Setter Property="LineHeight" Value="16" />
+    <Setter Property="FontSize" Value="{StaticResource TzTypeCaption}" />
+    <Setter Property="LineHeight" Value="{StaticResource TzTypeCaptionLine}" />
     <Setter Property="Foreground" Value="{ThemeResource TzTextSecondary}" />
   </Style>
   <Style x:Key="TzKicker" TargetType="TextBlock" BasedOn="{StaticResource TzBaseText}">
-    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontSize" Value="{StaticResource TzTypeMicro}" />
     <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="CharacterSpacing" Value="120" />
     <Setter Property="Foreground" Value="{ThemeResource TzTextTertiary}" />
-  </Style>
-  <Style x:Key="TzIcon" TargetType="FontIcon">
-    <Setter Property="FontFamily" Value="{StaticResource TzIconFont}" />
-    <Setter Property="FontSize" Value="18" />
   </Style>
 </ResourceDictionary>

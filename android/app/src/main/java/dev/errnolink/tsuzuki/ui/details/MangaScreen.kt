@@ -1,73 +1,54 @@
 package dev.errnolink.tsuzuki.ui.details
 
-import dev.errnolink.tsuzuki.reader.readerOrigin
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
+import dev.errnolink.tsuzuki.ui.shell.SelectionBar
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import dev.errnolink.tsuzuki.ui.shell.DeclareShellTop
-import dev.errnolink.tsuzuki.ui.shell.ShellTopAction
-import dev.errnolink.tsuzuki.ui.shell.ShellActionSheet
-import dev.errnolink.tsuzuki.ui.shell.ShellSheetAction
-import dev.errnolink.tsuzuki.ui.motion.heroDismissDrag
-import dev.errnolink.tsuzuki.ui.motion.LocalNavigationProgress
-import dev.errnolink.tsuzuki.ui.motion.ZoomReveal
-import dev.errnolink.tsuzuki.ui.motion.heroReveal
-import eu.kanade.tachiyomi.ui.manga.MangaCoverScreenModel
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
-import tachiyomi.core.common.preference.TriState
-import eu.kanade.domain.manga.model.downloadedFilter
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -75,77 +56,80 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.ResolvedTextDirection
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.errnolink.tsuzuki.designsystem.Banner
+import dev.errnolink.tsuzuki.designsystem.Download
+import dev.errnolink.tsuzuki.designsystem.Ellipsis
+import dev.errnolink.tsuzuki.designsystem.KasaneSprings
+import dev.errnolink.tsuzuki.designsystem.LocalMenuMorphSource
 import dev.errnolink.tsuzuki.designsystem.LocalWindowWidthClass
 import dev.errnolink.tsuzuki.designsystem.M3Motion
-import dev.errnolink.tsuzuki.designsystem.WindowWidthClass
-import dev.errnolink.tsuzuki.designsystem.SegmentedControl
-import dev.errnolink.tsuzuki.designsystem.GlassMaterial
-import dev.errnolink.tsuzuki.designsystem.GlassSurface
-import dev.errnolink.tsuzuki.designsystem.TsuzukiCorners
-import dev.errnolink.tsuzuki.designsystem.TsuzukiText
+import dev.errnolink.tsuzuki.designsystem.MaterialSymbols
+import dev.errnolink.tsuzuki.designsystem.MenuMorphSource
+import dev.errnolink.tsuzuki.designsystem.MenuSymbols
 import dev.errnolink.tsuzuki.designsystem.ProgressMark
-import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.designsystem.PullDownAction
 import dev.errnolink.tsuzuki.designsystem.PullDownConfirmSheet
 import dev.errnolink.tsuzuki.designsystem.PullDownMenu
 import dev.errnolink.tsuzuki.designsystem.PullDownMenuItem
 import dev.errnolink.tsuzuki.designsystem.PullDownSectionDivider
-import dev.errnolink.tsuzuki.designsystem.LocalMenuMorphSource
-import dev.errnolink.tsuzuki.designsystem.MenuMorphSource
-import dev.errnolink.tsuzuki.designsystem.menuMorphSource
-import dev.errnolink.tsuzuki.designsystem.rememberMenuMorphSource
-import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
-import dev.errnolink.tsuzuki.designsystem.Check
-import dev.errnolink.tsuzuki.designsystem.ArrowLeftRight
-import dev.errnolink.tsuzuki.designsystem.BookOpen
-import dev.errnolink.tsuzuki.designsystem.Calendar
-import dev.errnolink.tsuzuki.designsystem.ArrowDownUp
-import dev.errnolink.tsuzuki.designsystem.ListChecks
-import dev.errnolink.tsuzuki.designsystem.Copy
-import dev.errnolink.tsuzuki.designsystem.Download
-import dev.errnolink.tsuzuki.designsystem.Ellipsis
-import dev.errnolink.tsuzuki.designsystem.Folder
-import dev.errnolink.tsuzuki.designsystem.Images
-import dev.errnolink.tsuzuki.designsystem.Info
-import dev.errnolink.tsuzuki.designsystem.Link
-import dev.errnolink.tsuzuki.designsystem.Palette
-import dev.errnolink.tsuzuki.designsystem.Pencil
 import dev.errnolink.tsuzuki.designsystem.RefreshCw
-import dev.errnolink.tsuzuki.designsystem.Gear
+import dev.errnolink.tsuzuki.designsystem.SegmentedControl
 import dev.errnolink.tsuzuki.designsystem.SlidersHorizontal
-import dev.errnolink.tsuzuki.designsystem.Sparkles
-import dev.errnolink.tsuzuki.designsystem.Tag
-import dev.errnolink.tsuzuki.ui.shell.ShellToasts
-import dev.errnolink.tsuzuki.ui.shell.rememberPageTotals
-import eu.kanade.tachiyomi.BuildConfig
-import dev.errnolink.tsuzuki.designsystem.Trash2
-import dev.errnolink.tsuzuki.designsystem.X
-import dev.errnolink.tsuzuki.designsystem.glassSource
-import dev.errnolink.tsuzuki.designsystem.rememberGlassContext
-import dev.errnolink.tsuzuki.designsystem.KasaneSprings
 import dev.errnolink.tsuzuki.designsystem.ToastAction
 import dev.errnolink.tsuzuki.designsystem.ToastHostState
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
-import dev.errnolink.tsuzuki.preference.TsuzukiPreferences
+import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
+import dev.errnolink.tsuzuki.designsystem.TsuzukiSpacing
+import dev.errnolink.tsuzuki.designsystem.TsuzukiText
+import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
+import dev.errnolink.tsuzuki.designsystem.coversLendAccent
+import dev.errnolink.tsuzuki.designsystem.WindowWidthClass
+import dev.errnolink.tsuzuki.designsystem.expressiveCoverColors
+import dev.errnolink.tsuzuki.designsystem.glassSource
+import dev.errnolink.tsuzuki.designsystem.groupRowShape
+import dev.errnolink.tsuzuki.designsystem.menuMorphSource
+import dev.errnolink.tsuzuki.designsystem.rememberGlassContext
+import dev.errnolink.tsuzuki.designsystem.rememberMenuMorphSource
+import dev.errnolink.tsuzuki.mangadex.UnlinkTracker
 import dev.errnolink.tsuzuki.mangadex.MangaDexChapterMenu
 import dev.errnolink.tsuzuki.mangadex.MangaDexRatingSheet
 import dev.errnolink.tsuzuki.mangadex.MangaDexSimilarGrid
 import dev.errnolink.tsuzuki.mangadex.rememberMangaDexChapterPresentation
-import eu.kanade.tachiyomi.util.system.toast
-import eu.kanade.presentation.components.relativeDateText
-import eu.kanade.tachiyomi.util.system.openInBrowser
+import dev.errnolink.tsuzuki.reader.readerOrigin
+import dev.errnolink.tsuzuki.ui.details.gallery.GalleryFacts
+import dev.errnolink.tsuzuki.ui.details.gallery.GalleryPageActions
+import dev.errnolink.tsuzuki.ui.details.gallery.hasFacts
+import eu.kanade.tachiyomi.source.online.all.EHentai
+import exh.metadata.metadata.EHentaiSearchMetadata
+import dev.errnolink.tsuzuki.ui.details.gallery.GalleryPagesRow
+import dev.errnolink.tsuzuki.ui.details.gallery.rememberGalleryPages
+import dev.errnolink.tsuzuki.ui.motion.LocalNavigationProgress
+import dev.errnolink.tsuzuki.ui.motion.ZoomReveal
+import dev.errnolink.tsuzuki.ui.motion.heroDismissDrag
+import dev.errnolink.tsuzuki.ui.motion.heroReveal
+import dev.errnolink.tsuzuki.ui.shell.DeclareShellTop
+import dev.errnolink.tsuzuki.ui.shell.clearOfSides
+import dev.errnolink.tsuzuki.ui.shell.fitsWide
+import dev.errnolink.tsuzuki.ui.shell.isLowScreen
+import dev.errnolink.tsuzuki.ui.shell.ShellActionSheet
+import dev.errnolink.tsuzuki.ui.shell.ShellSheetAction
+import dev.errnolink.tsuzuki.ui.shell.ShellToasts
+import dev.errnolink.tsuzuki.ui.shell.ShellTopAction
+import dev.errnolink.tsuzuki.ui.shell.rememberPageTotals
+import eu.kanade.domain.manga.model.downloadedFilter
 import eu.kanade.presentation.manga.DownloadAction
-import eu.kanade.presentation.manga.components.SearchMetadataChips
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
+import eu.kanade.presentation.manga.components.SearchMetadataChips
 import eu.kanade.presentation.util.formatChapterNumber
+import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
 import eu.kanade.tachiyomi.source.isIncognitoModeEnabled
@@ -154,25 +138,26 @@ import eu.kanade.tachiyomi.source.online.all.MangaDex
 import eu.kanade.tachiyomi.ui.manga.ChapterList
 import eu.kanade.tachiyomi.ui.manga.MangaScreenModel
 import eu.kanade.tachiyomi.util.system.copyToClipboard
+import eu.kanade.tachiyomi.util.system.openInBrowser
+import eu.kanade.tachiyomi.util.system.toast
+import exh.md.handlers.AutoAddTrackers
 import exh.source.MERGED_SOURCE_ID
 import exh.source.getMainSource
-import dev.errnolink.tsuzuki.mangadex.AutoTrackState
-import exh.md.handlers.AutoAddTrackers
-import tachiyomi.domain.track.interactor.DeleteTrack
+import exh.source.isEhBasedManga
+import java.time.Instant
+import tachiyomi.core.common.preference.TriState
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.Manga
-import tachiyomi.domain.manga.model.asMangaCover
 import tachiyomi.domain.source.model.StubSource
-import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.i18n.MR
-import androidx.compose.runtime.Immutable
+import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.collectAsState
 import tachiyomi.source.local.isLocal
+import tachiyomi.core.common.util.lang.launchNonCancellable
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
-import java.time.Instant
 
 @Composable
 fun MangaScreen(
@@ -199,7 +184,6 @@ fun MangaScreen(
     onCoverClicked: () -> Unit,
     onShareClicked: (() -> Unit)?,
     onDownloadActionClicked: ((DownloadAction) -> Unit)?,
-    onEditCategoryClicked: (() -> Unit)?,
     onEditFetchIntervalClicked: (() -> Unit)?,
     onMigrateClicked: (() -> Unit)?,
     onMetadataViewerClicked: () -> Unit,
@@ -226,10 +210,13 @@ fun MangaScreen(
     librarySearch: (query: String) -> Unit,
     onSourceClick: () -> Unit,
     coverRatio: MutableFloatState,
-    onCoversClicked: (() -> Unit)? = null,
     onPaletteClicked: (() -> Unit)? = null,
     onDownloadAllClicked: (() -> Unit)? = null,
     onRemoveDownloadsClicked: (() -> Unit)? = null,
+    downloadQueueCount: Int = 0,
+    onOpenDownloadQueue: (() -> Unit)? = null,
+    /** Null leaves out the pages of a gallery. */
+    galleryPageActions: GalleryPageActions? = null,
 ) {
     val headerListState = rememberLazyListState()
     val bodyListState = rememberLazyListState()
@@ -245,8 +232,8 @@ fun MangaScreen(
             toasts.show(
                 linkedToPattern.format(event.trackerName),
                 action = ToastAction(undoLabel) {
-                    AutoTrackState().cacheNoLink(event.mangaId, setOf(event.service), System.currentTimeMillis())
-                    undoScope.launch { Injekt.get<DeleteTrack>().await(event.mangaId, event.trackerId) }
+                    // Also when the reader leaves the page at once
+                    undoScope.launchNonCancellable { UnlinkTracker().await(event.mangaId, event.trackerId) }
                 },
             )
         }
@@ -254,9 +241,6 @@ fun MangaScreen(
     val dex = rememberMangaDexChapterPresentation(state.manga.id, remember(state.chapters) { state.chapters.map { it.chapter } })
     val chapterPageTotals = rememberPageTotals()
     val chapters = remember(state.processedChapters, dex) { state.processedChapters.filter { dex.isVisible(it.chapter) } }
-    val heroLastUpdate = remember(chapters, state.manga.lastUpdate) {
-        chapters.asSequence().map { it.chapter.dateUpload }.filter { it > 0 }.maxOrNull() ?: state.manga.lastUpdate
-    }
     val chapterListItems = if (chapters.size == state.processedChapters.size) state.chapterListItems else chapters
     // DET-05: the chapter list keeps the structure it opened with until the stack flight
     // settles — data landing mid-flight never re-lays the page out under the zoom (skeleton
@@ -271,11 +255,15 @@ fun MangaScreen(
     LaunchedEffect(state.manga.id, flightSettled) {
         if (flightSettled) bodyReleased = true
     }
-    var preferredGroup by remember(state.manga.id) { mutableStateOf(PreferredGroups.get(state.manga.id)) }
-    var groupSheetVisible by remember { mutableStateOf(false) }
-    val chapterRows = remember(chapterListItems, preferredGroup) { groupChapterRows(chapterListItems, preferredGroup) }
+    var preferredGroup by rememberSaveable(state.manga.id) { mutableStateOf(PreferredGroups.get(state.manga.id)) }
+    var groupSheetVisible by rememberSaveable(state.manga.id) { mutableStateOf(false) }
+    val chapterModelsKey = remember(chapterListItems) { chapterListItems.map { (it as? ChapterList.Item)?.chapter ?: it } }
+    val chapterRows = remember(chapterModelsKey, preferredGroup) { groupChapterRows(chapterListItems, preferredGroup) }
     val hasGroupChoice = remember(chapterRows) { chapterRows.any { it is ChapterRowEntry.Group && it.alternates.isNotEmpty() } }
-    var openGroups by remember(state.manga.id) { mutableStateOf(emptySet<String>()) }
+    var openGroups by rememberSaveable(
+        state.manga.id,
+        stateSaver = listSaver<Set<String>, String>(save = { it.toList() }, restore = { it.toSet() }),
+    ) { mutableStateOf(emptySet()) }
     val visibleRows = remember(chapterRows, openGroups) { chapterRows.expanded(openGroups) }
     val rowShapes = remember(visibleRows) {
         BooleanArray(visibleRows.size * 2).apply {
@@ -290,7 +278,27 @@ fun MangaScreen(
         continueChapter?.takeIf(dex::isVisible)
             ?: chapters.asReversed().firstOrNull { !it.chapter.read && dex.accessMessage(it.chapter) == null }?.chapter
     }
+    val unavailablePromptDecision = remember(chapters, dex) {
+        unavailableStartPrompt(chapters.map {
+            ContinueChapterFact(
+                number = it.chapter.chapterNumber,
+                read = it.chapter.read,
+                readable = dex.accessMessage(it.chapter) == null,
+            )
+        })
+    }
+    val unavailableFirst = remember(chapters, dex, unavailablePromptDecision) {
+        unavailablePromptDecision?.let { decision ->
+            chapters.firstOrNull { it.chapter.chapterNumber == decision.unavailable }?.chapter
+        }
+    }
+    val readableAfterUnavailable = remember(chapters, dex, unavailablePromptDecision) {
+        unavailablePromptDecision?.let { decision ->
+            chapters.firstOrNull { it.chapter.chapterNumber == decision.readable }
+        }
+    }
     val selected = remember(state.chapters) { state.chapters.filter { it.selected } }
+    val selectedIds = remember(selected) { selected.mapTo(HashSet()) { it.id } }
     val heroTitle = remember { HeroTitleAnchor() }
     val scrolledUnderChrome by remember(headerListState, bodyListState) {
         derivedStateOf {
@@ -310,10 +318,12 @@ fun MangaScreen(
         }
     }
     val motion = TsuzukiTheme.motion
-    var aboutVisible by remember { mutableStateOf(false) }
-    var ratingSheetVisible by remember { mutableStateOf(false) }
+    var aboutVisible by rememberSaveable(state.manga.id) { mutableStateOf(false) }
+    var notesVisible by rememberSaveable(state.manga.id) { mutableStateOf(false) }
+    var wholeActions by remember { mutableIntStateOf(Int.MAX_VALUE) }
+    var ratingSheetVisible by rememberSaveable(state.manga.id) { mutableStateOf(false) }
     var detailsTab by rememberSaveable(state.manga.id) { mutableIntStateOf(0) }
-    var clearConfirmVisible by remember { mutableStateOf(false) }
+    var clearConfirmVisible by rememberSaveable(state.manga.id) { mutableStateOf(false) }
     val statusBarInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val top = statusBarInset + dev.errnolink.tsuzuki.designsystem.TsuzukiTopBar.bodyHeightDp.dp
     val isMdTitle = remember(state.source.id, state.manga.source) {
@@ -321,16 +331,12 @@ fun MangaScreen(
     }
     var heroCoverReady by remember(state.manga.id, state.manga.coverLastModified, state.manga.thumbnailUrl) { mutableStateOf(false) }
     val glow = rememberDetailsGlow(state.manga, heroCoverReady)
-    val tsuzukiPreferences = remember { Injekt.get<TsuzukiPreferences>() }
-    val headerStyle by tsuzukiPreferences.detailsHeader().collectAsState()
-    val appleHeader = headerStyle == dev.errnolink.tsuzuki.preference.DetailsHeader.CENTERED
-    val headerCentered = appleHeader || twoPane
-    val coversAvailable = remember(state.source.id, state.manga.source, state.mergedData, onCoversClicked) {
-        onCoversClicked != null && (
-            state.source.getMainSource<MetadataSource<*, *>>() is MangaDex ||
-            state.mergedData?.sources?.any { it.getMainSource<MetadataSource<*, *>>() is MangaDex } == true
-            )
-    }
+    val wide = fitsWide()
+    val headerCentered = twoPane && !wide || currentDetailsHeader() == dev.errnolink.tsuzuki.preference.DetailsHeader.CENTERED
+    // One wide pane leaves an empty field beside the cover, so the actions and the story stand there.
+    val besideFoot = wide && !twoPane && !headerCentered
+    val pageWidth = LocalConfiguration.current.screenWidthDp.dp
+    val startPane = if (wide) besidePaneWidth(pageWidth) else DetailsStartPaneWidth
     val filterLabels = activeFilterLabels()
     val activeFilters = remember(
         state.manga.downloadedFilter,
@@ -364,13 +370,18 @@ fun MangaScreen(
         }.joinToString(" · ")
     }
 
+    // A group that made every chapter tells no two of them apart.
+    val oneGroup = remember(chapters) { chapters.distinctBy { it.chapter.scanlator }.size <= 1 }
     val words = continueWords()
+    val dateFormatter = rememberChapterDateFormatter()
+    val density = LocalDensity.current
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottom = bottomInset + animateDpAsState(
-        if (selected.isEmpty()) 24.dp else 88.dp,
-        if (motion.reduced) snap() else KasaneSprings.tab(),
-        label = "Selection actions inset",
-    ).value
+    var barHeight by remember { mutableStateOf(0.dp) }
+    val bottom = bottomInset + if (selected.isEmpty()) {
+        24.dp
+    } else {
+        ((barHeight - bottomInset).coerceAtLeast(0.dp) + 16.dp).coerceAtLeast(88.dp)
+    }
     val startOverChapter = if (visibleContinueChapter == null && activeFilters.isEmpty()) chapters.lastOrNull()?.chapter else null
     // T2 (round 11): the tapped tile already knows the next chapter (the library row's continue
     // target) and the cover's dominant colour, so the Continue button is right on the page's first
@@ -381,17 +392,18 @@ fun MangaScreen(
     // N12: the last values this page resolved make the second open instant, and before anything is
     // known the button shows no label at all — never a `Continue` that swaps to `Start reading`.
     val rememberedTitle = remember(state.manga.id) { TitlePageMemory.recall(state.manga.id) }
-    val nextUpdateText = nextUpdate?.let { stringResource(MR.strings.tsuzuki_next_update, relativeDateText(it.toEpochMilli())) }
+    val nextUpdateText = nextUpdate?.let { stringResource(MR.strings.tsuzuki_next_update, dateFormatter.format(it.toEpochMilli())) }
     val continueLabel: String? = when {
         chaptersKnown -> when {
             visibleContinueChapter == null && activeFilters.isNotEmpty() -> stringResource(MR.strings.tsuzuki_no_matching_chapters)
             visibleContinueChapter == null && startOverChapter != null ->
                 stringResource(MR.strings.tsuzuki_start_over) + startOverChapter.takeIf { it.chapterNumber.isFinite() && it.isRecognizedNumber }
-                    ?.let { " · " + stringResource(MR.strings.tsuzuki_ch_short, formatChapterNumber(it.chapterNumber)) }.orEmpty()
+                    ?.let { " · " + words.chapterPattern.format(formatChapterNumber(it.chapterNumber)) }.orEmpty()
             visibleContinueChapter == null -> stringResource(MR.strings.tsuzuki_no_unread_chapters)
             visibleContinueChapter.lastPageRead > 0 || state.chapters.any { it.chapter.read } ->
                 continueChapterLabel(visibleContinueChapter, words)
-            else -> stringResource(MR.strings.tsuzuki_start_reading)
+            else -> stringResource(MR.strings.tsuzuki_start_reading) +
+                continueChapterLabel(visibleContinueChapter, words).removePrefix(words.continueWord)
         }
         seededContinueLabel != null -> seededContinueLabel
         rememberedTitle?.continueLabel != null -> rememberedTitle.continueLabel
@@ -402,12 +414,13 @@ fun MangaScreen(
     } else {
         seededContinueLabel != null || rememberedTitle?.continueEnabled == true
     }
-    LaunchedEffect(chaptersKnown, chapterCount, continueLabel, continueEnabled) {
-        if (chaptersKnown) {
+    LaunchedEffect(chaptersKnown, chapterCount, continueLabel, continueEnabled, state.isRefreshingData) {
+        if (chaptersKnown && (chapterCount > 0 || !state.isRefreshingData)) {
             TitlePageMemory.remember(state.manga.id, chapterCount, continueLabel, continueEnabled)
         }
     }
     var queuedContinue by remember(state.manga.id) { mutableStateOf(false) }
+    var unavailablePrompt by remember(state.manga.id) { mutableStateOf(false) }
     // The count the page shows while its own chapter data is still loading: the cached one, else
     // none — the header and metadata reserve the slot instead of guessing (N12).
     val displayChapterCount = when {
@@ -416,20 +429,19 @@ fun MangaScreen(
         else -> null
     }
 
-    val seededDominant = remember(state.manga.id) {
-        // U1/T2: the tile's cover colour (prepared at tap time) is the same seed the page scheme
-        // uses, so Continue, menus and checks all speak one accent and it is known before frame 0.
-        dev.errnolink.tsuzuki.ui.motion.MangaHero.peekCardColor(state.manga.id)
-            ?: tachiyomi.domain.manga.model.MangaCover.dominantCoverColorMap[state.manga.id]?.first?.let { Color(it) }
-    }
-    val stableDominant = remember(state.manga.id) { mutableStateOf(seededDominant) }
-    val glowAccent = glow.accent.value
-    if (glowAccent != null && stableDominant.value == null) stableDominant.value = glowAccent
+    // DET-11: derive CTA, thumb, and links from one seed & tonal scheme.
     val themeColors = TsuzukiTheme.colors
+    val pageSeed = remember(state.manga.id, glow.accent.value) {
+        dev.errnolink.tsuzuki.ui.motion.MangaHero.cardColor(state.manga.id)
+            ?: dev.errnolink.tsuzuki.ui.motion.MangaHero.peekCardColor(state.manga.id)
+            ?: glow.accent.value
+    }
+    val lendAccent = coversLendAccent()
+    val coverColors = pageSeed?.takeIf { lendAccent }?.let { remember(it, themeColors.isDark) { expressiveCoverColors(it, themeColors.isDark) } }
     val pendingActionColor = if (themeColors.isDark) themeColors.selectedFill else themeColors.secondary
     val actionColor = androidx.compose.animation.animateColorAsState(
-        targetValue = stableDominant.value?.let { ContinueActionColor.forCover(it, themeColors.accent) } ?: pendingActionColor,
-        animationSpec = if (TsuzukiTheme.motion.reduced) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(220),
+        targetValue = coverColors?.let { ContinueActionColor.forCover(it.accent, themeColors.accent) } ?: if (lendAccent) pendingActionColor else themeColors.accent,
+        animationSpec = if (TsuzukiTheme.motion.reduced) androidx.compose.animation.core.snap() else tween(M3Motion.Short4),
         label = "continueActionColor",
     )
     val unreadCount = remember(chapterRows) {
@@ -446,7 +458,9 @@ fun MangaScreen(
         }
     }
     val openContinue: () -> Unit = {
-        if (chaptersKnown) runContinue() else queuedContinue = true
+        if (chaptersKnown) {
+            if (unavailableFirst != null && readableAfterUnavailable != null) unavailablePrompt = true else runContinue()
+        } else queuedContinue = true
     }
     LaunchedEffect(chaptersKnown) {
         // a tap on the seeded (still loading) button runs as soon as the chapters are in
@@ -456,8 +470,14 @@ fun MangaScreen(
         }
     }
     val searchMetadataChips = remember(state.meta, state.manga.genre) { SearchMetadataChips(state.meta, state.source.id, state.manga.genre) }
+    val hasTags = searchMetadataChips != null || !state.manga.genre.isNullOrEmpty()
+    val expandSuggestions by remember { Injekt.get<eu.kanade.domain.ui.UiPreferences>().expandRelatedMangas() }.collectAsState()
     val menuWords = titleMenuWords()
-    val menuActions = remember(
+    val suggestionsEnabled by remember { Injekt.get<eu.kanade.domain.source.service.SourcePreferences>().relatedMangas() }.collectAsState()
+    val canSuggest = suggestionsEnabled && state.source !is StubSource && state.manga.source != MERGED_SOURCE_ID
+    val mergedActive = state.manga.source == MERGED_SOURCE_ID || state.mergedData != null
+    val menuRows = remember(
+        canSuggest,
         state.source,
         state.manga.source,
         state.manga.favorite,
@@ -469,7 +489,6 @@ fun MangaScreen(
         onMergeWithAnotherClicked,
         onRefresh,
         onEditInfoClicked,
-        onEditCategoryClicked,
         onEditFetchIntervalClicked,
         onRelatedMangasScreenClick,
         onRecommendClicked,
@@ -480,123 +499,137 @@ fun MangaScreen(
         onMigrateClicked,
         onOpenMangaFolder,
         onClearManga,
-        onAddToLibraryClicked,
         hasGroupChoice,
         preferredGroup,
         menuWords,
+        hasTags,
+        wholeActions,
+        onMergeClicked,
+        mergedActive,
     ) {
         buildList {
-            // Group 0: library management (SPEC "More menu": Edit categories, Migrate first)
-            onEditCategoryClicked?.let { add(detailMenuAction(menuWords.editCategories, TsuzukiIcons.Tag, group = 0, onClick = it)) }
-            onMigrateClicked?.let { add(detailMenuAction(menuWords.migrate, TsuzukiIcons.ArrowLeftRight, group = 0, onClick = it)) }
-            // Group 1: web
-            onWebViewClicked?.let { add(detailMenuAction(menuWords.openInBrowser, TsuzukiIcons.Globe, group = 1, onClick = it)) }
-            onWebViewLongClicked?.let { add(detailMenuAction(menuWords.copyLink, TsuzukiIcons.Copy, group = 1, onClick = it)) }
-            // Group 2: discovery inline, the per-title options behind one chevron row (iOS Photos
-            // "View Options ›"), so the menu stays short and clear of the cover.
-            add(detailMenuAction(menuWords.relatedTitles, TsuzukiIcons.Library, group = 2, onClick = onRelatedMangasScreenClick))
-            add(detailMenuAction(menuWords.recommendations, TsuzukiIcons.Sparkles, group = 2, onClick = onRecommendClicked))
             val titleOptions = buildList {
-                if (state.manga.favorite) add(detailMenuAction(menuWords.editTitleInformation, TsuzukiIcons.Pencil, onClick = onEditInfoClicked))
-                onEditFetchIntervalClicked?.let { add(detailMenuAction(menuWords.updateSchedule, TsuzukiIcons.Calendar, subtitle = nextUpdateText, onClick = it)) }
+                if (state.manga.favorite) add(detailMenuAction(menuWords.editTitleInformation, MenuSymbols.Edit, onClick = onEditInfoClicked))
+                onEditFetchIntervalClicked?.let { add(detailMenuAction(menuWords.updateSchedule, MenuSymbols.Calendar, subtitle = nextUpdateText, onClick = it)) }
                 if (hasGroupChoice) {
-                    add(detailMenuAction(menuWords.preferredGroup, TsuzukiIcons.ListChecks, subtitle = preferredGroup ?: menuWords.automatic, onClick = { groupSheetVisible = true }))
+                    add(detailMenuAction(menuWords.preferredGroup, MenuSymbols.Group, subtitle = preferredGroup ?: menuWords.automatic, onClick = { groupSheetVisible = true }))
                 }
-                onOpenMangaFolder?.let { add(detailMenuAction(menuWords.openDownloadFolder, TsuzukiIcons.Folder, onClick = it)) }
-                if (state.manga.source == MERGED_SOURCE_ID) {
-                    add(detailMenuAction(menuWords.sourcesAndMergeSettings, TsuzukiIcons.Link, onClick = onMergedSettingsClicked))
+                onOpenMangaFolder?.let { add(detailMenuAction(menuWords.openDownloadFolder, MenuSymbols.Folder, onClick = it)) }
+                if (mergedActive) {
+                    add(detailMenuAction(menuWords.sourcesAndMergeSettings, MenuSymbols.Link, onClick = onMergedSettingsClicked))
                 }
                 if (state.showMergeWithAnother) {
-                    add(detailMenuAction(menuWords.mergeWithAnotherTitle, TsuzukiIcons.Link, onClick = onMergeWithAnotherClicked))
+                    add(detailMenuAction(menuWords.mergeWithAnotherTitle, MenuSymbols.Link, onClick = onMergeWithAnotherClicked))
                 }
-                onClickSourceSettingsClicked?.let { add(detailMenuAction(menuWords.sourceSettings, TsuzukiIcons.Gear, group = 1, onClick = it)) }
-                if (state.meta != null) add(detailMenuAction(menuWords.sourceMetadata, TsuzukiIcons.Info, group = 1, onClick = onMetadataViewerClicked))
+                onClickSourceSettingsClicked?.let { add(detailMenuAction(menuWords.sourceSettings, MaterialSymbols.Settings, group = 1, onClick = it)) }
+                if (state.meta != null) add(detailMenuAction(menuWords.sourceMetadata, MenuSymbols.Info, group = 1, onClick = onMetadataViewerClicked))
                 if (BuildConfig.DEBUG) {
-                    onPaletteClicked?.let { add(detailMenuAction(menuWords.palette, TsuzukiIcons.Palette, group = 1, onClick = it)) }
+                    onPaletteClicked?.let { add(detailMenuAction(menuWords.palette, MenuSymbols.Palette, group = 1, onClick = it)) }
                 }
             }
+            // Edit categories and Remove from library are in the menu of the Library button, which always has a place beside Continue.
+            add(TitleMenuRow(detailMenuAction(menuWords.notes, MenuSymbols.Notes, group = 0, onClick = { notesVisible = true })))
             if (titleOptions.isNotEmpty()) {
-                add(PullDownAction(label = menuWords.titleOptions, icon = TsuzukiIcons.SlidersHorizontal, group = 2, submenu = titleOptions, onClick = {}))
+                add(TitleMenuRow(PullDownAction(label = menuWords.titleOptions, icon = MenuSymbols.Options, group = 0, submenu = titleOptions, onClick = {})))
             }
-            // Group 3: destructive, Remove from library last
-            add(detailMenuAction(menuWords.clearTitleData, TsuzukiIcons.Trash2, group = 3, destructive = true, onClick = { clearConfirmVisible = true }))
-            if (state.manga.favorite) {
-                add(detailMenuAction(menuWords.removeFromLibrary, TsuzukiIcons.Trash2, group = 3, destructive = true, onClick = onAddToLibraryClicked))
+            onMigrateClicked?.let { add(TitleMenuRow(detailMenuAction(menuWords.migrate, MenuSymbols.Migrate, group = 0, onClick = it), opensPage = true)) }
+            // Only while it finds no whole place beside Continue.
+            if (wholeActions <= MergeAction) {
+                add(TitleMenuRow(detailMenuAction(if (mergedActive) menuWords.sources else menuWords.merge, MenuSymbols.Link, group = 0, onClick = onMergeClicked)))
             }
+            // Without a synopsis nothing on the page leads to the tags.
+            if (hasTags && state.manga.description.isNullOrBlank()) {
+                add(TitleMenuRow(detailMenuAction(menuWords.tags, MenuSymbols.Label, group = 1, onClick = { aboutVisible = true })))
+            }
+            if (canSuggest) {
+                add(TitleMenuRow(detailMenuAction(menuWords.relatedTitles, MenuSymbols.Related, group = 1, onClick = onRelatedMangasScreenClick), opensPage = true))
+            }
+            add(TitleMenuRow(detailMenuAction(menuWords.recommendations, MenuSymbols.Recommend, group = 1, onClick = onRecommendClicked), opensPage = true))
+            onWebViewClicked?.let { add(TitleMenuRow(detailMenuAction(menuWords.openInBrowser, MenuSymbols.Globe, group = 2, onClick = it))) }
+            onWebViewLongClicked?.let { add(TitleMenuRow(detailMenuAction(menuWords.copyLink, MenuSymbols.Copy, group = 2, onClick = it))) }
+            add(TitleMenuRow(detailMenuAction(menuWords.clearTitleData, MenuSymbols.Clear, group = 3, destructive = true, onClick = { clearConfirmVisible = true })))
         }
     }
+    // The top row keeps an action while its words are the same, so the rows are read when they are drawn.
+    val currentMenuRows by rememberUpdatedState(menuRows)
     BackHandler(selected.isNotEmpty()) { onAllChapterSelected(false) }
     BackHandler(enabled = aboutVisible || ratingSheetVisible) { aboutVisible = false; ratingSheetVisible = false }
-    // Cover actions for the action-row menu: the same handlers the cover dialog uses.
-    val coverModel = remember(state.manga.id) { MangaCoverScreenModel(state.manga.id) }
-    LaunchedEffect(coverModel) {
-        snapshotFlow { coverModel.snackbarHostState.currentSnackbarData }.collect { data ->
-            data ?: return@collect
-            data.dismiss()
-            toasts.show(
-                data.visuals.message,
-                action = data.visuals.actionLabel?.let { label -> ToastAction(label) { data.performAction() } },
-            )
-        }
-    }
-    val coverImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        uri?.let { coverModel.editCover(context, it) }
-    }
-    val coverSavePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) coverModel.saveCover(context)
-    }
-    val saveCoverAction = {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
-            context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
-        ) {
-            coverSavePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        } else {
-            coverModel.saveCover(context)
-        }
-    }
     val detailsActionRow: @Composable (Modifier) -> Unit = { modifier ->
         DetailsActionRow(
+            edgeInset = if (besideFoot) 0.dp else EdgeInset,
             mangaId = state.manga.id,
             mangaTitle = state.manga.title,
             sourceId = state.source.id,
-            glass = glass,
             continueLabel = continueLabel,
             continueEnabled = continueEnabled,
-            actionColor = { if (chaptersKnown || stableDominant.value != null) actionColor.value else pendingActionColor },
+            actionColor = { if (chaptersKnown || pageSeed != null || !lendAccent) actionColor.value else pendingActionColor },
             onContinueClick = openContinue,
             inLibrary = state.manga.favorite,
-            onLibraryClick = {
-                if (state.manga.favorite) onEditCategoryClicked?.invoke() ?: onAddToLibraryClicked()
-                else onAddToLibraryClicked()
-            },
+            onAddToLibrary = onAddToLibraryClicked,
             hasLoggedInTrackers = state.hasLoggedInTrackers,
             onOpenTrackingSettings = onTrackingClicked,
             trackingCount = state.trackingCount,
-            mergedActive = state.manga.source == MERGED_SOURCE_ID || state.mergedData != null,
+            mergedActive = mergedActive,
             onMergeClick = onMergeClicked,
-            coversAvailable = coversAvailable,
-            onCoversClick = onCoversClicked,
             notesEditor = { onDone -> DetailsNotesEditor(manga = state.manga, onDone = onDone) },
-            onEditCategories = onEditCategoryClicked,
-            onRemoveFromLibrary = onAddToLibraryClicked.takeIf { state.manga.favorite },
-            onSaveCover = saveCoverAction,
-            onShareCover = { coverModel.shareCover(context) },
-            onSetCustomCover = { coverImagePicker.launch("image/*") }.takeIf { state.manga.favorite },
+            onRemoveFromLibrary = onAddToLibraryClicked,
+            onWholeActions = { wholeActions = it },
             modifier = modifier,
         )
     }
+    // With two panes the related titles stand beside the chapters, so they are never in the way.
+    val relatedLast = !twoPane
+    val relatedItems: LazyListScope.() -> Unit = {
+        val related = state.relatedMangasSorted
+        if (canSuggest && expandSuggestions && !related.isNullOrEmpty()) {
+            item("related") {
+                dev.errnolink.tsuzuki.designsystem.SectionHeader(
+                    menuWords.relatedTitles,
+                    Modifier.fillMaxWidth().clickable(onClick = onRelatedMangasScreenClick)
+                        .padding(start = TsuzukiTheme.spacing.gutter, end = TsuzukiTheme.spacing.gutter, top = 22.dp, bottom = 6.dp),
+                    titleStyle = TsuzukiTheme.typography.callout.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                    titleColor = TsuzukiTheme.colors.text,
+                    onAction = onRelatedMangasScreenClick,
+                    actionChevron = true,
+                )
+                RelatedTitlesRow(
+                    related = related,
+                    getManga = getMangaState,
+                    onMangaClick = onRelatedMangaClick,
+                    onMangaLongClick = onRelatedMangaLongClick,
+                    paneWidth = startPane.takeIf { wide && twoPane && !isLowScreen() },
+                )
+            }
+        }
+    }
+    val galleryPages = if (galleryPageActions == null) null else rememberGalleryPages(state.source, remember(state.chapters) { state.chapters.map { it.chapter } })
+    // The row is away when the pages could not be had, so what brings it back is the reader's own pull
+    LaunchedEffect(galleryPages, state.isRefreshingData) {
+        if (!state.isRefreshingData && galleryPages?.failure != null) galleryPages.load()
+    }
+    val showsPages = galleryPages != null && galleryPages.failure == null && bodyReleased && !state.chaptersPending
+    val galleryFacts = (state.meta as? EHentaiSearchMetadata)?.takeIf { state.source is EHentai && !state.chaptersPending && it.hasFacts }
+    val showsSynopsis = !state.manga.description.isNullOrBlank()
+    val heroGlow: @Composable Modifier.(Dp) -> Modifier = { topInset ->
+        detailsHeroGlow(
+            glow = glow,
+            topInset = topInset,
+            isDark = TsuzukiTheme.colors.isDark,
+            backgroundColor = TsuzukiTheme.colors.background,
+            strength = if (dev.errnolink.tsuzuki.ui.motion.MangaHero.cardColor(state.manga.id) != null) CardGlowStrength else 1f,
+        )
+    }
+    val headerItems = 1 + (if (!headerCentered && !besideFoot) 1 else 0) + (if (showsSynopsis && !besideFoot) 1 else 0) +
+        (if (galleryFacts != null) 1 else 0) + (if (showsPages) 1 else 0) +
+        if (!relatedLast && canSuggest && expandSuggestions && !state.relatedMangasSorted.isNullOrEmpty()) 1 else 0
+    KeepChapterPlace(state.manga.id, DetailsPlace(twoPane, besideFoot, headerItems), headerListState, bodyListState)
     val detailsHeaderItems: LazyListScope.() -> Unit = {
         item("hero") {
             Box(
                 heroTitle.hero(Modifier)
                     .fillMaxWidth()
-                    .detailsHeroGlow(
-                        glow = glow,
-                        topInset = top,
-                        isDark = TsuzukiTheme.colors.isDark,
-                        backgroundColor = TsuzukiTheme.colors.background,
-                        strength = if (dev.errnolink.tsuzuki.ui.motion.MangaHero.cardColor(state.manga.id) != null) CardGlowStrength else 1f,
-                    ),
+                    // Two panes and a cutout would cut the light, so a wide page wears it as a whole.
+                    .then(if (wide) Modifier else Modifier.heroGlow(top)),
             ) {
                 androidx.compose.runtime.CompositionLocalProvider(LocalHeroTitleAnchor provides heroTitle) {
                     Box(Modifier.heroReveal(state.manga.id, ZoomReveal.Header)) {
@@ -604,7 +637,7 @@ fun MangaScreen(
                             MangaInfoHeaderApple(
                                 appBarPadding = 0.dp,
                                 manga = state.manga,
-                                accent = glow.accent.value.takeIf { dev.errnolink.tsuzuki.ui.motion.MangaHero.cardColor(state.manga.id) == null },
+                                accent = glow.accent.value.takeIf { lendAccent && dev.errnolink.tsuzuki.ui.motion.MangaHero.cardColor(state.manga.id) == null },
                                 sourceName = state.source.getNameForMangaInfo(state.mergedData?.sources),
                                 sourceLanguage = state.source.lang.uppercase(),
                                 isStubSource = state.source is StubSource,
@@ -623,24 +656,28 @@ fun MangaScreen(
                             MangaInfoBox(
                                 isTabletUi = isTabletUi, appBarPadding = 0.dp, manga = state.manga,
                                 sourceName = state.source.getNameForMangaInfo(state.mergedData?.sources),
-                                sourceLanguage = state.source.lang.uppercase(),
                                 isStubSource = state.source is StubSource,
                                 isSourceIncognito = state.source.isIncognitoModeEnabled(),
                                 onCoverClick = onCoverClicked, doSearch = onSearch, librarySearch = librarySearch,
                                 onSourceClick = onSourceClick, coverRatio = coverRatio,
                                 showMangaDexRating = isMdTitle,
                                 mergedSourceCount = state.mergedData?.sources?.count { it.id != MERGED_SOURCE_ID } ?: 0,
-                                chapterCount = displayChapterCount,
-                                lastChapterUpdate = heroLastUpdate,
                                 onRatingClick = { ratingSheetVisible = true },
                                 onCoverLoaded = { heroCoverReady = true },
+                                paneWidth = startPane.takeIf { wide && twoPane },
+                                story = if (!besideFoot || !showsSynopsis) null else {
+                                    { SynopsisPreview(state.manga, { aboutVisible = true }, hasTags, lines = Int.MAX_VALUE) }
+                                },
+                                foot = if (!besideFoot) null else {
+                                    { detailsActionRow(Modifier) }
+                                },
                             )
                         }
                     }
                 }
             }
         }
-        if (!headerCentered) {
+        if (!headerCentered && !besideFoot) {
             item("actions") {
                 detailsActionRow(
                     Modifier
@@ -649,15 +686,27 @@ fun MangaScreen(
                 )
             }
         }
-        item("synopsis") {
+        if (showsSynopsis && !besideFoot) item("synopsis") {
             SynopsisPreview(
                 manga = state.manga,
                 onOpenAbout = { aboutVisible = true },
+                hasTags = hasTags,
+                // Without covers below it the pane is the story's.
+                lines = if (!wide || !twoPane || isLowScreen()) 2 else if (canSuggest && expandSuggestions && !state.relatedMangasSorted.isNullOrEmpty()) 5 else 12,
                 modifier = Modifier
                     .heroReveal(state.manga.id, ZoomReveal.Actions)
-                    .padding(start = 20.dp, end = 20.dp, top = 20.dp),
+                    .padding(start = TsuzukiTheme.spacing.gutter, end = TsuzukiTheme.spacing.gutter, top = 14.dp),
             )
         }
+        if (galleryFacts != null) item("gallery-facts") {
+            GalleryFacts(
+                galleryFacts,
+                galleryPageActions?.onUploader,
+                Modifier.padding(start = TsuzukiTheme.spacing.gutter, end = TsuzukiTheme.spacing.gutter, top = 16.dp),
+            )
+        }
+        if (showsPages) item("gallery-pages") { GalleryPagesRow(galleryPages!!, galleryPageActions!!, state.isRefreshingData) }
+        if (!relatedLast) relatedItems()
     }
     val detailsBodyItems: LazyListScope.() -> Unit = {
         if (isMdTitle) {
@@ -669,7 +718,7 @@ fun MangaScreen(
                     modifier = Modifier
                         .heroReveal(state.manga.id, ZoomReveal.Body)
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                        .padding(horizontal = TsuzukiTheme.spacing.gutter, vertical = 12.dp),
                 )
             }
         }
@@ -697,6 +746,8 @@ fun MangaScreen(
                     onDownloadActionClicked = onDownloadActionClicked,
                     onDownloadAllClicked = onDownloadAllClicked,
                     onRemoveDownloadsClicked = onRemoveDownloadsClicked,
+                    downloadQueueCount = downloadQueueCount,
+                    onOpenDownloadQueue = onOpenDownloadQueue,
                     onFilterClick = onFilterButtonClicked,
                     chapterSettingsMenu = chapterSettingsMenu,
                     modifier = Modifier
@@ -706,14 +757,14 @@ fun MangaScreen(
                             placementSpec = null,
                             fadeOutSpec = if (motion.reduced) snap() else tween(M3Motion.Short2, easing = M3Motion.Standard),
                         )
-                        .padding(start = 20.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+                        .padding(start = TsuzukiSpacing.gutter, end = TsuzukiSpacing.gutter, top = 10.dp, bottom = 8.dp),
                 )
             }
             // DET-05 / zoom guide: the list area stays empty while the zoom moves; skeleton rows
             // only once it settled with chapters still loading, and real rows fade in after it.
             if (state.chaptersPending && bodyReleased) {
                 items(count = 6, key = { "chapter-skeleton-$it" }) { index ->
-                    DetailChapterRowSkeleton(index, Modifier.padding(horizontal = 16.dp))
+                    DetailChapterRowSkeleton(index, Modifier.padding(horizontal = TsuzukiSpacing.gutter))
                 }
             }
             // DET-05: the empty banner and the real rows arrive only once the flight settled.
@@ -765,31 +816,27 @@ fun MangaScreen(
                             )
                             // One inset grouped container: 16 dp side margins, 20 dp continuous
                             // corners on the first and last rows of each run.
-                            .padding(horizontal = 16.dp)
+                            .padding(horizontal = TsuzukiSpacing.gutter)
                             .then(if (!twoPane) Modifier.readerOrigin() else Modifier),
-                        shape = when {
-                            roundedTop && roundedBottom -> ChapterRowShape
-                            roundedTop -> ChapterRowTopShape
-                            roundedBottom -> ChapterRowBottomShape
-                            else -> ChapterRowMiddleShape
-                        },
+                        shape = groupRowShape(roundedTop, roundedBottom),
+                        numbered = ChapterLabel.splitNumber(item.chapter.name, item.chapter.chapterNumber, state.manga.displayMode == Manga.CHAPTER_DISPLAY_NUMBER),
                         title = chapterRowTitle(item.chapter.name, item.chapter.chapterNumber, state.manga.displayMode == Manga.CHAPTER_DISPLAY_NUMBER, chapterRowStrings()),
-                        date = item.chapter.dateUpload.takeIf { it > 0 }?.let { relativeDateText(it) },
+                        date = item.chapter.dateUpload.takeIf { it > 0 }?.let { if (state.manga.isEhBasedManga()) dateFormatter.formatVersion(it) else dateFormatter.format(it) },
                         lastPageRead = item.chapter.lastPageRead.takeIf { it > 0 && (!item.chapter.read || state.alwaysShowReadingProgress) },
                         pageTotal = chapterPageTotals[item.chapter.id],
-                        scanlator = item.chapter.scanlator,
+                        scanlator = item.chapter.scanlator.takeUnless { oneGroup },
                         otherGroups = if (groupOpen) 0 else alternates,
                         unavailable = dex.unavailable(item.chapter),
                         languageLabel = dex.languageLabel(item.chapter),
                         sourceName = item.sourceName ?: child?.let { manga -> state.mergedData.sources.firstOrNull { it.id == manga.source }?.name ?: stringResource(MR.strings.tsuzuki_source_fallback, manga.source) },
-                        read = item.chapter.read, bookmark = item.chapter.bookmark, selected = item.selected,
+                        read = item.chapter.read, bookmark = item.chapter.bookmark, selected = item.id in selectedIds,
                         selectionMode = selected.isNotEmpty(),
                         downloadIndicatorEnabled = selected.isEmpty() && !(child ?: state.manga).isLocal(),
                         downloadStateProvider = { item.downloadState }, downloadProgressProvider = { item.downloadProgress },
                         chapterSwipeStartAction = chapterSwipeStartAction, chapterSwipeEndAction = chapterSwipeEndAction,
-                        onLongClick = { haptics.lift(); onChapterSelected(item, !item.selected, true) },
+                        onLongClick = { haptics.lift(); onChapterSelected(item, item.id !in selectedIds, true) },
                         onClick = {
-                            if (selected.isNotEmpty()) onChapterSelected(item, !item.selected, false)
+                            if (selected.isNotEmpty()) onChapterSelected(item, item.id !in selectedIds, false)
                             else {
                                 val message = if (item.isDownloaded) null else dex.accessMessage(item.chapter)
                                 if (message != null) context.toast(message) else onChapterClicked(item.chapter)
@@ -798,7 +845,6 @@ fun MangaScreen(
                         onDownloadClick = onDownloadChapter?.let { action -> { action(listOf(item), it) } },
                         onChapterSwipe = { onChapterSwipe(item, it) },
                         nested = row is ChapterRowEntry.Alternate,
-                        showDivider = !roundedBottom,
                         actions = {
                             if (group != null && alternates > 0 && selected.isEmpty()) {
                                 ChapterGroupToggle(
@@ -817,51 +863,57 @@ fun MangaScreen(
             }
         }
     }
+    val selection = if (selected.isEmpty()) null else chapterSelection(
+        selected = selected,
+        onRead = { read -> onMultiMarkAsReadClicked(selected.map { it.chapter }, read) },
+        onBookmark = { bookmark -> onMultiBookmarkClicked(selected.map { it.chapter }, bookmark) },
+        onPrevious = { onMarkPreviousAsReadClicked(selected.single().chapter) },
+        onDownload = onDownloadChapter?.let { action -> { action(selected, ChapterDownloadAction.START) } },
+        onDelete = { onMultiDeleteClicked(selected.map { it.chapter }) },
+        onSelectAll = { onAllChapterSelected(true) },
+        onInvert = onInvertSelection,
+        onEnd = { onAllChapterSelected(false) },
+    )
     DeclareShellTop(
-        title = if (selected.isNotEmpty()) pluralStringResource(MR.plurals.tsuzuki_n_selected, selected.size, selected.size) else state.manga.title,
+        title = state.manga.title,
         glass = glass,
-        navigateUp = if (selected.isNotEmpty()) {
-            { onAllChapterSelected(false) }
-        } else {
-            navigateUp
-        },
-        backLabel = if (selected.isNotEmpty()) stringResource(MR.strings.tsuzuki_done) else stringResource(MR.strings.tsuzuki_back),
-        backIcon = if (selected.isNotEmpty()) TsuzukiIcons.Check else TsuzukiIcons.Back,
-        backCheckMorph = selected.isNotEmpty(),
-        actions = if (selected.isNotEmpty()) {
-            listOf(
-                ShellTopAction(stringResource(MR.strings.action_select_all), TsuzukiIcons.ListChecks, { onAllChapterSelected(true) }),
-                ShellTopAction(stringResource(MR.strings.action_select_inverse), TsuzukiIcons.ArrowDownUp, onInvertSelection),
+        navigateUp = navigateUp,
+        actions = buildList {
+            onShareClicked?.let { add(ShellTopAction(stringResource(MR.strings.action_share), TsuzukiIcons.Share, it)) }
+            add(
+                ShellTopAction(
+                    stringResource(MR.strings.tsuzuki_more_title_actions),
+                    TsuzukiIcons.Ellipsis,
+                    {},
+                    menuTitle = state.manga.title,
+                    menu = menuRows.map { it.action },
+                    menuRows = { dismiss -> TitleMenuRows(currentMenuRows, dismiss) },
+                    menuWidth = titleMenuWidth(),
+                ),
             )
-        } else {
-            buildList {
-                onShareClicked?.let { add(ShellTopAction(stringResource(MR.strings.action_share), TsuzukiIcons.Share, it)) }
-                add(
-                    ShellTopAction(
-                        stringResource(MR.strings.tsuzuki_more_title_actions),
-                        TsuzukiIcons.Ellipsis,
-                        {},
-                        menuTitle = state.manga.title,
-                        menu = menuActions,
-                    ),
-                )
-            }
         },
-        inlineTitle = { if (selected.isNotEmpty() || collapsed) 1f else 0f },
+        inlineTitle = { if (collapsed) 1f else 0f },
+        selection = selection,
         scrolledUnder = scrolledUnderChrome,
-        tint = dev.errnolink.tsuzuki.ui.motion.MangaHero.cardColor(state.manga.id),
+        tint = pageSeed,
     )
     val dismissListState = if (twoPane) bodyListState else headerListState
     DetailsCardTheme(state.manga.id) {
-    CompositionLocalProvider(dev.errnolink.tsuzuki.designsystem.LocalGlassContext provides glass) {
+    val chaptersWidth = (if (twoPane) pageWidth - startPane else pageWidth) - TsuzukiSpacing.gutter * 2
+    CompositionLocalProvider(
+        dev.errnolink.tsuzuki.designsystem.LocalGlassContext provides glass,
+        LocalWideChapterRows provides (wide && chaptersWidth >= WideChapterRow * LocalDensity.current.fontScale.coerceAtMost(1.25f)),
+    ) {
     Box(Modifier.fillMaxSize().background(TsuzukiTheme.colors.background)) {
-        Box(Modifier.fillMaxSize().heroDismissDrag { !dismissListState.canScrollBackward && selected.isEmpty() }) {
+        // The glow lies behind both panes, so the glass sees the whole page at once and not each pane by itself.
+        Box(Modifier.fillMaxSize().then(if (wide) Modifier.glassSource(glass).heroGlow(0.dp) else Modifier).clearOfSides().heroDismissDrag { !dismissListState.canScrollBackward && selected.isEmpty() }) {
             if (twoPane) {
                 DetailsTwoPane(
                     headerState = headerListState,
                     bodyState = bodyListState,
-                    glass = glass,
+                    glass = glass.takeUnless { wide },
                     contentPadding = PaddingValues(top = top, bottom = bottom),
+                    startWidth = startPane,
                     header = detailsHeaderItems,
                     body = detailsBodyItems,
                 )
@@ -869,27 +921,22 @@ fun MangaScreen(
                 LazyColumn(
                     flingBehavior = dev.errnolink.tsuzuki.designsystem.tsuzukiFlingBehavior(),
                     state = headerListState,
-                    modifier = Modifier.fillMaxSize().glassSource(glass),
+                    modifier = Modifier.fillMaxSize().then(if (wide) Modifier else Modifier.glassSource(glass)),
                     contentPadding = PaddingValues(top = top, bottom = bottom),
                 ) {
                     detailsHeaderItems()
                     detailsBodyItems()
+                    if (relatedLast && bodyReleased && !state.chaptersPending && !(isMdTitle && detailsTab == 1)) relatedItems()
                 }
             }
         }
-        MangaBottomActionMenu(
-            visible = selected.isNotEmpty(), modifier = Modifier.align(Alignment.BottomCenter),
-            glass = glass,
-            // SEL-02: every `all` predicate is guarded by a non-empty selection — an empty list
-            // made `all { bookmark }` true, so the exiting bar re-labelled to Unbookmark alone.
-            onBookmarkClicked = { onMultiBookmarkClicked(selected.map { it.chapter }, true) }.takeIf { selected.isNotEmpty() && selected.any { !it.chapter.bookmark } },
-            onRemoveBookmarkClicked = { onMultiBookmarkClicked(selected.map { it.chapter }, false) }.takeIf { selected.isNotEmpty() && selected.all { it.chapter.bookmark } },
-            onMarkAsReadClicked = { onMultiMarkAsReadClicked(selected.map { it.chapter }, true) }.takeIf { selected.isNotEmpty() && selected.any { !it.chapter.read } },
-            onMarkAsUnreadClicked = { onMultiMarkAsReadClicked(selected.map { it.chapter }, false) }.takeIf { selected.isNotEmpty() && selected.any { it.chapter.read || it.chapter.lastPageRead > 0 } },
-            onMarkPreviousAsReadClicked = { onMarkPreviousAsReadClicked(selected.single().chapter) }.takeIf { selected.size == 1 },
-            onDownloadClicked = onDownloadChapter?.let { action -> { action(selected, ChapterDownloadAction.START) } }?.takeIf { selected.isNotEmpty() && selected.any { !it.isDownloaded } },
-            onDeleteClicked = { onMultiDeleteClicked(selected.map { it.chapter }) }.takeIf { selected.isNotEmpty() && selected.any { it.isDownloaded } },
-        )
+        // Beside the title's own column it stands under the chapters it is about, and covers no button of the title.
+        Box(
+            Modifier.align(Alignment.BottomEnd).then(if (twoPane) Modifier.width(pageWidth - startPane) else Modifier.fillMaxWidth()),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            SelectionBar(selection, glass, onHeight = { barHeight = it })
+        }
         ShellToasts(
             toasts,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottom),
@@ -914,6 +961,14 @@ fun MangaScreen(
         visible = ratingSheetVisible,
         onDismissRequest = { ratingSheetVisible = false },
     )
+    // From the menu the card has no button to pour out of, so it opens from its own middle.
+    dev.errnolink.tsuzuki.designsystem.LiquidCard(
+        visible = notesVisible,
+        source = dev.errnolink.tsuzuki.designsystem.rememberMenuMorphSource(borderless = true),
+        onDismissRequest = { notesVisible = false },
+    ) {
+        DetailsNotesEditor(manga = state.manga, onDone = { notesVisible = false })
+    }
     PullDownConfirmSheet(
         visible = clearConfirmVisible,
         title = stringResource(MR.strings.tsuzuki_clear_data_title),
@@ -922,6 +977,19 @@ fun MangaScreen(
         onConfirm = onClearManga,
         onDismissRequest = { clearConfirmVisible = false },
     )
+    if (unavailablePrompt && unavailableFirst != null && readableAfterUnavailable != null) {
+        DetailDialog(
+            title = stringResource(MR.strings.tsuzuki_unavailable_chapter_title, formatChapterNumber(unavailableFirst.chapterNumber)),
+            onDismissRequest = { unavailablePrompt = false },
+            confirmLabel = stringResource(MR.strings.tsuzuki_start_from_chapter, formatChapterNumber(readableAfterUnavailable.chapter.chapterNumber)),
+            onConfirm = {
+                unavailablePrompt = false
+                onChapterClicked(readableAfterUnavailable.chapter)
+            },
+        ) {
+            TsuzukiText(stringResource(MR.strings.tsuzuki_unavailable_chapter_message, formatChapterNumber(readableAfterUnavailable.chapter.chapterNumber)))
+        }
+    }
     val automaticCurrentLabel = stringResource(MR.strings.tsuzuki_automatic_current)
     val automaticLabel = stringResource(MR.strings.zoom_start_automatic)
     val currentSuffix = stringResource(MR.strings.tsuzuki_current_suffix)
@@ -954,15 +1022,61 @@ fun MangaScreen(
     }
 }
 
-/** Two-line description preview with a trailing accent "more" that opens the About sheet. */
+/** How the page is laid out, and how many items stand before the chapters. */
+internal data class DetailsPlace(val twoPane: Boolean, val besideFoot: Boolean, val headerItems: Int)
+
+/** The chapter that is first on the list, by its place among the chapters; 0 and less is above them. */
+internal fun chapterAt(place: DetailsPlace, header: Int, body: Int): Int = if (place.twoPane) body else header - place.headerItems
+
+/** Chapters have a list of their own in two panes and share one in a single pane: the place among them goes along. */
 @Composable
-private fun SynopsisPreview(
+private fun KeepChapterPlace(mangaId: Long, place: DetailsPlace, header: LazyListState, body: LazyListState) {
+    var last by rememberSaveable(
+        mangaId,
+        stateSaver = listSaver<DetailsPlace, Any>(
+            save = { listOf(it.twoPane, it.besideFoot, it.headerItems) },
+            restore = { DetailsPlace(it[0] as Boolean, it[1] as Boolean, it[2] as Int) },
+        ),
+    ) { mutableStateOf(place) }
+    // Before the first layout, which would cut an index the other list does not have.
+    SideEffect {
+        if (last.twoPane != place.twoPane || last.besideFoot != place.besideFoot) {
+            val chapter = chapterAt(last, header.firstVisibleItemIndex, body.firstVisibleItemIndex)
+            val offset = (if (last.twoPane) body else header).firstVisibleItemScrollOffset
+            when {
+                place.twoPane -> {
+                    body.requestScrollToItem(chapter.coerceAtLeast(0), if (chapter > 0) offset else 0)
+                    if (chapter >= 0) header.requestScrollToItem(0)
+                }
+                chapter > 0 -> header.requestScrollToItem(place.headerItems + chapter, offset)
+            }
+        }
+        last = place
+    }
+}
+
+/** Description preview with a trailing accent "more" that opens the About sheet. */
+@Composable
+internal fun SynopsisPreview(
     manga: Manga,
     onOpenAbout: () -> Unit,
+    hasTags: Boolean,
     modifier: Modifier = Modifier,
+    lines: Int = 2,
 ) {
     val description = manga.description
-    if (description.isNullOrBlank()) return
+    if (description.isNullOrBlank()) {
+        // Source galleries (E-Hentai) carry tags but no description; without a trigger the
+        // About sheet, the only place tag chips render, would be unreachable.
+        if (!hasTags) return
+        TsuzukiText(
+            stringResource(MR.strings.tsuzuki_tags),
+            style = TsuzukiTheme.typography.callout,
+            color = TsuzukiTheme.colors.accent,
+            modifier = modifier.fillMaxWidth().clickable(onClick = onOpenAbout),
+        )
+        return
+    }
     val context = LocalContext.current
     val accent = TsuzukiTheme.colors.accent
     val blocks = remember(description) { parseDescriptionBlocks(description) }
@@ -972,17 +1086,22 @@ private fun SynopsisPreview(
     var truncated by remember(description) { mutableStateOf(false) }
     var moreWidthPx by remember { mutableIntStateOf(0) }
     var lastLineTopPx by remember { mutableIntStateOf(-1) }
+    // The side where the words end: that of their own script, not that of the app's language.
+    var endsLeft by remember(description) { mutableStateOf(false) }
     val showMore = truncated || blocks.size > 1
     Box(modifier.fillMaxWidth().clickable(onClick = onOpenAbout)) {
         androidx.compose.foundation.text.BasicText(
             text = annotated,
-            style = TsuzukiTheme.typography.callout.copy(color = TsuzukiTheme.colors.secondary),
-            maxLines = 2,
+            style = TsuzukiTheme.typography.callout.copy(color = TsuzukiTheme.colors.secondary, textDirection = TextDirection.Content),
+            maxLines = lines,
             overflow = TextOverflow.Ellipsis,
             inlineContent = remember(accent) { descriptionInlineContent(accent) },
             onTextLayout = { result ->
                 truncated = result.hasVisualOverflow
                 lastLineTopPx = if (result.lineCount > 0) result.getLineTop(result.lineCount - 1).toInt() else -1
+                if (result.lineCount > 0) {
+                    endsLeft = result.getParagraphDirection(result.getLineStart(result.lineCount - 1)) == ResolvedTextDirection.Rtl
+                }
             },
             modifier = Modifier
                 .fillMaxWidth()
@@ -991,18 +1110,19 @@ private fun SynopsisPreview(
                     drawContent()
                     if (showMore && moreWidthPx > 0) {
                         val fadeWidth = moreWidthPx + 24.dp.toPx()
-                        val fadeLeft = (size.width - fadeWidth).coerceAtLeast(0f)
+                        val fade = fadeWidth.coerceAtMost(size.width)
+                        val end = if (endsLeft) 0f else size.width
                         val lineTop = if (lastLineTopPx >= 0) lastLineTopPx.toFloat() else (size.height * 0.5f)
                         drawRect(
                             brush = Brush.horizontalGradient(
                                 0f to Color.Black,
                                 0.35f to Color.Transparent,
                                 1f to Color.Transparent,
-                                startX = fadeLeft,
-                                endX = size.width,
+                                startX = if (endsLeft) fade else size.width - fade,
+                                endX = end,
                             ),
-                            topLeft = Offset(fadeLeft, lineTop),
-                            size = Size((size.width - fadeLeft).coerceAtLeast(0f), (size.height - lineTop).coerceAtLeast(0f)),
+                            topLeft = Offset(if (endsLeft) 0f else size.width - fade, lineTop),
+                            size = Size(fade, (size.height - lineTop).coerceAtLeast(0f)),
                             blendMode = BlendMode.DstIn,
                         )
                     }
@@ -1012,9 +1132,9 @@ private fun SynopsisPreview(
             TsuzukiText(
                 text = stringResource(MR.strings.label_more).lowercase(),
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
+                    .align(if (endsLeft) AbsoluteAlignment.BottomLeft else AbsoluteAlignment.BottomRight)
                     .onSizeChanged { moreWidthPx = it.width }
-                    .padding(start = 24.dp),
+                    .then(if (endsLeft) Modifier.absolutePadding(right = 24.dp) else Modifier.absolutePadding(left = 24.dp)),
                 style = TsuzukiTheme.typography.subhead.copy(fontWeight = FontWeight.SemiBold),
                 color = accent,
             )
@@ -1031,6 +1151,8 @@ private fun ChapterHeaderRow(
     onDownloadActionClicked: ((DownloadAction) -> Unit)?,
     onDownloadAllClicked: (() -> Unit)?,
     onRemoveDownloadsClicked: (() -> Unit)?,
+    downloadQueueCount: Int = 0,
+    onOpenDownloadQueue: (() -> Unit)? = null,
     onFilterClick: () -> Unit,
     chapterSettingsMenu: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -1082,6 +1204,8 @@ private fun ChapterHeaderRow(
                     onDownloadActionClicked = onDownloadActionClicked,
                     onDownloadAllClicked = onDownloadAllClicked,
                     onRemoveDownloadsClicked = onRemoveDownloadsClicked,
+                    downloadQueueCount = downloadQueueCount,
+                    onOpenDownloadQueue = onOpenDownloadQueue,
                     morphSource = downloadsSource,
                 )
             }
@@ -1104,6 +1228,8 @@ internal fun ChapterDownloadsMenu(
     onDownloadActionClicked: (DownloadAction) -> Unit,
     onDownloadAllClicked: (() -> Unit)?,
     onRemoveDownloadsClicked: (() -> Unit)?,
+    downloadQueueCount: Int = 0,
+    onOpenDownloadQueue: (() -> Unit)? = null,
     morphSource: MenuMorphSource? = LocalMenuMorphSource.current,
 ) {
     PullDownMenu(
@@ -1112,40 +1238,52 @@ internal fun ChapterDownloadsMenu(
         morphSource = morphSource,
         paneTitle = stringResource(MR.strings.tsuzuki_download_chapters),
     ) {
-        PullDownMenuItem(pluralStringResource(MR.plurals.download_amount, 1, 1), icon = TsuzukiIcons.Download, onClick = {
+        if (onOpenDownloadQueue != null) {
+            val queueLabel = if (downloadQueueCount > 0) {
+                "Download queue ($downloadQueueCount)"
+            } else {
+                "Download queue"
+            }
+            PullDownMenuItem(queueLabel, icon = MenuSymbols.Download, onClick = {
+                onDismissRequest()
+                onOpenDownloadQueue()
+            })
+            PullDownSectionDivider()
+        }
+        PullDownMenuItem(pluralStringResource(MR.plurals.download_amount, 1, 1), icon = MenuSymbols.Download, onClick = {
             onDismissRequest()
             onDownloadActionClicked(DownloadAction.NEXT_1_CHAPTER)
         })
-        PullDownMenuItem(pluralStringResource(MR.plurals.download_amount, 5, 5), icon = TsuzukiIcons.Download, onClick = {
+        PullDownMenuItem(pluralStringResource(MR.plurals.download_amount, 5, 5), icon = MenuSymbols.Download, onClick = {
             onDismissRequest()
             onDownloadActionClicked(DownloadAction.NEXT_5_CHAPTERS)
         })
-        PullDownMenuItem(pluralStringResource(MR.plurals.download_amount, 10, 10), icon = TsuzukiIcons.Download, onClick = {
+        PullDownMenuItem(pluralStringResource(MR.plurals.download_amount, 10, 10), icon = MenuSymbols.Download, onClick = {
             onDismissRequest()
             onDownloadActionClicked(DownloadAction.NEXT_10_CHAPTERS)
         })
-        PullDownMenuItem(pluralStringResource(MR.plurals.download_amount, 25, 25), icon = TsuzukiIcons.Download, onClick = {
+        PullDownMenuItem(pluralStringResource(MR.plurals.download_amount, 25, 25), icon = MenuSymbols.Download, onClick = {
             onDismissRequest()
             onDownloadActionClicked(DownloadAction.NEXT_25_CHAPTERS)
         })
         PullDownSectionDivider()
-        PullDownMenuItem(stringResource(MR.strings.download_unread), icon = TsuzukiIcons.Download, onClick = {
+        PullDownMenuItem(stringResource(MR.strings.download_unread), icon = MenuSymbols.Download, onClick = {
             onDismissRequest()
             onDownloadActionClicked(DownloadAction.UNREAD_CHAPTERS)
         })
-        PullDownMenuItem(stringResource(MR.strings.download_bookmarked), icon = TsuzukiIcons.Download, onClick = {
+        PullDownMenuItem(stringResource(MR.strings.download_bookmarked), icon = MenuSymbols.Download, onClick = {
             onDismissRequest()
             onDownloadActionClicked(DownloadAction.BOOKMARKED_CHAPTERS)
         })
         if (onDownloadAllClicked != null) {
-            PullDownMenuItem(stringResource(MR.strings.tsuzuki_all_chapters), icon = TsuzukiIcons.Download, onClick = {
+            PullDownMenuItem(stringResource(MR.strings.tsuzuki_all_chapters), icon = MenuSymbols.Download, onClick = {
                 onDismissRequest()
                 onDownloadAllClicked()
             })
         }
         if (onRemoveDownloadsClicked != null) {
             PullDownSectionDivider()
-            PullDownMenuItem(stringResource(MR.strings.tsuzuki_remove_downloads), icon = TsuzukiIcons.Trash2, destructive = true, onClick = {
+            PullDownMenuItem(stringResource(MR.strings.tsuzuki_remove_downloads), icon = MenuSymbols.Delete, destructive = true, onClick = {
                 onDismissRequest()
                 onRemoveDownloadsClicked()
             })
@@ -1156,10 +1294,13 @@ internal fun ChapterDownloadsMenu(
 /** The localized labels of the title page's ⋯ menu; resolved once so the remember-built list stays pure. */
 @Immutable
 private data class TitleMenuWords(
-    val editCategories: String,
+    val sources: String,
+    val merge: String,
+    val notes: String,
     val migrate: String,
     val openInBrowser: String,
     val copyLink: String,
+    val tags: String,
     val relatedTitles: String,
     val recommendations: String,
     val editTitleInformation: String,
@@ -1174,15 +1315,17 @@ private data class TitleMenuWords(
     val palette: String,
     val titleOptions: String,
     val clearTitleData: String,
-    val removeFromLibrary: String,
 )
 
 @Composable
 private fun titleMenuWords(): TitleMenuWords = TitleMenuWords(
-    editCategories = stringResource(MR.strings.action_edit_categories),
+    sources = stringResource(MR.strings.label_sources),
+    merge = stringResource(MR.strings.tsuzuki_merge),
+    notes = stringResource(MR.strings.action_notes),
     migrate = stringResource(MR.strings.action_migrate),
     openInBrowser = stringResource(MR.strings.action_open_in_browser),
     copyLink = stringResource(MR.strings.tsuzuki_copy_link),
+    tags = stringResource(MR.strings.tsuzuki_tags),
     relatedTitles = stringResource(MR.strings.tsuzuki_related_titles),
     recommendations = stringResource(MR.strings.tsuzuki_recommendations),
     editTitleInformation = stringResource(MR.strings.tsuzuki_edit_title_information),
@@ -1197,7 +1340,6 @@ private fun titleMenuWords(): TitleMenuWords = TitleMenuWords(
     palette = stringResource(MR.strings.tsuzuki_palette),
     titleOptions = stringResource(MR.strings.tsuzuki_title_options),
     clearTitleData = stringResource(MR.strings.tsuzuki_clear_title_data),
-    removeFromLibrary = stringResource(MR.strings.remove_from_library),
 )
 
 /** The localized names of the active chapter filters for the empty-state summary. */
@@ -1240,9 +1382,5 @@ private fun detailMenuAction(
     onClick = onClick,
 )
 
-private val ChapterRowShape = RoundedCornerShape(TsuzukiCorners.group)
-private val ChapterRowTopShape = RoundedCornerShape(topStart = TsuzukiCorners.group, topEnd = TsuzukiCorners.group)
-private val ChapterRowBottomShape = RoundedCornerShape(bottomStart = TsuzukiCorners.group, bottomEnd = TsuzukiCorners.group)
-private val ChapterRowMiddleShape = RoundedCornerShape(0.dp)
 
 private const val CardGlowStrength = 0.45f

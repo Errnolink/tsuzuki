@@ -12,10 +12,12 @@ import coil3.fetch.SourceFetchResult
 import coil3.getOrDefault
 import coil3.request.Options
 import com.hippo.unifile.UniFile
+import dev.errnolink.tsuzuki.data.merge.use.isMergeUseEnabled
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.coil.MangaCoverFetcher.Companion.USE_CUSTOM_COVER_KEY
 import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.source.online.HttpSource
+import kotlinx.coroutines.launch
 import logcat.LogPriority
 import okhttp3.CacheControl
 import okhttp3.Call
@@ -31,7 +33,10 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.domain.manga.model.asMangaCover
+import tachiyomi.domain.manga.repository.MergeOriginRepository
 import tachiyomi.domain.source.service.SourceManager
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 import java.io.File
 import java.io.IOException
@@ -356,6 +361,10 @@ class MangaCoverFetcher(
         private val coverCache: CoverCache by injectLazy()
         private val sourceManager: SourceManager by injectLazy()
 
+        init {
+            warmCoverQuality()
+        }
+
         override fun create(data: Manga, options: Options, imageLoader: ImageLoader): Fetcher {
             val effectiveUrl = getEffectiveUrl(data.thumbnailUrl, options) ?: data.thumbnailUrl
             return MangaCoverFetcher(
@@ -365,8 +374,8 @@ class MangaCoverFetcher(
                 options = options,
                 coverFileLazy = lazy { coverCache.getCoverFile(effectiveUrl) },
                 customCoverFileLazy = lazy { coverCache.getCustomCoverFile(data.id) },
-                diskCacheKeyLazy = lazy { imageLoader.components.key(data, options)!! },
-                sourceLazy = lazy { sourceManager.get(data.source) as? HttpSource },
+                diskCacheKeyLazy = lazy { diskCacheKey(effectiveUrl, data.coverLastModified) },
+                sourceLazy = lazy { resolveCoverSource(sourceManager, data.id, data.source) },
                 callFactoryLazy = callFactoryLazy,
                 imageLoader = imageLoader,
             )
@@ -380,6 +389,10 @@ class MangaCoverFetcher(
         private val coverCache: CoverCache by injectLazy()
         private val sourceManager: SourceManager by injectLazy()
 
+        init {
+            warmCoverQuality()
+        }
+
         override fun create(data: MangaCover, options: Options, imageLoader: ImageLoader): Fetcher {
             val effectiveUrl = getEffectiveUrl(data.url, options) ?: data.url
             return MangaCoverFetcher(
@@ -389,8 +402,8 @@ class MangaCoverFetcher(
                 options = options,
                 coverFileLazy = lazy { coverCache.getCoverFile(effectiveUrl) },
                 customCoverFileLazy = lazy { coverCache.getCustomCoverFile(data.mangaId) },
-                diskCacheKeyLazy = lazy { imageLoader.components.key(data, options)!! },
-                sourceLazy = lazy { sourceManager.get(data.sourceId) as? HttpSource },
+                diskCacheKeyLazy = lazy { diskCacheKey(effectiveUrl, data.lastModified) },
+                sourceLazy = lazy { resolveCoverSource(sourceManager, data.mangaId, data.sourceId) },
                 callFactoryLazy = callFactoryLazy,
                 imageLoader = imageLoader,
             )
@@ -399,12 +412,56 @@ class MangaCoverFetcher(
 
     companion object {
         val USE_CUSTOM_COVER_KEY = Extras.Key(true)
-        private val variantPreferences by lazy { exh.md.MangaDexPreferences() }
-        fun getEffectiveUrl(coverUrl: String?, options: Options): String? {
+
+        /**
+         * Only covers from a source are kept on disk, so titles that share an address share the file. Covers saved by
+         * earlier versions have this key too.
+         */
+        private fun diskCacheKey(url: String?, lastModified: Long) = "$url;$lastModified"
+        private val coverQualityScope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO,
+        )
+        private val coverQuality = kotlinx.coroutines.flow.MutableStateFlow(exh.md.utils.MangaDexCoverQuality.AUTOMATIC)
+        private val coverQualityObserverStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+        @Volatile
+        private var coverQualityJob: kotlinx.coroutines.Job? = null
+
+        /** Reads the saved quality before the first cover asks for it, and follows it from then on. */
+        internal fun warmCoverQuality() {
+            if (!coverQualityObserverStarted.compareAndSet(false, true)) return
+            val preference = exh.md.MangaDexPreferences().coverQuality()
+            coverQuality.value = exh.md.utils.MangaDexCoverQuality.fromValue(preference.get())
+            coverQualityJob = coverQualityScope.launch {
+                preference.changes().collect { coverQuality.value = exh.md.utils.MangaDexCoverQuality.fromValue(it) }
+            }
+        }
+
+        internal fun currentCoverQuality(): exh.md.utils.MangaDexCoverQuality = coverQuality.value
+
+        /** For tiles that load an address by themselves. They can be on screen before the image loader exists. */
+        internal fun observeCoverQuality(): kotlinx.coroutines.flow.StateFlow<exh.md.utils.MangaDexCoverQuality> {
+            warmCoverQuality()
+            return coverQuality
+        }
+
+        internal fun resetCoverQualityForTest(
+            quality: exh.md.utils.MangaDexCoverQuality = exh.md.utils.MangaDexCoverQuality.AUTOMATIC,
+        ) {
+            coverQualityJob?.cancel()
+            coverQualityJob = null
+            coverQuality.value = quality
+            coverQualityObserverStarted.set(false)
+        }
+
+        @JvmOverloads
+        fun getEffectiveUrl(
+            coverUrl: String?,
+            options: Options,
+            quality: exh.md.utils.MangaDexCoverQuality = currentCoverQuality(),
+        ): String? {
             if (coverUrl == null) return null
             if (!exh.md.utils.MdCoverVariantUtil.isMangaDexCover(coverUrl)) return coverUrl
             val canonical = exh.md.utils.MdCoverVariantUtil.normalizeCoverUrl(coverUrl)
-            val quality = exh.md.utils.MangaDexCoverQuality.fromValue(variantPreferences.coverQuality().get())
             val variant = when {
                 options.size == coil3.size.Size.ORIGINAL -> {
                     if (quality == exh.md.utils.MangaDexCoverQuality.DATA_SAVER) {
@@ -427,5 +484,22 @@ class MangaCoverFetcher(
         private val CACHE_CONTROL_NO_NETWORK_NO_CACHE = CacheControl.Builder().noCache().onlyIfCached().build()
 
         private const val HTTP_NOT_MODIFIED = 304
+
+        private fun resolveCoverSource(
+            sourceManager: SourceManager,
+            mangaId: Long,
+            fallbackSourceId: Long,
+        ): HttpSource? {
+            if (isMergeUseEnabled()) {
+                val infoSourceId: Long? = runCatching {
+                    val repo = Injekt.get<MergeOriginRepository>()
+                    kotlinx.coroutines.runBlocking { repo.getConvertedInfo(mangaId)?.infoOrigin()?.source }
+                }.getOrNull()
+                if (infoSourceId != null) {
+                    (sourceManager.get(infoSourceId) as? HttpSource)?.let { return it }
+                }
+            }
+            return sourceManager.get(fallbackSourceId) as? HttpSource
+        }
     }
 }

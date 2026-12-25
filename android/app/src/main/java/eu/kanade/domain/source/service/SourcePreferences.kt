@@ -39,6 +39,12 @@ class SourcePreferences(
         -1,
     )
 
+    /** The source whose list feeds the covers on Browse. His own pick, kept until he picks again; none before. */
+    fun browseCoverSource() = preferenceStore.getLong(
+        Preference.appStateKey("browse_cover_source"),
+        -1,
+    )
+
     fun showNsfwSource() = preferenceStore.getBoolean("show_nsfw_source", true)
 
     fun migrationSortingMode() = preferenceStore.getEnum("pref_migration_sorting", SetMigrateSorting.Mode.ALPHABETICAL)

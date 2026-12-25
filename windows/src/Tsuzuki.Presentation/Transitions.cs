@@ -102,12 +102,17 @@ public static class CoverShape
 
 public static class DetailsHeaderLayout
 {
-    public static (double Width, double Height) CoverSize(DetailsHeaderStyle style, double contentWidth, double? ratio)
+    public static (double Width, double Height) CoverSize(DetailsHeaderStyle style, WidthClass c, double contentWidth, double? ratio)
     {
         var r = CoverShape.Ratio(ratio);
-        var (boxWidth, maxHeight) = style == DetailsHeaderStyle.Centred
-            ? (Math.Min(contentWidth * 0.78, 280), Math.Min(contentWidth * 0.93, 360))
-            : (220d, 330d);
+        var (boxWidth, maxHeight) = (style, c) switch
+        {
+            (DetailsHeaderStyle.Centred, WidthClass.Narrow) => (Math.Min(contentWidth * 0.5, 160), 240d),
+            (_, WidthClass.Narrow) => (Math.Min(contentWidth * 0.34, 132), 198d),
+            (DetailsHeaderStyle.Centred, _) => (Math.Min(contentWidth * 0.5, 200), 300d),
+            (_, WidthClass.Wide) => (Math.Min(contentWidth, 208), 312d),
+            _ => (Math.Min(contentWidth, 176), 264d),
+        };
         var width = boxWidth;
         var height = width / r;
         if (height > maxHeight)
@@ -118,10 +123,10 @@ public static class DetailsHeaderLayout
         return (width, height);
     }
 
-    public static Box Cover(DetailsHeaderStyle style, double pageWidth, double padLeft, double padRight, double top, double? ratio)
+    public static Box Cover(DetailsHeaderStyle style, WidthClass c, double pageWidth, double padLeft, double padRight, double top, double? ratio)
     {
         var content = Math.Max(0, pageWidth - padLeft - padRight);
-        var (width, height) = CoverSize(style, content, ratio);
+        var (width, height) = CoverSize(style, c, content, ratio);
         var x = style == DetailsHeaderStyle.Centred ? padLeft + Math.Max(0, content - width) / 2 : padLeft;
         return new Box(x, top, width, height);
     }

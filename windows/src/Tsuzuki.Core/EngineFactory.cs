@@ -13,7 +13,7 @@ using Tsuzuki.Core.Sync;
 
 namespace Tsuzuki.Core;
 
-public sealed record EngineOptions(bool DataSaver, DownloadOptions? Downloads = null, Func<bool>? IsMetered = null, Tsuzuki.Core.Tracking.ITrackerCredentials? TrackerCredentials = null);
+public sealed record EngineOptions(bool DataSaver, DownloadOptions? Downloads = null, Func<bool>? IsMetered = null, Tsuzuki.Core.Tracking.ITrackerCredentials? TrackerCredentials = null, int? TestHubPort = null, Tsuzuki.Core.Tracking.TrackerApps? TrackerApps = null, Func<bool>? IsOnline = null, HttpMessageHandler? TestSites = null, TimeProvider? TestClock = null);
 
 public static class EngineFactory
 {
@@ -23,7 +23,8 @@ public static class EngineFactory
     public static async Task<Engine> OpenAsync(AppPaths paths, EngineOptions options)
     {
         paths.EnsureCreated();
-        var http = new HttpClient(new SocketsHttpHandler
+        var clock = options.TestClock;
+        var http = new HttpClient(options.TestSites ?? new SocketsHttpHandler
         {
             AutomaticDecompression = DecompressionMethods.All,
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
@@ -37,12 +38,13 @@ public static class EngineFactory
         var db = new LibraryDatabase(paths.Database);
         await Task.Run(db.Initialise).ConfigureAwait(false);
 
-        var registry = new MutableRegistry(new MangaDexClient(http), new WeebCentralSource(http), Options(options), id => SourceName(db, id));
+        var mangaDex = new MangaDexClient(http, clock: clock);
+        var registry = new MutableRegistry(mangaDex, new WeebCentralSource(http, clock: clock), Options(options), id => SourceName(db, id));
         var store = new SqliteLibraryStore(db, registry.IsReadable);
-        var covers = new DiskImageCache(paths.CoverCache, http, registry.Get, 1L << 30, gate: new HostGate(4, TimeSpan.FromMilliseconds(120)));
+        var covers = new DiskImageCache(paths.CoverCache, http, registry.Get, 1L << 30, gate: new HostGate(4, TimeSpan.FromMilliseconds(120)), ratios: new CoverRatioStore(paths.Database));
         var pages = new DiskImageCache(paths.PageCache, http, registry.Get, 3L << 29, visibleConcurrency: 4, backgroundConcurrency: 2);
         MangaDexAtHomeReporter.Attach(pages, http);
-        var hub = new SyncHub(db, store, AppIdentity.HubPort);
+        var hub = new SyncHub(db, store, options.TestHubPort ?? AppIdentity.HubPort, thisPcOnly: options.TestHubPort is not null);
         var backup = new BackupService(db, store);
         _ = Task.Run(async () =>
         {
@@ -53,11 +55,25 @@ public static class EngineFactory
         var downloads = new DownloadQueue(db, store, registry, pages, covers, Path.Combine(paths.Root, "cache", "local"),
             options.Downloads ?? new DownloadOptions { Root = DownloadQueue.DefaultRoot },
             new DownloadEnvironment { IsMetered = options.IsMetered ?? (() => false) });
-        var extensions = new ExtensionManager(paths.Root, http, db, registry, Path.Combine(AppContext.BaseDirectory, "extension-host", "tsuzuki-extension-host.jar"));
+        var extensions = new ExtensionManager(paths.Root, http, db, registry, Path.Combine(AppContext.BaseDirectory, "extension-host", "tsuzuki-extension-host.jar"),
+            site => IsMangaDex(site) ? mangaDex.Pace : null);
+        extensions.Changed += (_, _) => store.RaiseChanged([], Tsuzuki.Core.Library.ChangeOrigin.Source, null, []);
         var credentials = options.TrackerCredentials ?? throw new ArgumentException("Tracker credentials are required.", nameof(options));
+        var apps = options.TrackerApps ?? Tsuzuki.Core.Tracking.TrackerApps.OfThisBuild;
         var tracking = new Tsuzuki.Core.Tracking.TrackService(db, store,
-            [new Tsuzuki.Core.Tracking.MangaUpdatesTracker(http, credentials), new Tsuzuki.Core.Tracking.KitsuTracker(http, credentials)]);
-        var engine = new Engine(paths, store, new SqliteMergeEditor(db, store), registry, covers, pages, hub, backup, http, downloads, extensions, tracking);
+        [
+            new Tsuzuki.Core.Tracking.AniListTracker(http, credentials, apps.AniList, clock),
+            new Tsuzuki.Core.Tracking.MyAnimeListTracker(http, credentials, apps.MyAnimeList, clock),
+            new Tsuzuki.Core.Tracking.MangaUpdatesTracker(http, credentials, clock),
+            new Tsuzuki.Core.Tracking.KitsuTracker(http, credentials, clock),
+        ], clock);
+        var autoTrack = new Tsuzuki.Core.Tracking.AutoTrackLinker(store, tracking, new MangaDexLinkStore(db, store), mangaDex, tracking.Trackers, clock, options.IsOnline);
+        var merges = new MergeStore(db, store);
+        var engine = new Engine(paths, store, new SqliteMergeEditor(db, store), registry, covers, pages, hub, backup, downloads, extensions, tracking, autoTrack, db.Activity)
+        {
+            MergedTitles = merges,
+            MergeUpdate = new MergeUpdate(db, merges, backup, new LocalFolderTarget(paths.Backups), () => downloads.Items.Any(item => item.State != DownloadState.Failed)),
+        };
         Registries[engine] = registry;
         return engine;
     }
@@ -73,6 +89,10 @@ public static class EngineFactory
             engine.Downloads.Configure(downloads);
         }
     }
+
+    private static bool IsMangaDex(string site) =>
+        Uri.TryCreate(site, UriKind.Absolute, out var url)
+        && (url.Host.Equals("mangadex.org", StringComparison.OrdinalIgnoreCase) || url.Host.EndsWith(".mangadex.org", StringComparison.OrdinalIgnoreCase));
 
     private static MangaDexOptions Options(EngineOptions options) => new() { DataSaver = options.DataSaver };
 

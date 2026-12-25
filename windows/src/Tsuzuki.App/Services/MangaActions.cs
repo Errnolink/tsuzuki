@@ -37,21 +37,55 @@ public static class MangaActions
 
     public static async Task OpenGroupAsync(long mangaId, ChapterGroup group, FrameworkElement? from)
     {
-        var copy = group.Primary.Readable && group.Primary.ExternalUrl is null
-            ? group.Primary
-            : group.Alternates.FirstOrDefault(a => a.Readable && a.ExternalUrl is null);
-        if (copy is null)
+        if (Services.Engine is not { } engine)
         {
-            if (group.Primary.ExternalUrl is { } external && Uri.TryCreate(external, UriKind.Absolute, out var uri))
+            return;
+        }
+        if (group.Start(CanOpen) is not { } start)
+        {
+            var missing = group.Resume ?? group.Primary;
+            if (missing.ExternalUrl is { } external && Uri.TryCreate(external, UriKind.Absolute, out var uri))
             {
                 await Windows.System.Launcher.LaunchUriAsync(uri);
                 return;
             }
-            Toasts.Show("Read this one on your phone", "Its source isn't available on Windows yet. Your progress still syncs.", Icons.Smartphone);
+            if (!await MissingSource.OfferAsync(missing.Source))
+            {
+                return;
+            }
+            await AppNav.OpenReaderAsync(mangaId, missing.ChapterId, missing.Read ? 0 : Math.Max(missing.LastPageRead, 0), from);
             return;
         }
-        var page = group.Read ? 0 : Math.Max(copy.LastPageRead, 0);
-        await AppNav.OpenReaderAsync(mangaId, copy.ChapterId, page, from);
+        await AppNav.OpenReaderAsync(mangaId, start.Copy.ChapterId, start.Page, from);
+        if (start.LeftBehind is { } left)
+        {
+            var version = left.Scanlator ?? engine.Sources.DisplayName(left.Source);
+            Toasts.Show("This is another version of the chapter", $"You were on page {left.LastPageRead + 1} of {version}, which can't be opened here.", Icons.Info,
+                actionLabel: MissingSource.CanOffer(left.Source) ? "Get extension" : null,
+                action: lead => _ = Log.Guard("left-behind-source", async () =>
+                {
+                    if (await MissingSource.OfferAsync(left.Source))
+                    {
+                        await AppNav.OpenReaderAsync(mangaId, left.ChapterId, left.LastPageRead, null);
+                    }
+                }), seconds: 8);
+        }
+
+        bool CanOpen(ChapterRow copy) =>
+            (copy.Readable && copy.ExternalUrl is null) || engine.Downloads.IsDownloaded(copy.OwnerMangaId, copy.Url);
+    }
+
+    public static async Task OpenChapterAsync(long mangaId, long chapterId, FrameworkElement? from)
+    {
+        if (Services.Engine is not { } engine)
+        {
+            return;
+        }
+        var groups = ChapterGrouping.Group(await engine.Library.GetChaptersAsync(mangaId), mangaId);
+        if (groups.FirstOrDefault(g => g.Copies.Any(c => c.ChapterId == chapterId)) is { } group)
+        {
+            await OpenGroupAsync(mangaId, group, from);
+        }
     }
 
     public static async Task MarkNextReadAsync(long mangaId)
@@ -61,7 +95,7 @@ public static class MangaActions
             return;
         }
         var groups = ChapterGrouping.Group(await engine.Library.GetChaptersAsync(mangaId), mangaId);
-        if (ChapterGrouping.NextToRead(groups) is not { Read: false } next)
+        if (ChapterGrouping.NextToRead(groups) is not { } next || (next.Read && !next.InProgress))
         {
             Toasts.Show("You're caught up", null, Icons.CircleCheck, seconds: 3);
             return;
@@ -92,7 +126,7 @@ public static class MangaActions
         {
             return;
         }
-        if (!await Dialogs.ConfirmDestructiveAsync($"Remove {title} from library?", "Your reading progress is kept. Your phone drops it from its library at the next sync.", "Remove", "Keep"))
+        if (!await Dialogs.ConfirmDestructiveAsync($"Remove {title} from library?", "Your reading progress is kept." + (AppHost.PhonePaired ? " Your phone drops it from its library at the next sync." : string.Empty), "Remove", "Keep"))
         {
             return;
         }

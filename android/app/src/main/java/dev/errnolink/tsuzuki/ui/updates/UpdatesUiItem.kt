@@ -1,14 +1,7 @@
 package dev.errnolink.tsuzuki.ui.updates
-import eu.kanade.presentation.updates.UpdatesUiModel
-import dev.errnolink.tsuzuki.reader.readerOrigin
-
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FiniteAnimationSpec
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,22 +15,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.shape.CornerBasedShape
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.clickable
 import dev.errnolink.tsuzuki.designsystem.ArrowDown
 import dev.errnolink.tsuzuki.designsystem.Bookmark
 import dev.errnolink.tsuzuki.designsystem.BookmarkFilled
@@ -46,38 +34,43 @@ import dev.errnolink.tsuzuki.designsystem.ChevronUp
 import dev.errnolink.tsuzuki.designsystem.CircleAlert
 import dev.errnolink.tsuzuki.designsystem.CircleCheck
 import dev.errnolink.tsuzuki.designsystem.Download as DownloadIcon
+import dev.errnolink.tsuzuki.designsystem.KasaneSprings
+import dev.errnolink.tsuzuki.designsystem.ProgressMark
 import dev.errnolink.tsuzuki.designsystem.RotateCcw
+import dev.errnolink.tsuzuki.designsystem.SectionHeader
 import dev.errnolink.tsuzuki.designsystem.SelectionMark
 import dev.errnolink.tsuzuki.designsystem.Trash2
 import dev.errnolink.tsuzuki.designsystem.TsuzukiColors
-import dev.errnolink.tsuzuki.designsystem.TsuzukiCorners
 import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
-import dev.errnolink.tsuzuki.designsystem.TsuzukiSpacing
+import dev.errnolink.tsuzuki.designsystem.TsuzukiSize
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
+import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
+import dev.errnolink.tsuzuki.designsystem.groupRowShape
 import dev.errnolink.tsuzuki.designsystem.selectionFill
-import eu.kanade.tachiyomi.ui.updates.UpdatesItem
-import dev.errnolink.tsuzuki.designsystem.ProgressMark
-import dev.errnolink.tsuzuki.ui.shell.ShellAction
-import dev.errnolink.tsuzuki.ui.shell.ShellCaption
+import dev.errnolink.tsuzuki.reader.readerOrigin
 import dev.errnolink.tsuzuki.ui.motion.heroFlightLabel
+import dev.errnolink.tsuzuki.ui.shell.ShellCaption
 import dev.errnolink.tsuzuki.ui.shell.ShellCover
 import eu.kanade.presentation.components.relativeDateText
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
 import eu.kanade.presentation.manga.components.swipeActionThreshold
+import eu.kanade.presentation.updates.UpdatesUiModel
 import eu.kanade.tachiyomi.data.download.model.Download
+import eu.kanade.tachiyomi.ui.updates.UpdatesItem
 import eu.kanade.tachiyomi.ui.updates.UpdatesScreenModel.UpdateSelectionOptions
 import eu.kanade.tachiyomi.ui.updates.groupByDateAndManga
-import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
-import dev.errnolink.tsuzuki.designsystem.insetDivider
-import dev.errnolink.tsuzuki.designsystem.TsuzukiSize
-import dev.errnolink.tsuzuki.designsystem.KasaneSprings
-import dev.errnolink.tsuzuki.designsystem.SectionHeader
 import me.saket.swipe.SwipeAction
 import me.saket.swipe.SwipeableActionsBox
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.updates.model.UpdatesWithRelations
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
+
+// SY -->
+/** The page a chapter was left at. A gallery that is read keeps its place, when the reader asked for that. */
+internal fun UpdatesItem.placeToShow(preserveReadingPosition: Boolean): Long? = update.lastPageRead
+    .takeIf { it > 0L && (!update.read || (preserveReadingPosition && isEhBasedUpdate())) }
+// SY <--
 
 internal fun LazyListScope.updatesUiItems(
     uiModels: List<UpdatesUiModel>,
@@ -127,21 +120,11 @@ internal fun LazyListScope.updatesUiItems(
                 val lastInDay = visibleModels.getOrNull(index + 1) !is UpdatesUiModel.Item
                     UpdatesUiItem(
                         update = updatesItem.update,
-                        shape = RoundedCornerShape(
-                            topStart = if (firstInDay) TsuzukiCorners.group else 0.dp,
-                            topEnd = if (firstInDay) TsuzukiCorners.group else 0.dp,
-                            bottomStart = if (lastInDay) TsuzukiCorners.group else 0.dp,
-                            bottomEnd = if (lastInDay) TsuzukiCorners.group else 0.dp,
-                        ),
-                        divider = !lastInDay,
+                        shape = groupRowShape(first = firstInDay, last = lastInDay),
                         onRead = { if (selectionMode) onUpdateSelected(updatesItem, UpdateSelectionOptions(selected = !updatesItem.selected, fromLongPress = false, isGroup = false, isExpanded = isExpanded)) else onClickUpdate(updatesItem) },
                         selected = updatesItem.selected,
                         selectionMode = selectionMode,
-                        readProgress = updatesItem.update.lastPageRead
-                            .takeIf {
-                                !updatesItem.update.read &&
-                                    it > 0L
-                            }
+                        readProgress = updatesItem.placeToShow(preserveReadingPosition)
                             ?.let { stringResource(MR.strings.chapter_progress, it + 1) },
                         onClick = {
                             if (selectionMode) {
@@ -207,8 +190,7 @@ private fun UpdatesUiItem(
     update: UpdatesWithRelations,
     selected: Boolean,
     selectionMode: Boolean,
-    shape: CornerBasedShape,
-    divider: Boolean,
+    shape: Shape,
     onRead: () -> Unit,
     readProgress: String?,
     onClick: () -> Unit,
@@ -257,7 +239,6 @@ private fun UpdatesUiItem(
                         onLongClick()
                     },
                 )
-            .then(if (divider) Modifier.insetDivider(64.dp) else Modifier)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -331,7 +312,8 @@ private fun UpdatesUiItem(
                     )
                 }
             }
-            ShellDownloadIndicator(
+            // While chapters are chosen it would do nothing.
+            if (!selectionMode) ShellDownloadIndicator(
                 enabled = onDownloadChapter != null,
                 downloadStateProvider = downloadStateProvider,
                 downloadProgressProvider = downloadProgressProvider,

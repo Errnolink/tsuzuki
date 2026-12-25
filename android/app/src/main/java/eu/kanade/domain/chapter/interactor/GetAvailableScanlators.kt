@@ -1,11 +1,15 @@
 package eu.kanade.domain.chapter.interactor
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import tachiyomi.domain.chapter.repository.ChapterRepository
+import tachiyomi.domain.manga.repository.MergeOriginRepository
+import tachiyomi.domain.merge.MergeUseSwitch
 
 class GetAvailableScanlators(
     private val repository: ChapterRepository,
+    private val mergeOriginRepository: MergeOriginRepository? = null,
 ) {
 
     private fun List<String>.cleanupAvailableScanlators(): Set<String> {
@@ -33,4 +37,16 @@ class GetAvailableScanlators(
             .map { it.cleanupAvailableScanlators() }
     }
     // SY <--
+
+    suspend fun awaitConverted(mangaId: Long): Set<String> {
+        if (!MergeUseSwitch.enabled || mergeOriginRepository == null) return emptySet()
+        return mergeOriginRepository.getScanlatorsByConvertedMangaId(mangaId)
+            .cleanupAvailableScanlators()
+    }
+
+    fun subscribeConverted(mangaId: Long): Flow<Set<String>> {
+        if (!MergeUseSwitch.enabled || mergeOriginRepository == null) return flowOf(emptySet())
+        return mergeOriginRepository.subscribeScanlatorsByConvertedMangaId(mangaId)
+            .map { it.cleanupAvailableScanlators() }
+    }
 }

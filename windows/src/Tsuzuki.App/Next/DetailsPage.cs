@@ -26,33 +26,23 @@ namespace Tsuzuki.App.Next;
 
 internal static class DetailsTheme
 {
-    public static readonly FontFamily Symbols = (FontFamily)Application.Current.Resources["SymbolThemeFontFamily"];
+    public static readonly FontFamily Symbols = (FontFamily)Application.Current.Resources["TzIconFont"];
 
     public static Brush Brush(string key) => (Brush)Application.Current.Resources[key];
 
     public static Style Style(string key) => (Style)Application.Current.Resources[key];
 
-    public static Color Color(string key) => Application.Current.Resources[key] switch
-    {
-        Color color => color,
-        SolidColorBrush brush => brush.Color,
-        var other => throw new InvalidCastException(key + " is " + other?.GetType().Name),
-    };
-
     public static FontIcon Icon(string glyph, double size = 16) => new() { Glyph = glyph, FontFamily = Symbols, FontSize = size };
 }
 
-public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITransitionSkip, ITitledPage
+public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITransitionSkip
 {
-    private const double PadX = 36;
-    private const double BodyTop = 28;
-    private const double AmbientHeight = 520;
-    private const double CardFade = 140;
-
+    private static double PadX => Tz.Space.Page(App.MainWindow.Shell.ContentClass);
+    private static double BodyTop => Tz.Space.CoverTop;
 
     private readonly long mangaId;
     private readonly DetailsTransition transition;
-    private readonly DetailsHeaderStyle headerStyle = Services.Settings.DetailsHeader;
+    private readonly DetailsHeaderStyle headerStyle = Services.Settings.TitleHeader ?? Tz.Layout.TitleHeader;
     private double? coverRatio;
     private readonly Task<DetailsSnapshot?> snapshot;
     private readonly GroupCollection rows = [];
@@ -61,58 +51,59 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
     private readonly DetailsViewModel model;
 
     private readonly Grid root = new();
-    private readonly Grid ambient = new() { Height = AmbientHeight, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false };
-    private readonly Image ambientImage = new() { Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
-    private readonly Border ambientTint = new();
-    private readonly Border ambientFade = new();
+    private readonly CoverGlow glow = new() { VerticalAlignment = VerticalAlignment.Top };
     private readonly ScrollView scroller = new() { HorizontalScrollMode = ScrollingScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollingScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollingScrollBarVisibility.Auto };
-    private readonly StackPanel body = new() { Padding = new Thickness(PadX, BodyTop, PadX, 96) };
-    private readonly Grid header = new() { ColumnSpacing = 32 };
-    private readonly Border coverFrame = new() { CornerRadius = new CornerRadius(8), VerticalAlignment = VerticalAlignment.Top, BorderThickness = new Thickness(1) };
+    private readonly StackPanel body = new() { Padding = new Thickness(PadX, BodyTop, PadX, Tz.Space.ListEnd) };
+    private readonly Grid header = new() { ColumnSpacing = Tz.Space.Block };
+    private readonly Border coverFrame = new() { CornerRadius = Design.Tz.Radius("TzCoverRadius"), VerticalAlignment = VerticalAlignment.Top, BorderThickness = new Thickness(Tz.Space.Hairline) };
     private readonly CoverImage headerCover = new() { DecodeWidth = 330 };
-    private readonly StackPanel coverGhost = new() { Spacing = 10, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
-    private readonly StackPanel info = new() { VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 860 };
-    private readonly TextBlock sourceLine = new();
-    private readonly TextBlock titleText = new() { TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.WordEllipsis, Margin = new Thickness(0, 4, 0, 0) };
-    private readonly TextBlock authorText = new() { Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
-    private readonly StackPanel pills = new() { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 16, 0, 0) };
-    private readonly TextBlock chapterPillText = new();
-    private readonly Border chapterPill;
-    private readonly WrapPanel tags = new() { HorizontalSpacing = 6, VerticalSpacing = 6, Margin = new Thickness(0, 14, 0, 0) };
-    private readonly Button continueButton = new() { Height = 36, Padding = new Thickness(16, 0, 18, 0) };
-    private readonly TextBlock continueText = new() { Text = "Start reading", VerticalAlignment = VerticalAlignment.Center };
-    private readonly ToggleButton libraryButton = new() { Height = 36, Padding = new Thickness(14, 0, 14, 0) };
-    private readonly FontIcon libraryIcon = DetailsTheme.Icon("\uE710", 14);
-    private readonly TextBlock libraryText = new() { Text = "Add to library", VerticalAlignment = VerticalAlignment.Center };
-    private readonly Button categoryButton = new() { Height = 36, Padding = new Thickness(14, 0, 14, 0), Visibility = Visibility.Collapsed };
-    private readonly Button overflowButton = new() { Width = 40, Height = 36, Padding = new Thickness(0) };
-    private readonly SelectorBar tabs = new() { Margin = new Thickness(-12, 28, 0, 8) };
-    private readonly SelectorBarItem chaptersTab = new() { Text = "Chapters", IsSelected = true };
-    private readonly SelectorBarItem aboutTab = new() { Text = "About" };
+    private readonly Grid actions = new() { ColumnSpacing = Tz.Space.Small, Margin = new Thickness(0, Tz.Space.Medium, 0, 0) };
+    private readonly StackPanel coverGhost = new() { Spacing = Tz.Space.Small, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+    private readonly Grid info = new() { RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = new GridLength(1, GridUnitType.Star) } }, VerticalAlignment = VerticalAlignment.Top };
+    private readonly StackPanel facts = new();
+    private readonly TextBlock synopsis = new() { TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.WordEllipsis, MaxLines = 3, MaxWidth = Tz.Measure.Sheet, Margin = new Thickness(0, Tz.Space.Large, 0, 0), Visibility = Visibility.Collapsed };
+    private readonly TextBlock titleText = new() { TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.WordEllipsis };
+    private readonly WrapPanel authors = new() { HorizontalSpacing = Tz.Space.Compact };
+    private readonly Button continueButton = new() { MinHeight = Tz.Size.Action, Padding = new Thickness(Tz.Space.Large, 0, Tz.Space.Large, 0) };
+    private readonly TextBlock continueText = new() { Text = "Start reading", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly ToggleButton libraryButton = new();
+    private readonly FontIcon libraryIcon = DetailsTheme.Icon(Icons.Plus, Tz.Icon.Medium);
+    private readonly Button downloadButton = new();
+    private readonly Button trackingButton = new();
+    private readonly FontIcon trackingIcon = DetailsTheme.Icon(Icons.ListChecks, Tz.Icon.Medium);
+    private readonly Ellipse trackingDot = new() { Width = Tz.Size.Dot, Height = Tz.Size.Dot, Fill = DetailsTheme.Brush("TzAccent"), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, -Tz.Space.Hairline, 0), Visibility = Visibility.Collapsed };
+    private readonly Button overflowButton = new();
+    private readonly Grid toolbar = new() { ColumnSpacing = Tz.Space.Medium, Margin = new Thickness(0, Tz.Space.Medium, 0, 0) };
+    private readonly StackPanel chapterTools = new() { Orientation = Orientation.Horizontal, Spacing = Tz.Space.Compact, VerticalAlignment = VerticalAlignment.Center };
+    private readonly SelectorBar tabs = new() { Margin = new Thickness(-Tz.Space.Medium, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+    private readonly SelectorBarItem chaptersTab = new() { Text = "Chapters", IsSelected = true, FontSize = Tz.Type.Caption };
+    private readonly SelectorBarItem aboutTab = new() { Text = "About", FontSize = Tz.Type.Caption };
     private readonly StackPanel chaptersPanel = new();
-    private readonly StackPanel aboutPanel = new() { Spacing = 24, Visibility = Visibility.Collapsed, MaxWidth = 860, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 12, 0, 0) };
-    private readonly TextBlock chapterSub = new() { VerticalAlignment = VerticalAlignment.Center };
-    private readonly ToggleButton unreadOnly = new() { Content = "Unread only", Height = 32, Padding = new Thickness(12, 0, 12, 0) };
-    private readonly ComboBox groupFilter = new() { MinWidth = 180, Height = 32, PlaceholderText = "All groups" };
-    private readonly Button sortButton = new() { Height = 32, Padding = new Thickness(12, 0, 12, 0) };
-    private readonly FontIcon sortIcon = DetailsTheme.Icon("\uE74B", 12);
+    private readonly StackPanel aboutPanel = new() { Spacing = Tz.Space.Section, Visibility = Visibility.Collapsed, MaxWidth = Tz.Measure.Text, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, Tz.Space.Medium, 0, 0) };
+    private readonly TextBlock chapterSub = new() { Margin = new Thickness(0, Tz.Space.XSmall, 0, 0), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly ToggleButton unreadOnly = Compact(new ToggleButton { Content = "Unread only" });
+    private readonly Button groupFilter = Compact(new Button());
+    private readonly TextBlock groupText = new() { Text = "All groups", MaxWidth = Tz.Measure.Field, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly MenuFlyout groupMenu = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
+    private readonly Button sortButton = Compact(new Button());
+    private readonly FontIcon sortIcon = DetailsTheme.Icon(Icons.ArrowDown, Tz.Icon.Small);
     private readonly TextBlock sortText = new() { Text = "Newest first", VerticalAlignment = VerticalAlignment.Center };
-    private readonly NumberBox jumpBox = new() { Width = 140, Height = 32, PlaceholderText = "Jump to Ch.", SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden };
+    private readonly TextBox jumpBox = Compact(new TextBox { Width = Tz.Measure.Short, PlaceholderText = "Go to chapter" });
     private readonly Grid columnHeader = ChapterColumns.Header();
     private readonly ItemsRepeater chapterList = new() { Layout = new StackLayout { Spacing = 0 } };
-    private readonly StackPanel skeleton = new() { Spacing = 6, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
-    private readonly TextBlock chapterMessage = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12, 16, 0, 0), Visibility = Visibility.Collapsed };
+    private readonly StackPanel skeleton = new() { Spacing = Tz.Space.Compact, Visibility = Visibility.Collapsed, Margin = new Thickness(0, Tz.Space.Compact, 0, 0) };
+    private readonly TextBlock chapterMessage = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(Tz.Space.Medium, Tz.Space.Large, 0, 0), Visibility = Visibility.Collapsed };
     private readonly StackPanel stickyHost = new() { VerticalAlignment = VerticalAlignment.Top };
-    private readonly Grid stickyBar = new() { Height = 60, ColumnSpacing = 14, Opacity = 0, IsHitTestVisible = false, Padding = new Thickness(PadX, 0, PadX, 0), BorderThickness = new Thickness(0, 0, 0, 1) };
+    private readonly Grid stickyBar = new() { Height = Tz.Size.StickyBar, ColumnSpacing = Tz.Space.Medium, Opacity = 0, IsHitTestVisible = false, Padding = new Thickness(PadX, 0, PadX, 0), BorderThickness = new Thickness(0, 0, 0, Tz.Space.Hairline) };
     private readonly CoverImage stickyCover = new() { DecodeWidth = 64 };
     private readonly TextBlock stickyTitle = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
-    private readonly Button stickyContinue = new() { Height = 32, Padding = new Thickness(14, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button stickyContinue = new() { Height = Tz.Size.ControlSmall, Padding = new Thickness(Tz.Space.Medium, 0, Tz.Space.Medium, 0), VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock stickyContinueText = new() { Text = "Start reading" };
-    private readonly Border stickyColumns = new() { Visibility = Visibility.Collapsed, Padding = new Thickness(PadX, 0, PadX, 0), BorderThickness = new Thickness(0, 0, 0, 1) };
-    private readonly Border selectionHost = new() { VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 24), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(12, 0, 4, 0), Visibility = Visibility.Collapsed };
-    private readonly TextBlock selectionCount = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 12, 0) };
+    private readonly Border stickyColumns = new() { Visibility = Visibility.Collapsed, Padding = new Thickness(PadX, 0, PadX, 0), BorderThickness = new Thickness(0, 0, 0, Tz.Space.Hairline) };
+    private readonly Border selectionHost = new() { VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, Tz.Space.Section), CornerRadius = Design.Tz.Radius("TzFloatingRadius"), BorderThickness = new Thickness(Tz.Space.Hairline), Padding = new Thickness(Tz.Space.Medium, 0, Tz.Space.XSmall, 0), Visibility = Visibility.Collapsed };
+    private readonly TextBlock selectionCount = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Tz.Space.XSmall, 0, Tz.Space.Medium, 0) };
     private readonly CommandBar selectionBar = new() { DefaultLabelPosition = CommandBarDefaultLabelPosition.Right, OverflowButtonVisibility = CommandBarOverflowButtonVisibility.Collapsed, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), IsDynamicOverflowEnabled = false };
-    private readonly AppBarButton selectionPrevious = new() { Label = "Mark previous as read", Icon = DetailsTheme.Icon("\uE762") };
+    private readonly AppBarButton selectionPrevious = new() { Label = "Mark previous as read", Icon = DetailsTheme.Icon(Icons.ListChecks) };
 
     private MangaDetails? manga;
     private IReadOnlyList<ChapterRow> chapters = [];
@@ -126,9 +117,6 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
     private string? subBeforeRefresh;
     private int rowsSignature;
     private string? accentUrl;
-    private string? blurUrl;
-    private Color? ambientAccent;
-    private CoverTint? cardTint;
 
     public DetailsPage(long mangaId, TransitionOrigin origin, Task<DetailsSnapshot?> snapshot)
     {
@@ -138,11 +126,10 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         model = new DetailsViewModel(mangaId, engine.Library, (id, details) => engine.Refresher.RefreshAsync(id, details), new DispatcherUi(DispatcherQueue), () => Ui.ReaderOpen);
         model.Changed += (_, change) => OnModelChanged(change);
         transition = new DetailsTransition(this, mangaId, origin);
-        chapterPill = Pill(null, chapterPillText);
         PointerPressed += (_, _) => SkipTransition();
         BuildLayout();
         coverRatio = transition.KnownRatio;
-        ApplyCoverShape();
+        ApplyWidthClass();
         SizeChanged += (_, _) => ApplyCoverShape();
         headerCover.ImageLoaded += (_, _) =>
         {
@@ -154,7 +141,7 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         };
         if (transition.Tile is { } data)
         {
-            headerCover.SourceId = data.Source;
+            headerCover.SourceId = data.CoverSource;
             SetTitle(data.Title);
         }
         if (transition.FromLibrary)
@@ -172,9 +159,8 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         }
         if (CoverColors.TintOf(transition.Cover?.Bitmap, transition.Cover?.Url ?? transition.Tile?.ThumbnailUrl) is { } knownTint)
         {
-            UseTint(knownTint);
+            ShowGlow(knownTint);
         }
-        header.SizeChanged += (_, _) => ApplyAmbient();
         DismissDrag.Attach(this, header, () => scroller.VerticalOffset < 1);
         BindSnapshotHeader();
         Loaded += OnLoadedWatch;
@@ -182,8 +168,6 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
     }
 
     public long MangaId => mangaId;
-
-    public string Title => manga?.Title ?? titleText.Text;
 
     public static Task<DetailsSnapshot?> Fetch(long mangaId)
     {
@@ -224,7 +208,7 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
                 var child = await engine.Library.GetMangaAsync(id);
                 if (!string.IsNullOrWhiteSpace(child?.ThumbnailUrl))
                 {
-                    m = m with { ThumbnailUrl = child.ThumbnailUrl };
+                    m = m with { ThumbnailUrl = child.ThumbnailUrl, CoverSource = Tsuzuki.Core.Storage.MergeStoreSwitch.Enabled ? child.CoverSource : m.CoverSource };
                     break;
                 }
             }
@@ -236,69 +220,38 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
     private void BuildLayout()
     {
         root.Background = DetailsTheme.Brush("SolidBackgroundFillColorBaseBrush");
-        ambient.Children.Add(ambientImage);
-        ambient.Children.Add(ambientTint);
-        ambient.Children.Add(ambientFade);
 
         coverFrame.BorderBrush = DetailsTheme.Brush("CardStrokeColorDefaultBrush");
-        coverFrame.Background = DetailsTheme.Brush("CardBackgroundFillColorDefaultBrush");
-        coverGhost.Children.Add(new FontIcon { Glyph = "\uE8EA", FontFamily = DetailsTheme.Symbols, FontSize = 32, Foreground = DetailsTheme.Brush("TextFillColorTertiaryBrush") });
-        coverGhost.Children.Add(new TextBlock { Text = "Cover on your phone", Style = DetailsTheme.Style("CaptionTextBlockStyle"), Foreground = DetailsTheme.Brush("TextFillColorTertiaryBrush"), HorizontalAlignment = HorizontalAlignment.Center });
+        coverFrame.Background = DetailsTheme.Brush("TzCardBackground");
+        coverGhost.Children.Add(new FontIcon { Glyph = Icons.Image, FontFamily = DetailsTheme.Symbols, FontSize = Tz.Icon.Empty, Foreground = DetailsTheme.Brush("TextFillColorTertiaryBrush") });
+        coverGhost.Children.Add(new TextBlock { Text = "No cover", Style = DetailsTheme.Style("TzCaption"), Foreground = DetailsTheme.Brush("TextFillColorTertiaryBrush"), HorizontalAlignment = HorizontalAlignment.Center });
         var coverGrid = new Grid();
         coverGrid.Children.Add(headerCover);
         coverGrid.Children.Add(coverGhost);
         coverFrame.Child = coverGrid;
-        var shadow = new ThemeShadow();
-        shadow.Receivers.Add(ambient);
-        coverFrame.Shadow = shadow;
-        coverFrame.Translation = new Vector3(0, 0, 32);
+        ShowGlow(null);
         AutomationProperties.SetAccessibilityView(coverFrame, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
 
-        sourceLine.Style = DetailsTheme.Style("CaptionTextBlockStyle");
-        sourceLine.Foreground = DetailsTheme.Brush("TextFillColorSecondaryBrush");
-        titleText.Style = DetailsTheme.Style("TitleLargeTextBlockStyle");
+        synopsis.Style = DetailsTheme.Style("TzBody");
+        synopsis.Foreground = DetailsTheme.Brush("TextFillColorSecondaryBrush");
+        titleText.Style = DetailsTheme.Style("TzDisplay");
         titleText.MaxLines = 2;
         titleText.TextWrapping = TextWrapping.Wrap;
         titleText.TextTrimming = TextTrimming.WordEllipsis;
         AutomationProperties.SetHeadingLevel(titleText, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1);
-        authorText.Style = DetailsTheme.Style("BodyTextBlockStyle");
-        authorText.Foreground = DetailsTheme.Brush("TextFillColorSecondaryBrush");
-        authorText.Margin = new Thickness(0, 6, 0, 0);
-        info.Children.Add(sourceLine);
-        info.Children.Add(titleText);
-        info.Children.Add(authorText);
-        info.Children.Add(pills);
-        info.Children.Add(tags);
-        var actions = BuildActions();
+        facts.Children.Add(titleText);
+        facts.Children.Add(authors);
+        facts.Children.Add(synopsis);
+        info.Children.Add(facts);
+        BuildActions();
+        actions.VerticalAlignment = VerticalAlignment.Bottom;
+        Grid.SetRow(actions, 1);
         info.Children.Add(actions);
 
+        header.Children.Add(glow);
         header.Children.Add(coverFrame);
         header.Children.Add(info);
-        if (headerStyle == DetailsHeaderStyle.Centred)
-        {
-            header.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            header.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            header.RowSpacing = 24;
-            coverFrame.HorizontalAlignment = HorizontalAlignment.Center;
-            Grid.SetRow(info, 1);
-            info.HorizontalAlignment = HorizontalAlignment.Center;
-            info.VerticalAlignment = VerticalAlignment.Top;
-            info.MaxWidth = 760;
-            foreach (var text in new[] { sourceLine, titleText, authorText })
-            {
-                text.TextAlignment = TextAlignment.Center;
-                text.HorizontalAlignment = HorizontalAlignment.Center;
-            }
-            pills.HorizontalAlignment = HorizontalAlignment.Center;
-            tags.HorizontalAlignment = HorizontalAlignment.Center;
-            actions.HorizontalAlignment = HorizontalAlignment.Center;
-        }
-        else
-        {
-            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            Grid.SetColumn(info, 1);
-        }
+        ApplyHeaderArrangement(App.MainWindow.Shell.ContentClass);
 
         tabs.Items.Add(chaptersTab);
         tabs.Items.Add(aboutTab);
@@ -306,16 +259,21 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         tabs.SelectionChanged += (_, _) => ShowTab(tabs.SelectedItem == aboutTab);
 
         BuildChaptersPanel();
+        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        toolbar.Children.Add(tabs);
+        Grid.SetColumn(chapterSub, 1);
+        toolbar.Children.Add(chapterSub);
+        Grid.SetColumn(chapterTools, 2);
+        toolbar.Children.Add(chapterTools);
 
         body.Children.Add(header);
-        body.Children.Add(tabs);
+        body.Children.Add(toolbar);
         body.Children.Add(chaptersPanel);
         body.Children.Add(aboutPanel);
 
-        var content = new Grid();
-        content.Children.Add(ambient);
-        content.Children.Add(body);
-        scroller.Content = content;
+        scroller.Content = body;
         scroller.ViewChanged += (_, _) => UpdateSticky();
         body.SizeChanged += (_, _) => UpdateSticky();
         root.Children.Add(scroller);
@@ -326,51 +284,205 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         root.Children.Add(selectionHost);
         root.PreviewKeyDown += OnRootKeyDown;
         Content = root;
-
-        ApplyAmbient();
     }
 
-    private StackPanel BuildActions()
+    private void BuildActions()
     {
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 24, 0, 0) };
-        continueButton.Style = DetailsTheme.Style("AccentButtonStyle");
-        continueButton.Content = IconText(DetailsTheme.Icon("\uE768", 14), continueText);
+        continueButton.Style = DetailsTheme.Style("TzAccentButton");
+        continueButton.Content = IconText(DetailsTheme.Icon(Icons.Play, Tz.Icon.Medium), continueText);
         continueText.FontWeight = FontWeights.SemiBold;
         AutomationProperties.SetName(continueButton, "Start reading");
-        continueButton.Click += (_, _) => _ = Log.Guard("next-details-continue", () => ContinueAsync(continueButton));
+        continueButton.Click += (_, _) => _ = Log.Guard("next-details-continue", () => ContinueAsync(ReaderSource(continueButton)));
+        var round = new CornerRadius(Tz.Size.Action / 2);
+        continueButton.CornerRadius = round;
+        foreach (var secondary in new Control[] { libraryButton, downloadButton, trackingButton, overflowButton })
+        {
+            secondary.Style = DetailsTheme.Style("TzTonalButton");
+            secondary.CornerRadius = round;
+            secondary.Width = secondary.Height = Tz.Size.Action;
+            secondary.Padding = new Thickness(0);
+        }
 
-        libraryButton.Content = IconText(libraryIcon, libraryText);
+        libraryButton.Content = libraryIcon;
         AutomationProperties.SetName(libraryButton, "Add to library");
         libraryButton.Click += (_, _) => _ = Log.Guard("next-details-library", ToggleLibraryAsync);
 
-        categoryButton.Content = IconText(DetailsTheme.Icon("\uE8EC", 14), new TextBlock { Text = "Categories", VerticalAlignment = VerticalAlignment.Center });
-        AutomationProperties.SetName(categoryButton, "Categories");
-        categoryButton.Click += (_, _) => _ = Log.Guard("next-details-categories", () => MangaActions.ShowCategoriesAsync(mangaId, categoryButton));
+        downloadButton.Content = DetailsTheme.Icon(Icons.ArrowDownToLine, Tz.Icon.Medium);
+        AutomationProperties.SetName(downloadButton, "Download chapters");
+        ToolTipService.SetToolTip(downloadButton, "Download chapters");
+        var downloads = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
+        downloads.Opening += (_, _) => DownloadActions.FillSeriesMenu(downloads.Items, groups);
+        downloadButton.Flyout = downloads;
 
-        overflowButton.Content = DetailsTheme.Icon("\uE712", 16);
+        var trackingIconHost = new Grid { Width = Tz.Size.Glyph, VerticalAlignment = VerticalAlignment.Center };
+        trackingIconHost.Children.Add(trackingIcon);
+        trackingIconHost.Children.Add(trackingDot);
+        trackingButton.Content = trackingIconHost;
+        AutomationProperties.SetName(trackingButton, "Tracking");
+        ToolTipService.SetToolTip(trackingButton, "Tracking");
+        trackingButton.Flyout = TrackingFlyout.Create(mangaId, () => manga?.Title ?? string.Empty, HighestRead, UpdateTrackedState);
+
+        overflowButton.Content = DetailsTheme.Icon(Icons.More, Tz.Icon.Large);
         ToolTipService.SetToolTip(overflowButton, "More actions");
         AutomationProperties.SetName(overflowButton, "More actions");
         overflowButton.Click += (_, _) => ShowOverflow(overflowButton);
 
-        actions.Children.Add(continueButton);
-        actions.Children.Add(libraryButton);
-        actions.Children.Add(categoryButton);
-        actions.Children.Add(overflowButton);
-        return actions;
+        FrameworkElement[] ordered = [continueButton, libraryButton, downloadButton, trackingButton, overflowButton];
+        for (var i = 0; i < ordered.Length; i++)
+        {
+            actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(ordered[i], i);
+            actions.Children.Add(ordered[i]);
+        }
+        actions.SizeChanged += (_, e) =>
+        {
+            var others = (ordered.Length - 1) * (Tz.Size.Action + actions.ColumnSpacing);
+            var icon = Tz.Icon.Medium + Tz.Space.Small;
+            continueText.MaxWidth = Math.Max(0, e.NewSize.Width - others - icon - 2 * Tz.Space.Large);
+        };
     }
 
-    private static StackPanel IconText(FontIcon icon, TextBlock text)
+    private void ApplyWidthClass()
     {
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var c = App.MainWindow.Shell.ContentClass;
+        var pad = Tz.Space.Page(c);
+        body.Padding = new Thickness(pad, BodyTop, pad, Tz.Space.ListEnd);
+        stickyBar.Padding = new Thickness(pad, 0, Tz.Size.CaptionButtons + Tz.Space.Small, 0);
+        stickyColumns.Padding = new Thickness(pad, 0, pad, 0);
+        var narrow = c == Tsuzuki.Presentation.WidthClass.Narrow;
+        ApplyHeaderArrangement(c);
+        ApplyCoverShape();
+        ShowSynopsis();
+        sortText.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        FitChapterColumns(narrow);
+        ShowGroupFilter();
+        UpdateSticky();
+    }
+
+    private void ArrangeSections()
+    {
+        var about = tabs.SelectedItem == aboutTab;
+        aboutPanel.Visibility = about ? Visibility.Visible : Visibility.Collapsed;
+        chaptersPanel.Visibility = about ? Visibility.Collapsed : Visibility.Visible;
+        chapterSub.Visibility = chapterTools.Visibility = chaptersPanel.Visibility;
+    }
+
+    private void ShowSynopsis() =>
+        synopsis.Visibility = synopsis.Text.Length > 0 && App.MainWindow.Shell.ContentClass != Tsuzuki.Presentation.WidthClass.Narrow
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+    private static T Compact<T>(T control) where T : Control
+    {
+        control.Height = Tz.Size.ControlSmall;
+        control.MinHeight = 0;
+        control.CornerRadius = Design.Tz.Radius("TzControlRadius");
+        control.FontSize = Tz.Type.Caption;
+        control.VerticalAlignment = VerticalAlignment.Center;
+        control.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        control.Foreground = DetailsTheme.Brush("TextFillColorSecondaryBrush");
+        if (control is TextBox)
+        {
+            control.Padding = new Thickness(Tz.Space.Small, Tz.Space.XSmall, Tz.Space.Small, 0);
+            control.Resources["TextControlBorderThemeThickness"] = new Thickness(Tz.Space.Hairline);
+            control.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(Tz.Space.Hairline);
+            foreach (var key in new[] { "TextControlBorderBrush", "TextControlBorderBrushPointerOver" })
+            {
+                control.Resources[key] = DetailsTheme.Brush("ControlStrokeColorDefaultBrush");
+            }
+        }
+        else
+        {
+            control.Padding = new Thickness(Tz.Space.Small, 0, Tz.Space.Small, 0);
+            control.BorderThickness = new Thickness(0);
+        }
+        return control;
+    }
+
+    private void ApplyHeaderArrangement(Tsuzuki.Presentation.WidthClass c)
+    {
+        var centred = headerStyle == DetailsHeaderStyle.Centred;
+        header.RowDefinitions.Clear();
+        header.ColumnDefinitions.Clear();
+        header.ColumnSpacing = c == Tsuzuki.Presentation.WidthClass.Narrow ? Tz.Space.Large : Tz.Space.Block;
+        var side = centred ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+        foreach (var element in new FrameworkElement[] { titleText, synopsis, authors, coverFrame, glow })
+        {
+            element.HorizontalAlignment = side;
+        }
+        titleText.TextAlignment = synopsis.TextAlignment = centred ? TextAlignment.Center : TextAlignment.Left;
+        actions.HorizontalAlignment = centred ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
+        if (centred)
+        {
+            header.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            header.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        }
+        else
+        {
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        }
+        Grid.SetRow(info, centred ? 1 : 0);
+        Grid.SetColumn(info, centred ? 0 : 1);
+        info.Margin = new Thickness(0, Tz.Space.Large, 0, 0);
+    }
+
+    private int groupCount;
+
+    private void ShowGroupFilter() =>
+        groupFilter.Visibility = groupCount > 1 && App.MainWindow.Shell.ContentClass != Tsuzuki.Presentation.WidthClass.Narrow ? Visibility.Visible : Visibility.Collapsed;
+
+    private void FitChapterColumns(bool narrow)
+    {
+        ChapterColumns.Fit(columnHeader, narrow);
+        if (stickyColumns.Child is Grid stickyGrid)
+        {
+            ChapterColumns.Fit(stickyGrid, narrow);
+        }
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (chapterList.TryGetElement(i) is ChapterTableRow row)
+            {
+                row.Fit(narrow);
+            }
+        }
+    }
+
+    private double PageWidth() => ActualWidth > 1 ? ActualWidth : App.MainWindow.Nav.Host.ActualWidth;
+
+    private double HighestRead() =>
+        groups.Where(g => g.Read && g.Number > 0).Select(g => g.Number).DefaultIfEmpty(0).Max();
+
+    private void UpdateTrackedState(int count)
+    {
+        trackingDot.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ToolTipService.SetToolTip(trackingButton, count > 0 ? "Tracking, " + count + " tracker" + (count == 1 ? string.Empty : "s") : "Tracking");
+    }
+
+    private async Task RefreshTrackingAsync()
+    {
+        if (Services.Engine is not { } engine)
+        {
+            return;
+        }
+        var tracks = await engine.Tracking.GetAsync(mangaId);
+        UpdateTrackedState(tracks.Count);
+    }
+
+    private static StackPanel IconText(FrameworkElement icon, TextBlock text)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tz.Space.Small };
         icon.VerticalAlignment = VerticalAlignment.Center;
         panel.Children.Add(icon);
         panel.Children.Add(text);
         return panel;
     }
 
+
+
     private void BuildChaptersPanel()
     {
-        chapterSub.Style = DetailsTheme.Style("CaptionTextBlockStyle");
+        chapterSub.Style = DetailsTheme.Style("TzCaption");
         chapterSub.Foreground = DetailsTheme.Brush("TextFillColorSecondaryBrush");
 
         AutomationProperties.SetName(unreadOnly, "Unread only, off");
@@ -379,62 +491,52 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
             A11y.NameToggle(unreadOnly, "Unread only");
             BindChapters(animate: false);
         };
-        AutomationProperties.SetName(groupFilter, "Scanlation group");
-        groupFilter.SelectionChanged += (_, _) =>
-        {
-            var value = groupFilter.SelectedIndex <= 0 ? null : groupFilter.SelectedItem as string;
-            if (value == groupFilterValue)
-            {
-                return;
-            }
-            groupFilterValue = value;
-            BindChapters(animate: false);
-        };
+        groupText.FontSize = Tz.Type.Caption;
+        sortText.FontSize = Tz.Type.Caption;
+        groupFilter.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tz.Space.Small, Children = { groupText, DetailsTheme.Icon(Icons.ChevronDown, Tz.Icon.Tiny) } };
+        groupFilter.Flyout = groupMenu;
+        groupMenu.Opening += (_, _) => BuildGroupMenu();
+        ShowGroupChoice();
         sortButton.Content = IconText(sortIcon, sortText);
         AutomationProperties.SetName(sortButton, "Sort: newest first");
         sortButton.Click += (_, _) =>
         {
             newestFirst = !newestFirst;
             sortText.Text = newestFirst ? "Newest first" : "Oldest first";
-            sortIcon.Glyph = newestFirst ? "\uE74B" : "\uE74A";
+            sortIcon.Glyph = newestFirst ? Icons.ArrowDown : Icons.ArrowUp;
             AutomationProperties.SetName(sortButton, "Sort: " + sortText.Text.ToLowerInvariant());
+            ToolTipService.SetToolTip(sortButton, sortText.Text);
             BindChapters(animate: false);
         };
-        AutomationProperties.SetName(jumpBox, "Jump to chapter number");
-        jumpBox.ValueChanged += (_, e) =>
+        ToolTipService.SetToolTip(sortButton, sortText.Text);
+        AutomationProperties.SetName(jumpBox, "Go to chapter number, then press Enter");
+        jumpBox.KeyDown += (_, e) =>
         {
-            if (!double.IsNaN(e.NewValue))
+            if (e.Key == VirtualKey.Enter && double.TryParse(jumpBox.Text, System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.CurrentCulture, out var number))
             {
-                JumpTo(e.NewValue);
+                e.Handled = true;
+                JumpTo(number);
             }
         };
 
-        var filters = new Grid { Margin = new Thickness(0, 4, 0, 8), ColumnSpacing = 8 };
-        filters.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        filters.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        filters.Children.Add(chapterSub);
-        var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        controls.Children.Add(unreadOnly);
-        controls.Children.Add(groupFilter);
-        controls.Children.Add(sortButton);
-        controls.Children.Add(jumpBox);
-        Grid.SetColumn(controls, 1);
-        filters.Children.Add(controls);
+        chapterTools.Children.Add(unreadOnly);
+        chapterTools.Children.Add(groupFilter);
+        chapterTools.Children.Add(sortButton);
+        chapterTools.Children.Add(jumpBox);
 
-        columnHeader.BorderBrush = DetailsTheme.Brush("DividerStrokeColorDefaultBrush");
-        columnHeader.BorderThickness = new Thickness(0, 0, 0, 1);
         columnHeader.Visibility = Visibility.Collapsed;
+        // Rows light up a little past the gutter, while their text starts on it.
+        chapterList.Margin = ChapterColumns.Outset;
 
-        chapterList.ItemTemplate = new ChapterTableFactory(g => selectedKeys.Contains(GroupKey(g)), () => selectedKeys.Count > 0, g => expandedKeys.Contains(GroupKey(g)), WireRow);
+        chapterList.ItemTemplate = new ChapterTableFactory(g => selectedKeys.Contains(GroupKey(g)), () => selectedKeys.Count > 0, g => expandedKeys.Contains(GroupKey(g)), () => App.MainWindow.Shell.ContentClass == Tsuzuki.Presentation.WidthClass.Narrow, WireRow);
         chapterList.ItemsSource = rows;
         chapterList.XYFocusKeyboardNavigation = XYFocusKeyboardNavigationMode.Enabled;
         chapterList.TabFocusNavigation = KeyboardNavigationMode.Once;
         AutomationProperties.SetName(chapterList, "Chapters");
 
-        chapterMessage.Style = DetailsTheme.Style("BodyTextBlockStyle");
+        chapterMessage.Style = DetailsTheme.Style("TzBody");
         chapterMessage.Foreground = DetailsTheme.Brush("TextFillColorSecondaryBrush");
 
-        chaptersPanel.Children.Add(filters);
         chaptersPanel.Children.Add(columnHeader);
         chaptersPanel.Children.Add(chapterList);
         chaptersPanel.Children.Add(skeleton);
@@ -448,13 +550,13 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         stickyBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         stickyBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         stickyBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var thumb = new Border { Width = 28, Height = 42, CornerRadius = new CornerRadius(4), VerticalAlignment = VerticalAlignment.Center, Child = stickyCover };
+        var thumb = new Border { Width = Tz.Layout.MiniCover, Height = Tz.Layout.MiniCoverHeight, CornerRadius = Design.Tz.Radius("TzCoverRadiusSmall"), VerticalAlignment = VerticalAlignment.Center, Child = stickyCover };
         stickyBar.Children.Add(thumb);
-        stickyTitle.Style = DetailsTheme.Style("BodyStrongTextBlockStyle");
+        stickyTitle.Style = DetailsTheme.Style("TzBodyStrong");
         Grid.SetColumn(stickyTitle, 1);
         stickyBar.Children.Add(stickyTitle);
-        stickyContinue.Style = DetailsTheme.Style("AccentButtonStyle");
-        stickyContinue.Content = IconText(DetailsTheme.Icon("\uE768", 12), stickyContinueText);
+        stickyContinue.Style = DetailsTheme.Style("TzAccentButton");
+        stickyContinue.Content = IconText(DetailsTheme.Icon(Icons.Play, Tz.Icon.Small), stickyContinueText);
         AutomationProperties.SetName(stickyContinue, "Start reading");
         stickyContinue.Click += (_, _) => _ = Log.Guard("next-details-continue", () => ContinueAsync(stickyContinue));
         Grid.SetColumn(stickyContinue, 2);
@@ -473,28 +575,28 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
 
     private void BuildSelectionBar()
     {
-        selectionHost.Background = DetailsTheme.Brush("AcrylicInAppFillColorDefaultBrush");
+        selectionHost.Background = Tz.Floating;
         selectionHost.BorderBrush = DetailsTheme.Brush("SurfaceStrokeColorFlyoutBrush");
         var shadow = new ThemeShadow();
         shadow.Receivers.Add(scroller);
         selectionHost.Shadow = shadow;
         selectionHost.Translation = new Vector3(0, 0, 32);
-        selectionCount.Style = DetailsTheme.Style("BodyStrongTextBlockStyle");
+        selectionCount.Style = DetailsTheme.Style("TzBodyStrong");
 
-        var markRead = new AppBarButton { Label = "Mark read", Icon = DetailsTheme.Icon("\uE8FB") };
+        var markRead = new AppBarButton { Label = "Mark read", Icon = DetailsTheme.Icon(Icons.Check) };
         markRead.Click += (_, _) => _ = Log.Guard("next-details-select-read", () => MarkSelectedAsync(true));
-        var markUnread = new AppBarButton { Label = "Mark unread", Icon = DetailsTheme.Icon("\uE7BA") };
+        var markUnread = new AppBarButton { Label = "Mark unread", Icon = DetailsTheme.Icon(Icons.Undo2) };
         markUnread.Click += (_, _) => _ = Log.Guard("next-details-select-unread", () => MarkSelectedAsync(false));
         selectionPrevious.Click += (_, _) => _ = Log.Guard("next-details-select-previous", MarkPreviousOfSelectionAsync);
-        var download = new AppBarButton { Label = "Download", Icon = DetailsTheme.Icon("\uE896") };
+        var download = new AppBarButton { Label = "Download", Icon = DetailsTheme.Icon(Icons.ArrowDownToLine) };
         download.Click += (_, _) => _ = Log.Guard("next-details-select-download", async () =>
         {
             await DownloadActions.DownloadAsync([.. SelectedGroups().Select(g => g.Primary)]);
             ClearSelection();
         });
-        var selectAll = new AppBarButton { Label = "Select all", Icon = DetailsTheme.Icon("\uE8B3") };
+        var selectAll = new AppBarButton { Label = "Select all", Icon = DetailsTheme.Icon(Icons.SquareCheck) };
         selectAll.Click += (_, _) => SelectAll();
-        var clear = new AppBarButton { Label = "Cancel", Icon = DetailsTheme.Icon("\uE711") };
+        var clear = new AppBarButton { Label = "Cancel", Icon = DetailsTheme.Icon(Icons.Close) };
         clear.Click += (_, _) => ClearSelection();
         foreach (var button in new[] { markRead, markUnread, selectionPrevious, download, selectAll, clear })
         {
@@ -513,7 +615,7 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
             var view = (ChapterTableRow)s!;
             if (view.Group is { } group)
             {
-                _ = Log.Guard("next-details-open", () => MangaActions.OpenGroupAsync(mangaId, group, view));
+                _ = Log.Guard("next-details-open", () => MangaActions.OpenGroupAsync(mangaId, group, ReaderSource(view)));
             }
         };
         row.SelectRequested += (_, e) => Select(e);
@@ -529,14 +631,14 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         {
             if (((ChapterTableRow)s!).Group is { } group)
             {
-                _ = Log.Guard("next-details-mark", () => MarkAsync([group], !group.Read));
+                _ = Log.Guard("next-details-mark", () => MarkAsync([group], !group.Finished));
             }
         };
-        row.MarkPreviousRequested += (s, args) =>
+        row.DownloadRequested += (s, args) =>
         {
             if (((ChapterTableRow)s!).Group is { } group)
             {
-                _ = Log.Guard("next-details-mark-previous", () => MarkPreviousAsync(group));
+                _ = Log.Guard("next-details-download", () => DownloadActions.DownloadAsync([group.Primary]));
             }
         };
         row.MenuRequested += (s, anchor) => ShowChapterMenu((ChapterTableRow)s!, anchor);
@@ -555,19 +657,14 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         titleText.Text = title;
         ToolTipService.SetToolTip(titleText, title);
         stickyTitle.Text = title;
-        if (IsLoaded)
-        {
-            App.MainWindow.RefreshTitle();
-        }
     }
 
     private void SetLibraryState(bool inLibrary)
     {
         libraryButton.IsChecked = inLibrary;
-        libraryText.Text = inLibrary ? "In library" : "Add to library";
-        libraryIcon.Glyph = inLibrary ? "\uE73E" : "\uE710";
+        ToolTipService.SetToolTip(libraryButton, inLibrary ? "In library" : "Add to library");
+        libraryIcon.Glyph = inLibrary ? Icons.Check : Icons.Plus;
         AutomationProperties.SetName(libraryButton, inLibrary ? "In library, select to remove" : "Add to library");
-        categoryButton.Visibility = inLibrary ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void BindSnapshotHeader()
@@ -592,168 +689,10 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         stickyCover.SourceId = headerCover.SourceId;
         stickyCover.Url = url;
         coverGhost.Visibility = string.IsNullOrWhiteSpace(url) ? Visibility.Visible : Visibility.Collapsed;
-        if (blurUrl != url)
-        {
-            blurUrl = url;
-            var sourceId = headerCover.SourceId;
-            _ = Log.Guard("next-details-blur", async () =>
-            {
-                var blurred = await CoverBlur.LoadAsync(url, sourceId);
-                if (blurUrl == url)
-                {
-                    ambientImage.Source = blurred;
-                    if (blurred is not null)
-                    {
-                        _ = Motion.FadeIn(ambientImage, Motion.Medium1);
-                    }
-                }
-            });
-        }
     }
 
-    private void ApplyAmbient()
-    {
-        var bg = DetailsTheme.Color("SolidBackgroundFillColorBase");
-        var light = ActualTheme == ElementTheme.Light || (ActualTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Light);
-        if (cardTint is { } tint)
-        {
-            var card = tint.Card.ToColor();
-            var headerBottom = BodyTop + header.ActualHeight;
-            var height = headerBottom + CardFade;
-            ambient.Height = height;
-            ambientImage.Opacity = 0;
-            ambientTint.Background = null;
-            ambientFade.Background = Gradient([(card, 0), (card, (headerBottom - 24) / height), (bg, 1)]);
-            return;
-        }
-        ambient.Height = AmbientHeight;
-        ambientImage.Opacity = light ? 0.4 : 0.75;
-        ambientFade.Background = Gradient(light
-            ? [(Color.FromArgb(110, bg.R, bg.G, bg.B), 0), (Color.FromArgb(200, bg.R, bg.G, bg.B), 0.55), (Color.FromArgb(255, bg.R, bg.G, bg.B), 1)]
-            : [(Color.FromArgb(90, 0, 0, 0), 0), (Color.FromArgb(190, bg.R, bg.G, bg.B), 0.55), (Color.FromArgb(255, bg.R, bg.G, bg.B), 1)]);
-        if (ambientAccent is { } accent)
-        {
-            ambientTint.Background = Gradient([(Color.FromArgb(light ? (byte)50 : (byte)80, accent.R, accent.G, accent.B), 0), (Color.FromArgb(0, accent.R, accent.G, accent.B), 0.8)]);
-        }
-        else
-        {
-            ambientTint.Background = null;
-        }
-    }
-
-    private void UseTint(CoverTint? tint)
-    {
-        cardTint = Services.Settings.DetailsCoverColour ? tint : null;
-        ambientAccent = tint?.Accent.ToColor();
-        tint = cardTint;
-        header.RequestedTheme = tint is null ? ElementTheme.Default : ElementTheme.Dark;
-        if (tint is not null)
-        {
-            var white = Microsoft.UI.Colors.White;
-            var card = tint.Card.ToColor();
-            var glass = tint.Glass.ToColor();
-            Paint(continueButton, "AccentButton", "", white, Color.FromArgb(232, 255, 255, 255), Color.FromArgb(204, 255, 255, 255), card);
-            foreach (var button in new Control[] { categoryButton, overflowButton, libraryButton })
-            {
-                Paint(button, button is ToggleButton ? "ToggleButton" : "Button", "", glass, tint.Glass.ToColor(224), card, white);
-            }
-            Paint(libraryButton, "ToggleButton", "Checked", white, Color.FromArgb(232, 255, 255, 255), Color.FromArgb(204, 255, 255, 255), card);
-        }
-        else
-        {
-            foreach (var button in new Control[] { continueButton, libraryButton, categoryButton, overflowButton })
-            {
-                button.Resources.Clear();
-            }
-        }
-        foreach (var button in new Control[] { continueButton, libraryButton, categoryButton, overflowButton })
-        {
-            button.RequestedTheme = ElementTheme.Light;
-            button.RequestedTheme = ElementTheme.Default;
-        }
-        RestyleHeader();
-        ApplyAmbient();
-    }
-
-    private static void Paint(Control button, string stem, string state, Color rest, Color hover, Color pressed, Color text)
-    {
-        var phases = new[] { "", "PointerOver", "Pressed" };
-        var fills = new[] { rest, hover, pressed };
-        var rim = new SolidColorBrush(Color.FromArgb(56, 255, 255, 255));
-        for (var i = 0; i < phases.Length; i++)
-        {
-            var suffix = state + phases[i];
-            button.Resources[$"{stem}Background{suffix}"] = new SolidColorBrush(fills[i]);
-            button.Resources[$"{stem}Foreground{suffix}"] = new SolidColorBrush(text);
-            button.Resources[$"{stem}BorderBrush{suffix}"] = rim;
-        }
-    }
-
-    private void RestyleHeader()
-    {
-        var onCard = cardTint is not null;
-        Brush primary = onCard ? new SolidColorBrush(Microsoft.UI.Colors.White) : DetailsTheme.Brush("TextFillColorPrimaryBrush");
-        Brush secondary = onCard ? new SolidColorBrush(Color.FromArgb(214, 255, 255, 255)) : DetailsTheme.Brush("TextFillColorSecondaryBrush");
-        Brush chip = onCard ? new SolidColorBrush(Color.FromArgb(36, 255, 255, 255)) : DetailsTheme.Brush("SubtleFillColorSecondaryBrush");
-        Brush pill = onCard ? new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)) : DetailsTheme.Brush("ControlFillColorSecondaryBrush");
-        Brush rim = onCard ? new SolidColorBrush(Color.FromArgb(46, 255, 255, 255)) : DetailsTheme.Brush("CardStrokeColorDefaultBrush");
-        titleText.Foreground = primary;
-        sourceLine.Foreground = secondary;
-        authorText.Foreground = secondary;
-        foreach (var item in pills.Children.OfType<Border>())
-        {
-            item.Background = pill;
-            item.BorderBrush = rim;
-            Recolour(item.Child, primary);
-        }
-        foreach (var item in tags.Children)
-        {
-            switch (item)
-            {
-                case Border plain:
-                    plain.Background = chip;
-                    Recolour(plain.Child, secondary);
-                    break;
-                case HyperlinkButton link:
-                    link.Background = chip;
-                    link.Foreground = primary;
-                    Recolour(link.Content as UIElement, primary);
-                    break;
-            }
-        }
-    }
-
-    private static void Recolour(UIElement? element, Brush brush)
-    {
-        switch (element)
-        {
-            case TextBlock text:
-                text.Foreground = brush;
-                break;
-            case FontIcon icon:
-                icon.Foreground = brush;
-                break;
-            case Panel panel:
-                foreach (var child in panel.Children)
-                {
-                    if (child is not Microsoft.UI.Xaml.Shapes.Shape)
-                    {
-                        Recolour(child, brush);
-                    }
-                }
-                break;
-        }
-    }
-
-    private static LinearGradientBrush Gradient((Color Color, double Offset)[] stops)
-    {
-        var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
-        foreach (var (color, offset) in stops)
-        {
-            brush.GradientStops.Add(new GradientStop { Color = color, Offset = offset });
-        }
-        return brush;
-    }
+    private void ShowGlow(CoverTint? tint) =>
+        glow.Show(tint, ActualTheme == ElementTheme.Light || (ActualTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Light));
 
     private void BuildSkeleton()
     {
@@ -761,7 +700,7 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         List<UIElement> ghosts = [];
         for (var i = 0; i < 6; i++)
         {
-            var ghost = new Border { Height = 36, CornerRadius = new CornerRadius(4), Background = DetailsTheme.Brush("ControlFillColorSecondaryBrush"), Opacity = 1 - i * 0.14 };
+            var ghost = new Border { Height = Tz.Size.Control, CornerRadius = Design.Tz.Radius("TzControlRadius"), Background = DetailsTheme.Brush("ControlFillColorSecondaryBrush"), Opacity = 1 - i * 0.14 };
             skeleton.Children.Add(ghost);
             ghosts.Add(ghost);
         }
@@ -822,8 +761,8 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
                 BindChapters(animate: chapters.Count > 0 && rows.Count == 0);
                 if (change.Result is null && chapters.Count == 0)
                 {
-                    ShowMessage(manga is not null && !engine.Sources.IsReadable(manga.Source) && manga.Source != LibraryRefresher.MergedSourceId
-                        ? $"{engine.Sources.DisplayName(manga.Source)} reads on your phone. Your progress still syncs here."
+                    ShowMessage(manga is not null && !engine.Sources.IsReadable(manga.Source) && manga.Source != LibraryRefresher.MergedSourceId && !HoldsReadableSource(engine)
+                        ? MissingSource.Describe(engine, manga.Source).Title + "."
                         : "No chapters yet.");
                 }
                 UpdateChapterSub();
@@ -848,6 +787,9 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
 
     private Task RefreshAsync(bool includeDetails) => model.RefreshAsync(includeDetails);
 
+    private bool HoldsReadableSource(Tsuzuki.Core.Engine engine) =>
+        Tsuzuki.Core.Storage.MergeStoreSwitch.Enabled && manga is not null && manga.MergedRefs.Any(r => engine.Sources.IsReadable(r.Source));
+
     private long BrowseSource()
     {
         if (manga is null || Services.Engine is not { } engine)
@@ -865,50 +807,52 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
             return;
         }
         var merged = manga.MergedRefs.Count > 0;
-        var sourceName = merged
-            ? $"Merged from {manga.MergedRefs.Count(r => !(r.Source == manga.Source && r.Url == manga.Url))} sources"
-            : engine.Sources.DisplayName(manga.Source);
-        sourceLine.Text = sourceName;
+
         SetTitle(manga.Title);
         var people = People(manga);
-        authorText.Text = string.Join(", ", people);
-        headerCover.SourceId = merged ? manga.MergedRefs.FirstOrDefault(r => r.IsInfoManga)?.Source ?? manga.Source : manga.Source;
+        ShowAuthors(people);
+        headerCover.SourceId = Tsuzuki.Core.Storage.MergeStoreSwitch.Enabled && manga.Source != LibraryRefresher.MergedSourceId ? manga.CoverSource : merged ? manga.MergedRefs.FirstOrDefault(r => r.IsInfoManga)?.Source ?? manga.Source : manga.Source;
         if (headerCover.Url != manga.ThumbnailUrl)
         {
             SetCover(manga.ThumbnailUrl);
         }
 
         var (rating, description) = SplitDescription(manga.Description);
-        pills.Children.Clear();
-        pills.Children.Add(Pill(StatusDot(manga.Status), Caption(StatusLabel(manga.Status))));
-        pills.Children.Add(Pill(DetailsTheme.Icon(merged ? "\uE71B" : "\uE774", 12), Caption(merged ? "Merged" : sourceName)));
-        pills.Children.Add(chapterPill);
-        if (rating is not null)
-        {
-            pills.Children.Add(Pill(DetailsTheme.Icon("\uE735", 12), Caption(rating)));
-        }
-        var phoneOnly = manga.Source != LibraryRefresher.MergedSourceId && !engine.Sources.IsReadable(manga.Source);
-        if (phoneOnly)
-        {
-            pills.Children.Add(Pill(DetailsTheme.Icon("\uE8EA", 12), Caption("Reads on your phone")));
-        }
-
-        tags.Children.Clear();
-        var browseSource = BrowseSource();
-        var browseName = browseSource != 0 ? engine.Sources.DisplayName(browseSource) : null;
-        foreach (var genre in Genres(manga).Take(14))
-        {
-            tags.Children.Add(Tag(genre, browseSource, browseName));
-        }
-        tags.Visibility = tags.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        RestyleHeader();
+        synopsis.Text = description;
+        ShowSynopsis();
+        var missingSource = manga.Source != LibraryRefresher.MergedSourceId && !engine.Sources.IsReadable(manga.Source) && !HoldsReadableSource(engine);
 
         SetLibraryState(manga.Favorite);
-        BindAbout(engine, description, people, phoneOnly);
+        _ = Log.Guard("next-details-tracking-state", RefreshTrackingAsync);
+        BindAbout(engine, description, rating, people, missingSource);
         if (accentUrl != manga.ThumbnailUrl)
         {
             accentUrl = manga.ThumbnailUrl;
-            _ = Log.Guard("next-details-accent", () => ApplyAccentAsync(manga.ThumbnailUrl, manga.Source));
+            _ = Log.Guard("next-details-accent", () => ApplyAccentAsync(manga.ThumbnailUrl, manga.CoverSource));
+        }
+    }
+
+    private void ShowAuthors(List<string> people)
+    {
+        authors.Children.Clear();
+        var source = BrowseSource();
+        var sourceName = source == 0 ? null : Services.Engine!.Sources.DisplayName(source);
+        for (var i = 0; i < people.Count; i++)
+        {
+            var person = people[i];
+            var text = new TextBlock { Text = i < people.Count - 1 ? person + "," : person, FontSize = Tz.Type.Subtitle, LineHeight = Tz.Type.SubtitleLine };
+            if (source == 0)
+            {
+                text.Foreground = DetailsTheme.Brush("TextFillColorSecondaryBrush");
+                authors.Children.Add(text);
+                continue;
+            }
+            var link = new HyperlinkButton { Content = text, Padding = new Thickness(0), MinHeight = 0, BorderThickness = new Thickness(0) };
+            var name = $"Search {sourceName} for {person}";
+            ToolTipService.SetToolTip(link, name);
+            AutomationProperties.SetName(link, name);
+            link.Click += (_, _) => _ = Log.Guard("next-details-author", () => AppNav.OpenBrowseAsync(source, person));
+            authors.Children.Add(link);
         }
     }
 
@@ -953,19 +897,19 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         {
             var plain = new Border
             {
-                CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(8, 3, 8, 4),
+                CornerRadius = Design.Tz.Radius("TzControlRadius"),
+                Padding = new Thickness(Tz.Space.Small, Tz.Space.Tiny, Tz.Space.Small, Tz.Space.XSmall),
                 Background = DetailsTheme.Brush("SubtleFillColorSecondaryBrush"),
-                Child = new TextBlock { Text = genre, Style = DetailsTheme.Style("CaptionTextBlockStyle"), Foreground = DetailsTheme.Brush("TextFillColorSecondaryBrush") },
+                Child = new TextBlock { Text = genre, Style = DetailsTheme.Style("TzCaption"), Foreground = DetailsTheme.Brush("TextFillColorSecondaryBrush") },
             };
             return plain;
         }
         var button = new HyperlinkButton
         {
-            Content = new TextBlock { Text = genre, Style = DetailsTheme.Style("CaptionTextBlockStyle") },
-            Padding = new Thickness(8, 3, 8, 4),
+            Content = new TextBlock { Text = genre, Style = DetailsTheme.Style("TzCaption") },
+            Padding = new Thickness(Tz.Space.Small, Tz.Space.Tiny, Tz.Space.Small, Tz.Space.XSmall),
             MinHeight = 0,
-            CornerRadius = new CornerRadius(4),
+            CornerRadius = Design.Tz.Radius("TzControlRadius"),
             Background = DetailsTheme.Brush("SubtleFillColorSecondaryBrush"),
         };
         ToolTipService.SetToolTip(button, $"Search {browseName} for {genre}");
@@ -974,7 +918,7 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         return button;
     }
 
-    private void BindAbout(Tsuzuki.Core.Engine engine, string description, IReadOnlyList<string> people, bool phoneOnly)
+    private void BindAbout(Tsuzuki.Core.Engine engine, string description, string? rating, IReadOnlyList<string> people, bool missingSource)
     {
         aboutPanel.Children.Clear();
         if (description.Length > 0)
@@ -982,20 +926,32 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
             aboutPanel.Children.Add(Section("Description", new TextBlock
             {
                 Text = description,
-                Style = DetailsTheme.Style("BodyTextBlockStyle"),
+                Style = DetailsTheme.Style("TzBody"),
                 TextWrapping = TextWrapping.Wrap,
                 IsTextSelectionEnabled = true,
             }));
         }
-        var facts = new Grid { ColumnSpacing = 24, RowSpacing = 10 };
-        facts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
+        var genres = Genres(manga!).ToList();
+        if (genres.Count > 0)
+        {
+            var browseSource = BrowseSource();
+            var browseName = browseSource != 0 ? engine.Sources.DisplayName(browseSource) : null;
+            var tags = new WrapPanel { HorizontalSpacing = Tz.Space.Compact, VerticalSpacing = Tz.Space.Compact };
+            foreach (var genre in genres)
+            {
+                tags.Children.Add(Tag(genre, browseSource, browseName));
+            }
+            aboutPanel.Children.Add(Section("Genres", tags));
+        }
+        var facts = new Grid { ColumnSpacing = Tz.Space.Section, RowSpacing = Tz.Space.Small };
+        facts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Tz.Measure.Short) });
         facts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         void Fact(string label, string value)
         {
             var row = facts.RowDefinitions.Count;
             facts.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var key = new TextBlock { Text = label, Style = DetailsTheme.Style("BodyTextBlockStyle"), Foreground = DetailsTheme.Brush("TextFillColorSecondaryBrush") };
-            var text = new TextBlock { Text = value, Style = DetailsTheme.Style("BodyTextBlockStyle"), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+            var key = new TextBlock { Text = label, Style = DetailsTheme.Style("TzBody"), Foreground = DetailsTheme.Brush("TextFillColorSecondaryBrush") };
+            var text = new TextBlock { Text = value, Style = DetailsTheme.Style("TzBody"), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
             Grid.SetRow(key, row);
             Grid.SetRow(text, row);
             Grid.SetColumn(text, 1);
@@ -1014,8 +970,11 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         {
             Fact("People", string.Join(", ", people));
         }
-        Fact("Status", StatusLabel(manga.Status));
-        Fact("Source", manga.Source == LibraryRefresher.MergedSourceId ? "Merged title" : engine.Sources.DisplayName(manga.Source));
+        if (rating is not null)
+        {
+            Fact("Rating", rating);
+        }
+        Fact("Source", manga.Source == LibraryRefresher.MergedSourceId || Tsuzuki.Core.Storage.MergeStoreSwitch.HoldsSources(manga) ? "Merged title" : engine.Sources.DisplayName(manga.Source));
         if (manga.MergedRefs.Count > 0)
         {
             var sources = manga.MergedRefs.Select(r => engine.Sources.DisplayName(r.Source)).Distinct().ToList();
@@ -1025,29 +984,33 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         {
             Fact("Added", Format.Date(manga.DateAdded));
         }
-        var genres = Genres(manga).ToList();
-        if (genres.Count > 0)
-        {
-            Fact("Genres", string.Join(", ", genres));
-        }
         aboutPanel.Children.Add(Section("Information", facts));
-        if (phoneOnly)
+        if (missingSource)
         {
+            var (missingTitle, missingBody) = MissingSource.Describe(engine, manga.Source);
             aboutPanel.Children.Add(new InfoBar
             {
                 IsOpen = true,
                 IsClosable = false,
                 Severity = InfoBarSeverity.Informational,
-                Title = "Reads on your phone",
-                Message = $"{engine.Sources.DisplayName(manga.Source)} isn't available on Windows yet. Your progress still syncs here.",
+                Title = missingTitle,
+                Message = missingBody,
+                ActionButton = MissingSource.CanOffer(manga.Source) ? GetExtension(manga.Source) : null,
             });
         }
     }
 
+    private static Button GetExtension(long sourceId)
+    {
+        var button = new Button { Content = "Get extension" };
+        button.Click += (_, _) => _ = Log.Guard("details-get-extension", () => MissingSource.OfferAsync(sourceId));
+        return button;
+    }
+
     private static StackPanel Section(string title, UIElement content)
     {
-        var panel = new StackPanel { Spacing = 10 };
-        var heading = new TextBlock { Text = title, Style = DetailsTheme.Style("SubtitleTextBlockStyle") };
+        var panel = new StackPanel { Spacing = Tz.Space.Small };
+        var heading = new TextBlock { Text = title, Style = DetailsTheme.Style("TzSubtitle") };
         AutomationProperties.SetHeadingLevel(heading, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2);
         panel.Children.Add(heading);
         panel.Children.Add(content);
@@ -1056,8 +1019,7 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
 
     private void ShowTab(bool about)
     {
-        chaptersPanel.Visibility = about ? Visibility.Collapsed : Visibility.Visible;
-        aboutPanel.Visibility = about ? Visibility.Visible : Visibility.Collapsed;
+        ArrangeSections();
         if (about)
         {
             ClearSelection();
@@ -1073,61 +1035,9 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         {
             return;
         }
-        UseTint(tint);
+        ShowGlow(tint);
     }
 
-    private static TextBlock Caption(string text) =>
-        new() { Text = text, Style = DetailsTheme.Style("CaptionTextBlockStyle"), VerticalAlignment = VerticalAlignment.Center };
-
-    private static Border Pill(UIElement? lead, TextBlock text)
-    {
-        text.Style ??= DetailsTheme.Style("CaptionTextBlockStyle");
-        text.VerticalAlignment = VerticalAlignment.Center;
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        if (lead is not null)
-        {
-            if (lead is FrameworkElement fe)
-            {
-                fe.VerticalAlignment = VerticalAlignment.Center;
-            }
-            panel.Children.Add(lead);
-        }
-        panel.Children.Add(text);
-        return new Border
-        {
-            CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(10, 4, 10, 5),
-            Background = DetailsTheme.Brush("ControlFillColorSecondaryBrush"),
-            BorderBrush = DetailsTheme.Brush("CardStrokeColorDefaultBrush"),
-            BorderThickness = new Thickness(1),
-            Child = panel,
-        };
-    }
-
-    private static Ellipse StatusDot(MangaStatus status) => new()
-    {
-        Width = 8,
-        Height = 8,
-        Fill = DetailsTheme.Brush(status switch
-        {
-            MangaStatus.Ongoing => "SystemFillColorSuccessBrush",
-            MangaStatus.Completed or MangaStatus.PublishingFinished => "AccentFillColorDefaultBrush",
-            MangaStatus.Cancelled => "SystemFillColorCriticalBrush",
-            MangaStatus.OnHiatus => "SystemFillColorCautionBrush",
-            _ => "TextFillColorTertiaryBrush",
-        }),
-    };
-
-    private static string StatusLabel(MangaStatus status) => status switch
-    {
-        MangaStatus.Ongoing => "Ongoing",
-        MangaStatus.Completed => "Completed",
-        MangaStatus.Licensed => "Licensed",
-        MangaStatus.PublishingFinished => "Publishing finished",
-        MangaStatus.Cancelled => "Cancelled",
-        MangaStatus.OnHiatus => "On hiatus",
-        _ => "Status unknown",
-    };
 
     private void BindChapters(bool animate)
     {
@@ -1166,8 +1076,6 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
             ApplyRows(list);
         }
         columnHeader.Visibility = groups.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        chapterPillText.Text = groups.Count == 1 ? "1 chapter" : $"{groups.Count} chapters";
-        chapterPill.Visibility = groups.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdateChapterSub();
         if (chapters.Count > 0)
         {
@@ -1194,7 +1102,8 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
             .Distinct(StringComparer.Ordinal)
             .OrderBy(s => s, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
-        groupFilter.Visibility = names.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        groupCount = names.Count;
+        ShowGroupFilter();
         if (names.SequenceEqual(scanlators))
         {
             return;
@@ -1204,13 +1113,29 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         {
             groupFilterValue = null;
         }
-        groupFilter.Items.Clear();
-        groupFilter.Items.Add("All groups");
-        foreach (var name in names)
+        ShowGroupChoice();
+    }
+
+    private void BuildGroupMenu()
+    {
+        groupMenu.Items.Clear();
+        foreach (var name in scanlators.Prepend(null))
         {
-            groupFilter.Items.Add(name);
+            var item = new RadioMenuFlyoutItem { Text = name ?? "All groups", GroupName = "ChapterGroup", IsChecked = name == groupFilterValue };
+            item.Click += (_, _) =>
+            {
+                groupFilterValue = name;
+                ShowGroupChoice();
+                BindChapters(animate: false);
+            };
+            groupMenu.Items.Add(item);
         }
-        groupFilter.SelectedIndex = groupFilterValue is null ? 0 : names.IndexOf(groupFilterValue) + 1;
+    }
+
+    private void ShowGroupChoice()
+    {
+        groupText.Text = groupFilterValue ?? "All groups";
+        AutomationProperties.SetName(groupFilter, "Scanlation group, " + groupText.Text);
     }
 
     private int GroupSignature(ChapterGroup group)
@@ -1294,14 +1219,14 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         }
         var unread = groups.Count(g => !g.Read);
         var count = groups.Count == 1 ? "1 chapter" : $"{groups.Count} chapters";
-        chapterSub.Text = groups.Count == 0 ? string.Empty : unread == 0 ? count + " · all read" : $"{count} · {unread} unread";
+        chapterSub.Text = groups.Count == 0 ? string.Empty : unread == 0 ? count + ", all read" : $"{count}, {unread} unread";
     }
 
     private void UpdateContinue()
     {
         string label;
         string shortLabel;
-        string glyph = "\uE768";
+        string glyph = Icons.Play;
         if (next is null)
         {
             label = "No chapters";
@@ -1313,19 +1238,18 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         {
             continueButton.IsEnabled = true;
             stickyContinue.IsEnabled = true;
-            var number = next.Number >= 0 ? "Ch. " + Format.ChapterNumber(next.Number) : next.Primary.Name;
+            var number = next.Number >= 0 ? "chapter " + Format.ChapterNumber(next.Number) : next.Primary.Name;
             var anyRead = groups.Any(g => g.LastReadAt > 0 || g.Read);
             if (next.InProgress)
             {
-                var page = Math.Max(next.Primary.LastPageRead, next.Alternates.Select(a => a.LastPageRead).DefaultIfEmpty(0).Max());
-                label = $"Continue {number} · p. {page + 1}";
+                label = $"Continue {number}";
                 shortLabel = "Continue";
             }
             else if (groups.All(g => g.Read))
             {
-                label = "Read again · " + number;
+                label = "Read again from " + number;
                 shortLabel = "Read again";
-                glyph = "\uE72C";
+                glyph = Icons.Refresh;
             }
             else if (anyRead)
             {
@@ -1334,11 +1258,12 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
             }
             else
             {
-                label = "Start reading · " + number;
+                label = "Start at " + number;
                 shortLabel = "Start reading";
             }
         }
-        continueText.Text = label;
+        continueText.Text = shortLabel;
+        ToolTipService.SetToolTip(continueButton, label);
         ((FontIcon)((StackPanel)continueButton.Content).Children[0]).Glyph = glyph;
         AutomationProperties.SetName(continueButton, label);
         stickyContinueText.Text = shortLabel;
@@ -1353,6 +1278,8 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         }
     }
 
+    private FrameworkElement ReaderSource(FrameworkElement fallback) => ContainerTransform.IsShown(coverFrame) ? coverFrame : fallback;
+
     private void ShowChapterMenu(ChapterTableRow row, FrameworkElement anchor)
     {
         if (row.Group is not { } group)
@@ -1362,19 +1289,19 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         var menu = new MenuFlyout();
         var primary = group.Primary;
         var resume = !primary.Read && primary.LastPageRead > 0;
-        var open = new MenuFlyoutItem { Text = resume ? "Continue reading from here" : "Read", Icon = DetailsTheme.Icon("\uE768") };
+        var open = new MenuFlyoutItem { Text = resume ? "Continue reading from here" : "Read", Icon = DetailsTheme.Icon(Icons.Play) };
         open.IsEnabled = primary.Readable && primary.ExternalUrl is null;
-        open.Click += (_, _) => _ = AppNav.OpenReaderAsync(mangaId, primary.ChapterId, primary.Read ? 0 : primary.LastPageRead, row);
+        open.Click += (_, _) => _ = AppNav.OpenReaderAsync(mangaId, primary.ChapterId, primary.Read ? 0 : primary.LastPageRead, ReaderSource(row));
         menu.Items.Add(open);
         menu.Items.Add(new MenuFlyoutSeparator());
-        var toggle = new MenuFlyoutItem { Text = group.Read ? "Mark as unread" : "Mark as read", Icon = DetailsTheme.Icon(group.Read ? "\uE7BA" : "\uE8FB") };
-        toggle.Click += (_, _) => _ = Log.Guard("next-details-mark", () => MarkAsync([group], !group.Read));
+        var toggle = new MenuFlyoutItem { Text = group.Finished ? "Mark as unread" : "Mark as read", Icon = DetailsTheme.Icon(group.Finished ? Icons.Undo2 : Icons.Check) };
+        toggle.Click += (_, _) => _ = Log.Guard("next-details-mark", () => MarkAsync([group], !group.Finished));
         menu.Items.Add(toggle);
         var before = PreviousUnread(group).Count;
-        var previous = new MenuFlyoutItem { Text = before > 0 ? $"Mark previous {before} as read" : "Mark previous as read", Icon = DetailsTheme.Icon("\uE762"), IsEnabled = before > 0 };
+        var previous = new MenuFlyoutItem { Text = before > 0 ? $"Mark previous {before} as read" : "Mark previous as read", Icon = DetailsTheme.Icon(Icons.ListChecks), IsEnabled = before > 0 };
         previous.Click += (_, _) => _ = Log.Guard("next-details-mark-previous", () => MarkPreviousAsync(group));
         menu.Items.Add(previous);
-        var select = new MenuFlyoutItem { Text = selectedKeys.Contains(GroupKey(group)) ? "Deselect" : "Select", Icon = DetailsTheme.Icon("\uE762") };
+        var select = new MenuFlyoutItem { Text = selectedKeys.Contains(GroupKey(group)) ? "Deselect" : "Select", Icon = DetailsTheme.Icon(Icons.ListChecks) };
         select.Click += (_, _) => Select(new ChapterRowClick(row, Toggle: true, Range: false));
         menu.Items.Add(select);
         menu.Items.Add(DownloadActions.ChapterItem(group));
@@ -1383,16 +1310,16 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
             menu.Items.Add(new MenuFlyoutSeparator());
             foreach (var copy in new[] { group.Primary }.Concat(group.Alternates))
             {
-                var item = new MenuFlyoutItem { Text = "Read " + (copy.Scanlator ?? "unknown group") + (copy.Readable ? string.Empty : " (phone)") };
+                var item = new MenuFlyoutItem { Text = "Read " + (copy.Scanlator ?? "unknown group") + (copy.Readable ? string.Empty : " (extension not installed)") };
                 item.IsEnabled = copy.Readable && copy.ExternalUrl is null;
-                item.Click += (_, _) => _ = AppNav.OpenReaderAsync(mangaId, copy.ChapterId, copy.Read ? 0 : copy.LastPageRead, row);
+                item.Click += (_, _) => _ = AppNav.OpenReaderAsync(mangaId, copy.ChapterId, copy.Read ? 0 : copy.LastPageRead, ReaderSource(row));
                 menu.Items.Add(item);
             }
         }
         if (group.Primary.Url.StartsWith("/chapter/", StringComparison.Ordinal))
         {
             menu.Items.Add(new MenuFlyoutSeparator());
-            var web = new MenuFlyoutItem { Text = "Open chapter on MangaDex", Icon = DetailsTheme.Icon("\uE8A7") };
+            var web = new MenuFlyoutItem { Text = "Open chapter on MangaDex", Icon = DetailsTheme.Icon(Icons.ExternalLink) };
             web.Click += (_, _) => _ = Log.Guard("next-details-web", async () => await Launcher.LaunchUriAsync(new Uri("https://mangadex.org" + group.Primary.Url)));
             menu.Items.Add(web);
         }
@@ -1411,7 +1338,7 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
             return;
         }
         var title = targets.Count == 1 ? "Mark previous 1 chapter as read?" : $"Mark previous {targets.Count} chapters as read?";
-        if (!await Dialogs.ConfirmAsync(title, "Everything before this chapter is marked read here and on your phone at the next sync.", "Mark as read"))
+        if (!await Dialogs.ConfirmAsync(title, "Everything before this chapter is marked read.", "Mark as read"))
         {
             return;
         }
@@ -1568,7 +1495,7 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
             unreadOnly.IsChecked = false;
             A11y.NameToggle(unreadOnly, "Unread only");
             groupFilterValue = null;
-            groupFilter.SelectedIndex = 0;
+            ShowGroupChoice();
             BindChapters(animate: false);
         }
         var index = rows.Select(GroupKey).ToList().IndexOf(key);
@@ -1598,7 +1525,7 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         else
         {
             await engine.Library.SetFavoriteAsync(mangaId, true);
-            Toasts.Show("Added to your library", "It will sync to your phone.", Icons.Library);
+            Toasts.Show("Added to your library", glyph: Icons.Library);
         }
         manga = await engine.Library.GetMangaAsync(mangaId) ?? manga;
         BindHeader();
@@ -1621,21 +1548,26 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
     private void ShowOverflow(FrameworkElement anchor)
     {
         var menu = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
-        var allRead = new MenuFlyoutItem { Text = "Mark all as read", Icon = DetailsTheme.Icon("\uE8FB"), IsEnabled = groups.Any(g => !g.Read) };
+        var allRead = new MenuFlyoutItem { Text = "Mark all as read", Icon = DetailsTheme.Icon(Icons.Check), IsEnabled = groups.Any(g => !g.Read) };
         allRead.Click += (_, _) => _ = Log.Guard("next-details-mark", () => MangaActions.MarkAllReadAsync(mangaId));
         menu.Items.Add(allRead);
-        var allUnread = new MenuFlyoutItem { Text = "Mark all as unread", Icon = DetailsTheme.Icon("\uE7BA"), IsEnabled = groups.Any(g => g.Read || g.InProgress) };
+        var allUnread = new MenuFlyoutItem { Text = "Mark all as unread", Icon = DetailsTheme.Icon(Icons.Undo2), IsEnabled = groups.Any(g => g.Read || g.InProgress) };
         allUnread.Click += (_, _) => _ = Log.Guard("next-details-mark", () => MarkAsync(groups, false));
         menu.Items.Add(allUnread);
         menu.Items.Add(new MenuFlyoutSeparator());
-        var refresh = new MenuFlyoutItem { Text = "Refresh from source", Icon = DetailsTheme.Icon("\uE72C"), IsEnabled = !model.Refreshing };
+        var refresh = new MenuFlyoutItem { Text = "Refresh from source", Icon = DetailsTheme.Icon(Icons.Refresh), IsEnabled = !model.Refreshing };
         refresh.Click += (_, _) => _ = Log.Guard("next-details-refresh", () => RefreshAsync(includeDetails: true));
         menu.Items.Add(refresh);
-        menu.Items.Add(DownloadActions.SeriesMenu(groups));
+        if (manga?.Favorite == true)
+        {
+            var categories = new MenuFlyoutItem { Text = "Categories…", Icon = DetailsTheme.Icon(Icons.Tag) };
+            categories.Click += (_, _) => _ = Log.Guard("next-details-categories", () => MangaActions.ShowCategoriesAsync(mangaId, overflowButton));
+            menu.Items.Add(categories);
+        }
         if (groups.Any(g => g.Alternates.Count > 0) && scanlators.Count > 1)
         {
             Services.Settings.PreferredGroups.TryGetValue(mangaId, out var current);
-            var preferred = new MenuFlyoutSubItem { Text = "Preferred group", Icon = DetailsTheme.Icon("\uE716") };
+            var preferred = new MenuFlyoutSubItem { Text = "Preferred group", Icon = DetailsTheme.Icon(Icons.Users) };
             var automatic = new RadioMenuFlyoutItem { Text = "Automatic", GroupName = "preferred-group", IsChecked = current is null };
             automatic.Click += (_, _) => SetPreferredGroup(null);
             preferred.Items.Add(automatic);
@@ -1645,7 +1577,7 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
                 var count = chapters.Count(c => string.Equals(c.Scanlator?.Trim(), name, StringComparison.Ordinal));
                 var item = new RadioMenuFlyoutItem
                 {
-                    Text = $"{name} · {count} {(count == 1 ? "chapter" : "chapters")}",
+                    Text = $"{name}, {count} {(count == 1 ? "chapter" : "chapters")}",
                     GroupName = "preferred-group",
                     IsChecked = string.Equals(current, name, StringComparison.OrdinalIgnoreCase),
                 };
@@ -1654,21 +1586,17 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
             }
             menu.Items.Add(preferred);
         }
-        var tracking = new MenuFlyoutItem { Text = "Tracking…", Icon = new FontIcon { Glyph = "\uE9D2" } };
-        tracking.Click += (_, _) => _ = Log.Guard("next-details-tracking", () => TrackingDialog.ShowAsync(XamlRoot, mangaId, manga?.Title ?? string.Empty,
-            groups.Where(g => g.Read && g.Number > 0).Select(g => g.Number).DefaultIfEmpty(0).Max()));
-        menu.Items.Add(tracking);
-        var merged = manga is { Source: LibraryRefresher.MergedSourceId, MergedRefs.Count: > 0 };
+        var merged = manga is { Source: LibraryRefresher.MergedSourceId, MergedRefs.Count: > 0 } || (manga is not null && Tsuzuki.Core.Storage.MergeStoreSwitch.HoldsSources(manga));
         var merge = new MenuFlyoutItem { Text = merged ? "Merged sources…" : "Merge with another title…", Icon = new FontIcon { Glyph = Icons.Merge, FontFamily = (FontFamily)Application.Current.Resources["TzIconFont"] } };
         merge.Click += (_, _) => _ = Log.Guard("next-details-merge", () => MergeSheet.ShowAsync(mangaId, coverFrame));
         menu.Items.Add(merge);
         if (WebTarget() is { } web)
         {
-            var open = new MenuFlyoutItem { Text = "Open on " + web.Name, Icon = DetailsTheme.Icon("\uE8A7") };
+            var open = new MenuFlyoutItem { Text = "Open on " + web.Name, Icon = DetailsTheme.Icon(Icons.ExternalLink) };
             open.Click += (_, _) => _ = Log.Guard("next-details-web", async () => await Launcher.LaunchUriAsync(web.Url));
             menu.Items.Add(open);
         }
-        var copy = new MenuFlyoutItem { Text = "Copy title", Icon = DetailsTheme.Icon("\uE8C8") };
+        var copy = new MenuFlyoutItem { Text = "Copy title", Icon = DetailsTheme.Icon(Icons.Copy) };
         copy.Click += (_, _) =>
         {
             var package = new DataPackage();
@@ -1680,7 +1608,7 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
         if (manga?.Favorite == true)
         {
             menu.Items.Add(new MenuFlyoutSeparator());
-            var remove = new MenuFlyoutItem { Text = "Remove from library", Icon = DetailsTheme.Icon("\uE74D"), Foreground = DetailsTheme.Brush("SystemFillColorCriticalBrush") };
+            var remove = new MenuFlyoutItem { Text = "Remove from library", Icon = DetailsTheme.Icon(Icons.Trash2), Foreground = DetailsTheme.Brush("SystemFillColorCriticalBrush") };
             remove.Click += (_, _) => _ = Log.Guard("next-details-remove", async () =>
             {
                 if (Services.Engine is not { } engine || manga is null)
@@ -1742,6 +1670,8 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
             return;
         }
         stickyShown = show;
+        // The window's drag area covers this bar and would swallow clicks on its button.
+        App.MainWindow.ReserveTitleBar(show ? Tz.Size.CaptionButtons + stickyContinue.ActualWidth + Tz.Space.Large : 0);
         stickyBar.Visibility = Visibility.Visible;
         stickyBar.IsHitTestVisible = show;
         stickyBar.Opacity = 1;
@@ -1758,6 +1688,12 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
 
     private void OnLoadedWatch(object sender, RoutedEventArgs e)
     {
+        App.MainWindow.Shell.ContentClassChanged += OnContentClass;
+        if (Services.AutoTrack is { } linker)
+        {
+            linker.Bound -= OnAutoBound;
+            linker.Bound += OnAutoBound;
+        }
         if (Services.Engine is not { } engine)
         {
             return;
@@ -1771,12 +1707,41 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
 
     private void OnUnloadedWatch(object sender, RoutedEventArgs e)
     {
+        App.MainWindow.Shell.ContentClassChanged -= OnContentClass;
+        App.MainWindow.ReserveTitleBar(0);
+        if (Services.AutoTrack is { } linker)
+        {
+            linker.Bound -= OnAutoBound;
+        }
         if (Services.Engine is { } engine)
         {
             engine.Downloads.Changed -= OnDownloadsChanged;
         }
         model.Deactivate();
         Ui.ReaderClosed -= OnReaderClosed;
+    }
+
+    private void OnContentClass(object? sender, EventArgs e) => ApplyWidthClass();
+
+    private void OnAutoBound(object? sender, (long MangaId, Tsuzuki.Core.Tracking.ITracker Tracker) bound)
+    {
+        if (bound.MangaId != mangaId)
+        {
+            return;
+        }
+        var trackerId = bound.Tracker.Id;
+        Toasts.Show(
+            "Linked to " + bound.Tracker.Name,
+            manga?.Title,
+            Icons.Check,
+            actionLabel: "Undo",
+            action: lead => _ = Log.Guard("autotrack-undo", async () =>
+            {
+                await Services.AutoTrack!.UndoAsync(mangaId, trackerId);
+                await RefreshTrackingAsync();
+            }),
+            seconds: 6);
+        _ = Log.Guard("autotrack-details-refresh", RefreshTrackingAsync);
     }
 
     private bool downloadsDirty;
@@ -1804,19 +1769,20 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
     private void OnReaderClosed(object? sender, EventArgs e) => model.ReaderClosed();
 
     private HeroParts Parts(bool landsOnCover) => landsOnCover
-        ? new([info], [tabs, chaptersPanel, aboutPanel, ambient, stickyHost, selectionHost])
-        : new([], [header, tabs, chaptersPanel, aboutPanel, ambient, stickyHost, selectionHost]);
+        ? new([info], [toolbar, chaptersPanel, aboutPanel, glow, stickyHost, selectionHost])
+        : new([], [header, toolbar, chaptersPanel, aboutPanel, stickyHost, selectionHost]);
 
     private void ApplyCoverShape()
     {
-        var page = ActualWidth > 1 ? ActualWidth : App.MainWindow.Nav.Host.ActualWidth;
-        var (width, height) = DetailsHeaderLayout.CoverSize(headerStyle, page - 2 * PadX, coverRatio);
-        coverFrame.Width = width;
-        coverFrame.Height = height;
+        var (width, height) = DetailsHeaderLayout.CoverSize(headerStyle, App.MainWindow.Shell.ContentClass, PageWidth() - 2 * PadX, coverRatio);
+        coverFrame.Width = glow.Width = width;
+        coverFrame.Height = glow.Height = height;
+        // The buttons sit a little above the lower edge of the cover.
+        info.MinHeight = headerStyle == DetailsHeaderStyle.Centred ? 0 : Math.Max(0, height - Tz.Space.Large - Tz.Space.Section);
     }
 
     private Rect LandingCover() =>
-        ContainerTransform.ToRect(DetailsHeaderLayout.Cover(headerStyle, ActualWidth, PadX, PadX, BodyTop, coverRatio));
+        ContainerTransform.ToRect(DetailsHeaderLayout.Cover(headerStyle, App.MainWindow.Shell.ContentClass, PageWidth(), PadX, PadX, BodyTop, coverRatio));
 
     public async Task EnterAsync(FrameworkElement? below)
     {

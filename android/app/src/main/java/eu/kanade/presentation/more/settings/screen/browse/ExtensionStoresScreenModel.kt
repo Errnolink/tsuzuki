@@ -3,6 +3,7 @@ package eu.kanade.presentation.more.settings.screen.browse
 import androidx.compose.runtime.Immutable
 import cafe.adriel.voyager.core.model.StateScreenModel
 import cafe.adriel.voyager.core.model.screenModelScope
+import eu.kanade.domain.extension.interactor.RefreshExtensionStores
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import kotlinx.coroutines.flow.collectLatest
@@ -10,10 +11,11 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import mihon.domain.extension.interactor.AddExtensionStore
+import mihon.domain.extension.interactor.ApproveExtensionStore
 import mihon.domain.extension.interactor.GetExtensionStores
 import mihon.domain.extension.interactor.RemoveExtensionStore
-import mihon.domain.extension.interactor.UpdateExtensionStores
 import mihon.domain.extension.model.ExtensionStore
+import mihon.domain.extension.repository.ExtensionStoreKeyChangedException
 import tachiyomi.core.common.util.lang.launchIO
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -21,8 +23,9 @@ import uy.kohesive.injekt.api.get
 class ExtensionStoresScreenModel(
     private val getExtensionStores: GetExtensionStores = Injekt.get(),
     private val addExtensionStore: AddExtensionStore = Injekt.get(),
+    private val approveExtensionStore: ApproveExtensionStore = Injekt.get(),
     private val removeExtensionStore: RemoveExtensionStore = Injekt.get(),
-    private val updateExtensionStores: UpdateExtensionStores = Injekt.get(),
+    private val refreshExtensionStores: RefreshExtensionStores = Injekt.get(),
     private val extensionManager: ExtensionManager = Injekt.get(),
     // KMK -->
     private val sourcePreferences: SourcePreferences = Injekt.get(),
@@ -123,8 +126,63 @@ class ExtensionStoresScreenModel(
 
         if (status is ExtensionStoreScreenState.Success) {
             screenModelScope.launchIO {
-                updateExtensionStores()
+                refreshExtensionStores()
             }
+        }
+    }
+
+    /**
+     * Approves a restored store locally so its signing key becomes trusted and pinned.
+     *
+     * @param store The store as it was shown, so only the key the user saw can be approved.
+     */
+    fun approveRepo(store: ExtensionStore) {
+        if (!store.hasValidSigningKey) {
+            fetchKey(store)
+            return
+        }
+        screenModelScope.launchIO {
+            approveExtensionStore(store.indexUrl, store.signingKey)
+                .onSuccess {
+                    dismissDialog()
+                    extensionManager.findAvailableExtensions(force = true)
+                }
+                .onFailure {
+                    showDialog(
+                        if (it is ExtensionStoreKeyChangedException) {
+                            ExtensionStoreDialog.Approve(
+                                store = it.current,
+                                notice = "The signing key changed while this was open, so nothing was approved. " +
+                                    "Check the new key below.",
+                            )
+                        } else {
+                            ExtensionStoreDialog.Approve(
+                                store = store,
+                                notice = "Couldn't approve this repository: ${it.message ?: "unknown error"}",
+                            )
+                        },
+                    )
+                }
+        }
+    }
+
+    /** Gets the missing key of a pending store, then asks for approval with that key on screen. */
+    private fun fetchKey(store: ExtensionStore) {
+        screenModelScope.launchIO {
+            refreshExtensionStores()
+            // Gone when its address moved: the list shows the store under the new one.
+            val current = getExtensionStores.get().find { it.indexUrl == store.indexUrl } ?: return@launchIO
+            showDialog(
+                ExtensionStoreDialog.Approve(
+                    store = current,
+                    notice = if (current.hasValidSigningKey) {
+                        null
+                    } else {
+                        "Couldn't get a signing key from this repository. Check your connection, " +
+                            "or delete it and add it again."
+                    },
+                ),
+            )
         }
     }
 
@@ -194,6 +252,7 @@ class ExtensionStoresScreenModel(
 
 sealed class ExtensionStoreDialog {
     data class Create(val processing: Boolean = false, val errorMessage: String? = null) : ExtensionStoreDialog()
+    data class Approve(val store: ExtensionStore, val notice: String? = null) : ExtensionStoreDialog()
     data class Delete(val store: ExtensionStore) : ExtensionStoreDialog()
     data class Confirm(
         val url: String,

@@ -22,6 +22,11 @@ class TopBarSearch(
      * the top row shows no magnifier and no field for it.
      */
     val bottomHosted: Boolean = false,
+    /**
+     * The page's own header turns into the field: it covers the way back and the title, its × stands
+     * in a circle beside it, and one of the page's actions opens it (see [MorphingSearchIcon]).
+     */
+    val replacesHeader: Boolean = false,
 ) {
     override fun toString(): String = "TopBarSearch(placeholder=$placeholder)"
 }
@@ -35,11 +40,12 @@ fun rememberTopBarSearch(
     onClose: (() -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
     bottomHosted: Boolean = false,
+    replacesHeader: Boolean = false,
 ): TopBarSearch {
     val state = rememberMorphingSearchState()
-    return TopBarSearch(state, query, onQueryChange, placeholder, onSearch, onClose, trailing, bottomHosted)
+    return TopBarSearch(state, query, onQueryChange, placeholder, onSearch, onClose, trailing, bottomHosted, replacesHeader)
 }
 
 object TsuzukiTopBar {
-    var bodyHeightDp by mutableFloatStateOf(64f)
+    var bodyHeightDp by mutableFloatStateOf(54f)
 }

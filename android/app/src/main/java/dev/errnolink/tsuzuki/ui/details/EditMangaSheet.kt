@@ -236,7 +236,6 @@ fun EditMangaSheet(
                     ).mapIndexed { index, res -> PopUpItem(index, stringResource(res)) },
                     onSelect = { statusIndex = it },
                     modifier = Modifier.fillMaxWidth(),
-                    divider = false,
                 )
             }
         }

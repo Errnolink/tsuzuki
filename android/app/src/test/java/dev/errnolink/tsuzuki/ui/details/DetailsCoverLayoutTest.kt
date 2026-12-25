@@ -20,6 +20,22 @@ class DetailsCoverLayoutTest {
     }
 
     @Test
+    fun `beside the words a cover leaves them a column on every phone`() {
+        for (page in listOf(320, 360, 393, 412, 440)) {
+            val inner = (page - 32).dp
+            for (gap in listOf(12.dp, 20.dp)) for (share in listOf(0.44f, 0.62f)) {
+                val cover = besideCoverWidth(inner, 1f, share, gap)
+                assertTrue(inner - cover - gap >= 112.dp, "$page dp leaves ${inner - cover - gap}")
+            }
+        }
+    }
+
+    @Test
+    fun `large text takes width from the cover`() {
+        assertTrue(besideCoverWidth(380.dp, 1.5f) < besideCoverWidth(380.dp, 1f))
+    }
+
+    @Test
     fun `wide covers use the full width and tall covers the full height`() {
         assertEquals(maxWidth, detailsCoverSize(1.2f, maxWidth, maxHeight).width)
         assertEquals(maxHeight, detailsCoverSize(0.5f, maxWidth, maxHeight).height)

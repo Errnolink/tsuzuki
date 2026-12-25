@@ -187,7 +187,7 @@ fun TsuzukiCheckbox(
                             onCheckedChange(value)
                         },
                         interactionSource = interaction,
-                        indication = null,
+                        indication = hoverIndication(),
                     )
                 } else {
                     Modifier
@@ -256,7 +256,7 @@ fun TsuzukiRadio(
                         enabled = enabled,
                         role = Role.RadioButton,
                         interactionSource = interaction,
-                        indication = null,
+                        indication = hoverIndication(),
                         onClick = {
                             haptics.select()
                             onClick()
@@ -516,7 +516,7 @@ private fun StepperEnd(
             .background(if (fraction > 0f) tonalFill else quietFill)
             .clickable(
                 interactionSource = interaction,
-                indication = null,
+                indication = hoverIndication(),
                 enabled = enabled,
                 role = Role.Button,
                 onClick = { /* the step happens on release in the press effect */ },

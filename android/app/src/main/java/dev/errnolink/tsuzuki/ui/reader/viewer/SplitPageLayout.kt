@@ -21,10 +21,8 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import coil3.request.transformations
 import coil3.size.Precision
 import dev.errnolink.tsuzuki.reader.engine.GlLimits
-import dev.errnolink.tsuzuki.reader.engine.decode.ColorEInk16Bit
 import dev.errnolink.tsuzuki.reader.engine.decode.readerPageSizeLimits
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderPage
 import kotlin.math.roundToInt
@@ -69,11 +67,7 @@ fun SplitPageLayout(
                 .readerPageSizeLimits(GlLimits.maxTextureSize)
                 .precision(Precision.EXACT)
                 .crossfade(true)
-                .apply {
-                    if (config.eInkMode) {
-                        transformations(ColorEInk16Bit())
-                    }
-                }
+                .pageTransformations(pageHalfTransformations(config))
                 .build()
         }
 

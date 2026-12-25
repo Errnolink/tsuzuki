@@ -13,15 +13,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 import dev.errnolink.tsuzuki.designsystem.Check
 import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
+import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
 import dev.errnolink.tsuzuki.designsystem.coverShape
 import tachiyomi.domain.manga.model.MangaCover
-
-/** The in-library check tint on shelf tiles (no colour-role token carries this green today). */
-internal val InLibraryCheckTint = Color(0xFF7EE0A5)
 
 /**
  * One cover tile: the cover box every shelf and search tile shares — clip, aspect ratio, the
@@ -39,17 +38,18 @@ fun CoverTile(
     inLibraryCheck: Boolean = false,
     inLibraryBadge: String? = null,
     hero: Boolean = true,
+    onImage: ((ImageBitmap) -> Unit)? = null,
     overlay: (@Composable BoxScope.() -> Unit)? = null,
 ) {
     Box(modifier.then(if (shape != null) Modifier.clip(shape) else Modifier)) {
-        ShellCover(cover, title, coverModifier, fixedRatio = fixedRatio, hero = hero)
+        ShellCover(cover, title, coverModifier, fixedRatio = fixedRatio, hero = hero, onImage = onImage)
         if (inLibraryCheck) {
             Box(
                 Modifier.align(Alignment.TopEnd).padding(5.dp).size(20.dp).clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.78f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(TsuzukiIcons.Check, null, Modifier.size(12.dp), tint = InLibraryCheckTint)
+                Icon(TsuzukiIcons.Check, null, Modifier.size(12.dp), tint = TsuzukiTheme.colors.success)
             }
         }
         if (inLibraryBadge != null) {

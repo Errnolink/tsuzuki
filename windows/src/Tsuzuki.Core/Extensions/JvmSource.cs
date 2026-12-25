@@ -11,8 +11,9 @@ public sealed class JvmSource : ISource, ISourceImageStreams
     private readonly string package;
     private readonly string baseUrl;
     private readonly MemoStore memos;
+    private readonly SitePace? pace;
 
-    public JvmSource(ExtensionManager manager, string package, long id, string name, string lang, bool supportsLatest, string baseUrl, MemoStore memos)
+    public JvmSource(ExtensionManager manager, string package, long id, string name, string lang, bool supportsLatest, string baseUrl, bool configurable, MemoStore memos, SitePace? pace)
     {
         this.manager = manager;
         this.package = package;
@@ -20,24 +21,68 @@ public sealed class JvmSource : ISource, ISourceImageStreams
         Name = name;
         Lang = lang;
         SupportsLatest = supportsLatest;
+        Configurable = configurable;
         this.baseUrl = baseUrl;
         this.memos = memos;
+        this.pace = pace;
     }
 
     public long Id { get; }
     public string Name { get; }
     public string Lang { get; }
     public bool SupportsLatest { get; }
+    public bool Configurable { get; }
     public string Package => package;
 
-    public Task<IReadOnlyList<FilterSpec>> GetFiltersAsync(CancellationToken ct = default) =>
-        Task.FromResult<IReadOnlyList<FilterSpec>>([]);
+    public async Task<IReadOnlyList<SourceSetting>> GetSettingsAsync(CancellationToken ct = default)
+    {
+        var json = await manager.CallSourceAsync(package, "settings", new JsonObject { ["source"] = Id.ToString() }, ct).ConfigureAwait(false);
+        return [.. (json?.AsArray() ?? []).Select(node => new SourceSetting(
+            Text(node!["key"]),
+            Text(node["label"]),
+            Text(node["summary"]),
+            Text(node["kind"]) switch { "toggle" => SourceSettingKind.Toggle, "multi" => SourceSettingKind.Multi, "text" => SourceSettingKind.Text, _ => SourceSettingKind.Select },
+            [.. node["options"]!.AsArray().Select(o => new FilterOption(Text(o!["label"]), Text(o["value"])))],
+            [.. node["chosen"]!.AsArray().Select(Text)]))];
+    }
+
+    /// <summary>Saves the changed settings, starts the extension afresh so they take effect, and returns the keys it refused.</summary>
+    public async Task<IReadOnlyList<string>> SaveSettingsAsync(IReadOnlyDictionary<string, IReadOnlyList<string>> changed, CancellationToken ct = default)
+    {
+        try
+        {
+            var changes = new JsonObject();
+            foreach (var (key, chosen) in changed)
+            {
+                changes[key] = new JsonArray([.. chosen.Select(v => JsonValue.Create(v))]);
+            }
+            var refused = await manager.CallSourceAsync(package, "configure", new JsonObject { ["source"] = Id.ToString(), ["changes"] = changes }, ct).ConfigureAwait(false);
+            return [.. (refused?.AsArray() ?? []).Select(Text)];
+        }
+        finally
+        {
+            manager.ReloadOnNextCall(package);
+        }
+    }
+
+    public async Task<IReadOnlyList<FilterSpec>> GetFiltersAsync(CancellationToken ct = default) =>
+        ParseFilters(await manager.CallSourceAsync(package, "filters", new JsonObject { ["source"] = Id.ToString() }, ct).ConfigureAwait(false));
+
+    internal static IReadOnlyList<FilterSpec> ParseFilters(JsonNode? json) =>
+        [.. (json?.AsArray() ?? []).Select(node => new FilterSpec(
+            Text(node!["key"]),
+            Text(node["label"]),
+            Text(node["kind"]) switch { "text" => FilterKind.Text, "multi" => FilterKind.Multi, "tri" => FilterKind.TriState, _ => FilterKind.Select },
+            [.. node["options"]!.AsArray().Select(o => new FilterOption(Text(o!["label"]), Text(o["value"])))])
+        {
+            Default = [.. node["chosen"]!.AsArray().Select(Text)],
+        })];
 
     public Task<MangasPage> GetPopularAsync(int page, CancellationToken ct = default) => ListAsync("popular", page, null, ct);
 
     public Task<MangasPage> GetLatestAsync(int page, CancellationToken ct = default) => ListAsync("latest", page, null, ct);
 
-    public Task<MangasPage> SearchAsync(SearchQuery query, int page, CancellationToken ct = default) => ListAsync("search", page, query.Text, ct);
+    public Task<MangasPage> SearchAsync(SearchQuery query, int page, CancellationToken ct = default) => ListAsync("search", page, query, ct);
 
     public async Task<SManga> GetMangaDetailsAsync(string mangaUrl, CancellationToken ct = default)
     {
@@ -75,7 +120,7 @@ public sealed class JvmSource : ISource, ISourceImageStreams
         {
             args["memo"] = memo;
         }
-        var result = await manager.CallSourceAsync(package, "pages", args, ct).ConfigureAwait(false);
+        var result = await CallSiteAsync("pages", 1, args, ct).ConfigureAwait(false);
         var pages = new List<PageRef>();
         foreach (var node in result?.AsArray() ?? [])
         {
@@ -122,14 +167,15 @@ public sealed class JvmSource : ISource, ISourceImageStreams
     public Uri WebUrl(string mangaUrl) =>
         Uri.TryCreate(mangaUrl, UriKind.Absolute, out var absolute) ? absolute : new Uri(new Uri(baseUrl.TrimEnd('/') + "/"), mangaUrl.TrimStart('/'));
 
-    private async Task<MangasPage> ListAsync(string op, int page, string? query, CancellationToken ct)
+    private async Task<MangasPage> ListAsync(string op, int page, SearchQuery? query, CancellationToken ct)
     {
         var args = new JsonObject { ["source"] = Id.ToString(), ["page"] = page };
         if (query is not null)
         {
-            args["query"] = query;
+            args["query"] = query.Text;
+            args["filters"] = new JsonObject(query.Values.Select(v => KeyValuePair.Create<string, JsonNode?>(v.Key, new JsonArray([.. v.Value.Select(x => JsonValue.Create(x))]))));
         }
-        var result = await manager.CallSourceAsync(package, op, args, ct).ConfigureAwait(false);
+        var result = await CallSiteAsync(op, op == "latest" ? 2 : 1, args, ct).ConfigureAwait(false);
         var mangas = new List<SManga>();
         foreach (var node in result?["mangas"]?.AsArray() ?? [])
         {
@@ -146,8 +192,17 @@ public sealed class JvmSource : ISource, ISourceImageStreams
         {
             args["memo"] = memo;
         }
-        var result = await manager.CallSourceAsync(package, "update", args, ct).ConfigureAwait(false);
+        var result = await CallSiteAsync("update", (details ? 2 : 0) + (chapters ? 1 : 0), args, ct).ConfigureAwait(false);
         return result?.AsObject() ?? throw new HttpRequestException("The extension returned nothing.");
+    }
+
+    private async Task<JsonNode?> CallSiteAsync(string op, int requests, JsonObject args, CancellationToken ct)
+    {
+        for (var i = 0; pace is not null && i < requests; i++)
+        {
+            await pace.NextTurn().WaitAsync(ct).ConfigureAwait(false);
+        }
+        return await manager.CallSourceAsync(package, op, args, ct).ConfigureAwait(false);
     }
 
     private SManga ToManga(JsonObject json, bool initialized)
@@ -169,6 +224,8 @@ public sealed class JvmSource : ISource, ISourceImageStreams
             Initialized = initialized,
         };
     }
+
+    private static string Text(JsonNode? node) => node?.GetValue<string>() ?? string.Empty;
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 }

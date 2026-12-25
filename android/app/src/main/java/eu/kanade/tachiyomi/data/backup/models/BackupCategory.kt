@@ -17,6 +17,11 @@ class BackupCategory(
     // KMK -->
     @ProtoNumber(900) var hidden: Boolean = false,
     // KMK <--
+    /**
+     * The name of the category's icon, [Category.TAG_ICON] for the tag. Null only where the writer knows no icons: an
+     * older version, or another app. A number far from those the forks use; they skip it.
+     */
+    @ProtoNumber(7310) var icon: String? = null,
     // SY specific values
     /*@ProtoNumber(600) var mangaOrder: List<Long> = emptyList(),*/
 ) {
@@ -31,8 +36,12 @@ class BackupCategory(
         // KMK -->
         hidden = this@BackupCategory.hidden,
         // KMK <--
+        icon = storedIcon,
         /*mangaOrder = this@BackupCategory.mangaOrder*/
     )
+
+    /** The icon as the database keeps it, where the tag is null. */
+    val storedIcon: String? get() = icon?.takeUnless { it.isBlank() || it == Category.TAG_ICON }
 }
 
 val backupCategoryMapper = { category: Category ->
@@ -47,5 +56,6 @@ val backupCategoryMapper = { category: Category ->
         // KMK -->
         hidden = category.hidden,
         // KMK <--
+        icon = category.icon ?: Category.TAG_ICON,
     )
 }

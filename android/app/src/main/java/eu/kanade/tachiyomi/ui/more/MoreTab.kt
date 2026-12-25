@@ -32,6 +32,10 @@ import eu.kanade.tachiyomi.ui.setting.SettingsScreen
 import eu.kanade.tachiyomi.ui.stats.StatsScreen
 import eu.kanade.tachiyomi.ui.updates.UpdatesTab
 
+import dev.errnolink.tsuzuki.ui.more.TsuzukiBatchAddScreen
+import exh.pref.DelegateSourcePreferences
+import exh.source.ExhPreferences
+
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -88,6 +92,14 @@ data object MoreTab : Tab {
 
             onClickUpdates = { navigator.push(UpdatesTab) },
             onClickHistory = { navigator.push(HistoryTab) },
+            onClickBatchAdd = if (
+                Injekt.get<ExhPreferences>().isHentaiEnabled().get() ||
+                Injekt.get<DelegateSourcePreferences>().delegateSources().get()
+            ) {
+                { navigator.push(TsuzukiBatchAddScreen) }
+            } else {
+                null
+            },
             // SY <--
             // KMK -->
             onClickLibraryUpdateErrors = { navigator.push(LibraryUpdateErrorScreen()) },

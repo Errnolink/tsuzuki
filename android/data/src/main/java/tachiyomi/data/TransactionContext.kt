@@ -47,7 +47,8 @@ internal suspend fun <T> AndroidDatabaseHandler.withTransaction(block: suspend (
         transactionElement.acquire()
         try {
             db.transactionWithResult {
-                runBlocking(transactionContext) {
+                // With the element, or a transaction two levels further in would open its own and wait for this one forever.
+                runBlocking(transactionContext + transactionElement) {
                     block()
                 }
             }

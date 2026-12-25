@@ -47,6 +47,7 @@ import eu.kanade.tachiyomi.util.system.getHtml
 import eu.kanade.tachiyomi.util.system.isDebugBuildType
 import eu.kanade.tachiyomi.util.system.setDefaultSettings
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 
@@ -59,6 +60,13 @@ class WebViewWindow(webContent: WebContent, val navigator: WebViewNavigator) {
     constructor(popupMessage: Message, navigator: WebViewNavigator) : this(WebContent.NavigatorOnly, navigator) {
         this.popupMessage = popupMessage
     }
+}
+
+/** Whether [target] is the source's own host, and not a plain http copy of an https source. */
+internal fun sendsSourceHeaders(source: String, target: String): Boolean {
+    val from = source.toHttpUrlOrNull() ?: return false
+    val to = target.toHttpUrlOrNull() ?: return false
+    return from.host == to.host && (to.isHttps || !from.isHttps)
 }
 
 @Composable
@@ -92,6 +100,7 @@ fun WebViewScreenContent(
     var currentUrl by remember { mutableStateOf(url) }
     var showCloudflareHelp by remember { mutableStateOf(false) }
 
+    val sourceUrl = url
     val webClient = remember {
         object : AccompanistWebViewClient() {
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
@@ -133,10 +142,12 @@ fun WebViewScreenContent(
 
                 // Only open valid web urls
                 if (url.startsWith("http") || url.startsWith("https")) {
-                    if (url != view?.url) {
+                    // KMK --> The headers can hold the source's login cookie, so other sites load without them
+                    if (url != view?.url && sendsSourceHeaders(sourceUrl, url)) {
                         view?.loadUrl(url, headers)
                         return true
                     }
+                    // KMK <--
                 }
 
                 return false

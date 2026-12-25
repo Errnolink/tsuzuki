@@ -77,11 +77,20 @@ class LibraryTopRowLogicTest {
         assertFalse(libraryOptionsAtDefaults(defaults.copy(downloadBadge = true)))
         assertFalse(libraryOptionsAtDefaults(defaults.copy(unreadBadge = false)))
         assertFalse(libraryOptionsAtDefaults(defaults.copy(localBadge = false)))
-        assertFalse(libraryOptionsAtDefaults(defaults.copy(languageBadge = false)))
+        assertFalse(libraryOptionsAtDefaults(defaults.copy(languageBadge = true)))
         assertFalse(libraryOptionsAtDefaults(defaults.copy(useLangIcon = false)))
-        assertFalse(libraryOptionsAtDefaults(defaults.copy(sourceBadge = false)))
+        assertFalse(libraryOptionsAtDefaults(defaults.copy(sourceBadge = true)))
         assertFalse(libraryOptionsAtDefaults(defaults.copy(continueReadingButton = true)))
+        assertFalse(libraryOptionsAtDefaults(defaults.copy(separatePlayButton = true)))
         assertFalse(libraryOptionsAtDefaults(defaults.copy(showHiddenCategories = true)))
+    }
+
+    @Test
+    fun `covers start without source and language`() {
+        val quiet = LibraryMenuOptionsState(languageBadge = false, sourceBadge = false)
+        assertTrue(libraryOptionsAtDefaults(quiet))
+        assertFalse(libraryOptionsAtDefaults(quiet.copy(sourceBadge = true)))
+        assertFalse(libraryOptionsAtDefaults(quiet.copy(languageBadge = true)))
     }
 
     @Test

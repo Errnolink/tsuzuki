@@ -12,6 +12,7 @@ import android.provider.Settings
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.LocalContentColor
@@ -19,24 +20,27 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.ContextCompat
 
-val LocalTsuzukiColors = compositionLocalOf { tsuzukiColors(false) }
+private val LightColors = tsuzukiColors(dark = false)
+private val DarkColors = tsuzukiColors(dark = true)
+
+val LocalTsuzukiColors = compositionLocalOf { LightColors }
 val LocalTsuzukiTypography = staticCompositionLocalOf { TsuzukiTypography() }
 val LocalTsuzukiSpacing = staticCompositionLocalOf { TsuzukiSpacing }
-val LocalTsuzukiCorners = staticCompositionLocalOf { TsuzukiCorners }
 val LocalTsuzukiMotion = staticCompositionLocalOf { TsuzukiMotion(reduced = true) }
 val LocalOpaqueGlass = staticCompositionLocalOf { true }
 val LocalGlassTintStrength = staticCompositionLocalOf { GlassMaterial.DefaultTintStrength }
@@ -76,7 +80,6 @@ object TsuzukiTheme {
     val colors: TsuzukiColors @Composable get() = LocalTsuzukiColors.current
     val typography: TsuzukiTypography @Composable get() = LocalTsuzukiTypography.current
     val spacing: TsuzukiSpacing @Composable get() = LocalTsuzukiSpacing.current
-    val corners: TsuzukiCorners @Composable get() = LocalTsuzukiCorners.current
     val motion: TsuzukiMotion @Composable get() = LocalTsuzukiMotion.current
     val haptics: Haptics @Composable get() = LocalHaptics.current ?: rememberHaptics()
 }
@@ -87,6 +90,7 @@ fun TsuzukiTheme(
     wallpaperColors: Boolean = false,
     reducedTransparency: Boolean = false,
     reducedMotion: Boolean = false,
+    bookEdge: Boolean = LocalBookEdge.current,
     labels: TsuzukiComponentLabels = LocalTsuzukiComponentLabels.current,
     content: @Composable () -> Unit,
 ) {
@@ -105,18 +109,18 @@ fun TsuzukiTheme(
         glassPreferences.registerOnSharedPreferenceChangeListener(listener)
         onDispose { glassPreferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    val colors = (if (wallpaperColors) rememberWallpaperColors(dark) else null)
-        ?: remember(dark) { tsuzukiColors(dark) }
-    val typography = remember { TsuzukiTypography() }
+    val wallpaper = if (wallpaperColors) rememberWallpaperColors(dark) else null
+    val colors = wallpaper ?: if (dark) DarkColors else LightColors
+    val typography = LocalTsuzukiTypography.current
     val motion = remember(reducedMotion, policy) { TsuzukiMotion(reducedMotion || policy.reducedMotion) }
-    val indication = remember(motion) { PressScaleIndication(motion) }
+    val hover = colors.text
+    val indication = remember(motion, hover) { PressScaleIndication(motion, hover = hover) }
     val selectionColors = remember(colors) { TextSelectionColors(colors.accent, colors.accent.copy(alpha = 0.24f)) }
     val haptics = rememberHaptics()
     CompositionLocalProvider(
         LocalTsuzukiColors provides colors,
-        LocalTsuzukiTypography provides typography,
+        LocalWallpaperColours provides (wallpaper != null),
         LocalTsuzukiSpacing provides TsuzukiSpacing,
-        LocalTsuzukiCorners provides TsuzukiCorners,
         LocalTsuzukiMotion provides motion,
         LocalTsuzukiContentColor provides colors.text,
         LocalContentColor provides colors.text,
@@ -124,12 +128,13 @@ fun TsuzukiTheme(
         LocalOpaqueGlass provides (reducedTransparency || glassTintStrength >= 1f || policy.powerSave || policy.highContrast),
         LocalGlassTintStrength provides glassTintStrength.coerceIn(0f, 1f),
         LocalLiquidGlass provides liquidGlass,
+        LocalBookEdge provides bookEdge,
         LocalIndication provides indication,
         LocalTextSelectionColors provides selectionColors,
         LocalHaptics provides haptics,
         LocalIosFling provides remember { IosFlingBehavior() },
         LocalTsuzukiComponentLabels provides labels,
-        content = { MenuLayerHost(content) },
+        content = { FocusRingHost { MenuLayerHost { UnderMenus(content) } } },
     )
 }
 
@@ -141,8 +146,26 @@ fun TsuzukiText(
     color: Color = LocalTsuzukiContentColor.current,
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Ellipsis,
+    autoSize: TextAutoSize? = null,
 ) {
-    BasicText(text, modifier, style.copy(color = color), overflow = overflow, maxLines = maxLines)
+    val shown = remember(text) { withoutMiddleDots(text) }
+    BasicText(shown, modifier, style.forWords(shown).copy(color = color), overflow = overflow, maxLines = maxLines, autoSize = autoSize)
+}
+
+/** Pieces of one line stand apart by room instead of by a dot. */
+fun withoutMiddleDots(text: String): String =
+    if ('·' !in text) text else text.trim().removePrefix("·").removeSuffix("·").trim().replace(" · ", "\u2003")
+
+@Composable
+fun TsuzukiText(
+    text: AnnotatedString,
+    modifier: Modifier = Modifier,
+    style: TextStyle = TsuzukiTheme.typography.body,
+    color: Color = LocalTsuzukiContentColor.current,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Ellipsis,
+) {
+    BasicText(text, modifier, style.forWords(text).copy(color = color), overflow = overflow, maxLines = maxLines)
 }
 
 private data class SystemPolicy(val powerSave: Boolean, val reducedMotion: Boolean, val highContrast: Boolean)

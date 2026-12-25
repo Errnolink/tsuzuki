@@ -99,6 +99,32 @@ class DescriptionMarkdownTest {
     }
 
     @Test
+    fun `the story leaves out the values before the divider`() {
+        assertEquals("After a...", descriptionStory("**Year:** 2018 **Views:** 8.8M --- After a..."))
+        assertEquals("After a fall.", descriptionStory("**Year:** 2018\n**Views:** 8.8M\n\n---\n\nAfter a fall.\n\n---\n**Links:** none").substringBefore(" Links"))
+    }
+
+    @Test
+    fun `the story of a plain or empty description stays as it is`() {
+        assertEquals("Two friends: one road. 3 < 5 --- they go.", descriptionStory("Two friends: one road.\n3 < 5 --- they go."))
+        assertEquals("", descriptionStory(""))
+    }
+
+    @Test
+    fun `a description of values only is still shown`() {
+        assertEquals("Year: 2018 Views: 8.8M", descriptionStory("**Year:** 2018\n**Views:** 8.8M\n---\n"))
+        assertEquals("Year: 2018 Views: 8.8M", descriptionStory("**Year:** 2018 **Views:** 8.8M"))
+    }
+
+    @Test
+    fun `the story has no markers left`() {
+        assertEquals(
+            "Title A quote Read MangaDex & more first second",
+            descriptionStory("# Title\n> A ***quote***<br>Read **[MangaDex](https://mangadex.org)** &amp; <i>more</i>\n- __first__\n2. ~~second~~"),
+        )
+    }
+
+    @Test
     fun `rendered text keeps plain reading order`() {
         val text = descriptionAnnotated(
             parseDescriptionBlocks("**Bold** start\n---\n- bullet"),

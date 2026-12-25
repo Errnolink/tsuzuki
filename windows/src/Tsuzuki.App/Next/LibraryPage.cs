@@ -39,42 +39,36 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
         (MangaStatus.Unknown, "Unknown"),
     ];
 
-    private const double TileSpacing = 16;
-
     private readonly BulkObservableCollection<TileData> source = [];
-    private readonly Dictionary<DependencyObject, CoverTile> tiles = [];
     private readonly Dictionary<DependencyObject, LibraryListRow> rows = [];
     private readonly HashSet<DependencyObject> realized = [];
     private readonly DispatcherQueueTimer searchDebounce;
 
-    private readonly TextBlock summary;
-    private readonly AppBarButton sortButton;
+    private readonly TextBlock pageTitle;
+    private readonly Button sortButton;
     private readonly MenuFlyout sortMenu = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
-    private readonly AppBarButton filterButton;
+    private readonly Button filterButton;
     private readonly MenuFlyout filterMenu = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
-    private readonly AppBarButton viewButton;
-    private readonly AppBarToggleButton selectButton;
-    private readonly AppBarButton refreshButton;
-    private readonly SelectorBar categoryBar;
-    private readonly ScrollViewer categoryScroller;
+    private readonly MenuFlyout moreMenu = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
     private readonly InfoBar refreshBar;
     private readonly ProgressBar refreshProgress;
-    private readonly GridView grid;
+    private readonly LibraryGrid grid;
     private readonly ListView list;
+
+    private readonly Grid header;
     private readonly Grid listPane;
     private readonly Grid listHeader;
     private readonly ProgressRing loadingRing;
     private readonly StackPanel emptyState;
     private readonly TextBlock emptyTitle;
     private readonly TextBlock emptyBody;
-    private readonly StackPanel emptyActions;
+    private readonly ButtonRow emptyActions;
     private readonly Border selectionBar;
     private readonly TextBlock selectionCount;
     private readonly AppBarButton[] selectionCommands;
 
     private IReadOnlyList<LibraryEntry> all = [];
     private IReadOnlyList<CategoryInfo> categories = [];
-    private List<long?> categoryUids = [];
     private string filter = string.Empty;
     private string shape = string.Empty;
     private string appliedFilter = string.Empty;
@@ -83,70 +77,37 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
     private bool shown;
     private bool firstLoad = true;
     private bool loaded;
-    private bool syncingCategories;
     private bool selecting;
     private bool refreshing;
-    private double tileWidth = 168;
 
     public LibraryPage()
     {
-        summary = new TextBlock { Style = LibraryActions.Style("CaptionTextBlockStyle"), Foreground = LibraryActions.Brush("TextFillColorSecondaryBrush"), Margin = new Thickness(0, 4, 0, 0) };
-        var titleStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        titleStack.Children.Add(new TextBlock { Text = "Library", Style = LibraryActions.Style("TitleTextBlockStyle") });
-        titleStack.Children.Add(summary);
+        pageTitle = new TextBlock { Text = "Library", Style = LibraryActions.Style("TzLargeTitle"), TextTrimming = TextTrimming.CharacterEllipsis };
 
-        sortButton = Command("\uE8CB", "Sort");
+        sortButton = ToolButton.Create(Icons.ArrowUpDown, "Sort");
         sortButton.Flyout = sortMenu;
-        filterButton = Command("\uE71C", "Filter");
+        filterButton = ToolButton.Create(Icons.Filter, "Filter");
         filterButton.Flyout = filterMenu;
         filterMenu.Opening += (_, _) => BuildFilterMenu();
-        viewButton = Command("\uE8FD", "List view");
-        viewButton.Click += (_, _) => SetView(Services.Settings.LibraryView == "list" ? "grid" : "list");
-        selectButton = new AppBarToggleButton { Label = "Select", Icon = LibraryActions.Glyph("\uE762") };
-        AutomationProperties.SetName(selectButton, "Select titles");
-        ToolTipService.SetToolTip(selectButton, "Select titles");
-        selectButton.Click += (_, _) => SetSelecting(selectButton.IsChecked == true);
-        refreshButton = Command("\uE72C", "Refresh");
-        AutomationProperties.SetName(refreshButton, "Check for new chapters");
-        ToolTipService.SetToolTip(refreshButton, "Check for new chapters");
-        refreshButton.Click += (_, _) => _ = Log.Guard("next-library-refresh", RefreshFromSourcesAsync);
+        var moreButton = ToolButton.Create(Icons.More, "View and more");
+        moreButton.Flyout = moreMenu;
+        moreMenu.Opening += (_, _) => BuildMoreMenu();
 
-        var commands = new CommandBar
+        // Below the title, so the tools never sit under the window buttons.
+        Tools = new StackPanel
         {
-            DefaultLabelPosition = CommandBarDefaultLabelPosition.Right,
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            OverflowButtonVisibility = CommandBarOverflowButtonVisibility.Auto,
-            VerticalAlignment = VerticalAlignment.Center,
+            Orientation = Orientation.Horizontal,
+            Spacing = Tz.Space.Compact,
             HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 0, -Tz.Space.Small, 0),
+            Children = { sortButton, filterButton, moreButton },
         };
-        commands.PrimaryCommands.Add(sortButton);
-        commands.PrimaryCommands.Add(filterButton);
-        commands.PrimaryCommands.Add(viewButton);
-        commands.PrimaryCommands.Add(selectButton);
-        commands.PrimaryCommands.Add(refreshButton);
+        header = new Grid { RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Auto } } };
+        header.Children.Add(pageTitle);
+        Grid.SetRow(Tools, 1);
+        header.Children.Add(Tools);
 
-        var header = new Grid { Margin = new Thickness(36, 28, 36, 0), ColumnSpacing = 16 };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.ColumnDefinitions.Add(new ColumnDefinition());
-        header.Children.Add(titleStack);
-        Grid.SetColumn(commands, 1);
-        header.Children.Add(commands);
-
-        categoryBar = new SelectorBar();
-        AutomationProperties.SetName(categoryBar, "Categories");
-        categoryBar.SelectionChanged += OnCategoryChanged;
-        categoryScroller = new ScrollViewer
-        {
-            Content = categoryBar,
-            HorizontalScrollMode = ScrollMode.Enabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
-            VerticalScrollMode = ScrollMode.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Margin = new Thickness(24, 12, 36, 0),
-            Visibility = Visibility.Collapsed,
-        };
-
-        refreshProgress = new ProgressBar { IsIndeterminate = true, Margin = new Thickness(0, 0, 0, 12) };
+        refreshProgress = new ProgressBar { IsIndeterminate = true, Margin = new Thickness(0, 0, 0, Tz.Space.Medium) };
         refreshBar = new InfoBar
         {
             Title = "Checking for new chapters",
@@ -154,31 +115,19 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
             IsClosable = false,
             IsOpen = false,
             Content = refreshProgress,
-            Margin = new Thickness(36, 12, 36, 0),
+            Margin = new Thickness(Tz.Space.PageRegular, Tz.Space.Medium, Tz.Space.PageRegular, 0),
         };
 
-        grid = new GridView
-        {
-            SelectionMode = ListViewSelectionMode.None,
-            Padding = new Thickness(36, 16, 36, 96),
-            ItemTemplate = EmptyTemplate(),
-            ItemsPanel = (ItemsPanelTemplate)XamlReader.Load(
-                """<ItemsPanelTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><ItemsWrapGrid Orientation="Horizontal"/></ItemsPanelTemplate>"""),
-            ItemContainerStyle = ContainerStyle(typeof(GridViewItem), new Thickness(0, 0, TileSpacing, 24)),
-            ItemsSource = source,
-        };
-        AutomationProperties.SetName(grid, "Library titles");
-        grid.ContainerContentChanging += OnGridContainerChanging;
+        grid = new LibraryGrid { ItemsSource = source, TileWidthSetting = Services.Settings.TileWidth, Titles = Services.Settings.LibraryTitles };
+        grid.ItemInvoked += (_, args) => OpenDetails(args.Item, args.Cover);
         grid.SelectionChanged += (_, _) => UpdateSelectionBar();
-        grid.SizeChanged += (_, _) => Relayout();
-        grid.Loaded += (_, _) => Relayout();
 
-        listHeader = new Grid { Padding = new Thickness(8, 0, 8, 6), Margin = new Thickness(36, 16, 36, 0) };
+        listHeader = new Grid { Padding = new Thickness(Tz.Space.Small, 0, Tz.Space.Small, Tz.Space.Compact), Margin = new Thickness(Tz.Space.PageRegular, Tz.Space.Large, Tz.Space.PageRegular, 0) };
         LibraryListRow.Columns(listHeader);
         list = new ListView
         {
             SelectionMode = ListViewSelectionMode.None,
-            Padding = new Thickness(36, 0, 36, 96),
+            Padding = new Thickness(Tz.Space.PageRegular, 0, Tz.Space.PageRegular, Tz.Space.ListEnd),
             ItemTemplate = EmptyTemplate(),
             ItemContainerStyle = ContainerStyle(typeof(ListViewItem), new Thickness(0)),
             ItemsSource = source,
@@ -191,35 +140,33 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
         Grid.SetRow(list, 1);
         listPane.Children.Add(list);
 
-        loadingRing = new ProgressRing { IsActive = true, Width = 40, Height = 40, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        loadingRing = new ProgressRing { IsActive = true, Width = Tz.Size.Control, Height = Tz.Size.Control, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(loadingRing, "Loading library");
 
-        emptyTitle = new TextBlock { Style = LibraryActions.Style("SubtitleTextBlockStyle"), HorizontalAlignment = HorizontalAlignment.Center };
-        emptyBody = new TextBlock { Style = LibraryActions.Style("BodyTextBlockStyle"), Foreground = LibraryActions.Brush("TextFillColorSecondaryBrush"), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-        var pair = new Button { Content = "Pair my phone", Style = LibraryActions.Style("AccentButtonStyle") };
-        pair.Click += (_, _) => DevicesPanel.Show();
-        var explore = new Button { Content = "Explore MangaDex" };
+        emptyTitle = new TextBlock { Style = LibraryActions.Style("TzSubtitle"), HorizontalAlignment = HorizontalAlignment.Center };
+        emptyBody = new TextBlock { Style = LibraryActions.Style("TzBody"), Foreground = LibraryActions.Brush("TextFillColorSecondaryBrush"), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        var import = new Button { Content = "Import backup", Style = LibraryActions.Style("TzTonalButton") };
+        import.Click += (_, _) => _ = Log.Guard("library-import", SettingsPage.RestoreAsync);
+        var explore = new Button { Content = "Browse", Style = LibraryActions.Style("TzAccentButton") };
         explore.Click += (_, _) => _ = App.MainWindow.NavigateRootAsync("browse");
-        emptyActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
-        emptyActions.Children.Add(pair);
-        emptyActions.Children.Add(explore);
-        emptyState = new StackPanel { Spacing = 8, MaxWidth = 420, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
-        emptyState.Children.Add(new FontIcon { Glyph = "\uE8F1", FontFamily = LibraryActions.Symbols, FontSize = 48, Foreground = LibraryActions.Brush("TextFillColorTertiaryBrush"), Margin = new Thickness(0, 0, 0, 8) });
+        emptyActions = new ButtonRow(explore, import) { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, Tz.Space.Small, 0, 0) };
+        emptyState = new StackPanel { Spacing = Tz.Space.Small, MaxWidth = Tz.Measure.Message, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+        emptyState.Children.Add(new FontIcon { Glyph = Icons.Library, FontFamily = LibraryActions.Symbols, FontSize = Tz.Icon.Empty, Foreground = LibraryActions.Brush("TextFillColorTertiaryBrush"), Margin = new Thickness(0, 0, 0, Tz.Space.Small) });
         emptyState.Children.Add(emptyTitle);
         emptyState.Children.Add(emptyBody);
         emptyState.Children.Add(emptyActions);
 
-        selectionCount = new TextBlock { Style = LibraryActions.Style("BodyStrongTextBlockStyle"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 8, 0), MinWidth = 96 };
+        selectionCount = new TextBlock { Style = LibraryActions.Style("TzBodyStrong"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Tz.Space.Large, 0, Tz.Space.Small, 0), MinWidth = Tz.Measure.Tiny };
         AutomationProperties.SetLiveSetting(selectionCount, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
-        var markRead = Command("\uE8FB", "Mark read");
+        var markRead = Command(Icons.Check, "Mark read");
         markRead.Click += (_, _) => _ = Log.Guard("next-library-bulk", () => SetSelectedReadAsync(true));
-        var markUnread = Command("\uE7B3", "Mark unread");
+        var markUnread = Command(Icons.Undo2, "Mark unread");
         markUnread.Click += (_, _) => _ = Log.Guard("next-library-bulk", () => SetSelectedReadAsync(false));
-        var setCategories = Command("\uE8EC", "Set categories");
+        var setCategories = Command(Icons.Tag, "Set categories");
         setCategories.Click += (_, _) => _ = Log.Guard("next-library-bulk", () => ShowBulkCategoriesAsync(setCategories));
-        var remove = Command("\uE74D", "Remove");
+        var remove = Command(Icons.Trash2, "Remove");
         remove.Click += (_, _) => _ = Log.Guard("next-library-bulk", RemoveSelectedAsync);
-        var cancel = Command("\uE711", "Cancel");
+        var cancel = Command(Icons.Close, "Cancel");
         cancel.Click += (_, _) => SetSelecting(false);
         selectionCommands = [markRead, markUnread, setCategories, remove];
         var bulk = new CommandBar
@@ -240,14 +187,14 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
         selectionBar = new Border
         {
             Child = bulkRow,
-            Background = LibraryActions.Brush("SolidBackgroundFillColorBaseBrush"),
+            Background = Tz.Floating,
             BorderBrush = LibraryActions.Brush("CardStrokeColorDefaultBrush"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(4),
+            BorderThickness = new Thickness(Tz.Space.Hairline),
+            CornerRadius = Design.Tz.Radius("TzFloatingRadius"),
+            Padding = new Thickness(Tz.Space.XSmall),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 0, 24),
+            Margin = new Thickness(0, 0, 0, Tz.Space.Section),
             Shadow = new ThemeShadow(),
             Translation = new System.Numerics.Vector3(0, 0, 32),
             Visibility = Visibility.Collapsed,
@@ -267,16 +214,13 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
             {
                 new RowDefinition { Height = GridLength.Auto },
                 new RowDefinition { Height = GridLength.Auto },
-                new RowDefinition { Height = GridLength.Auto },
                 new RowDefinition(),
             },
         };
         root.Children.Add(header);
-        Grid.SetRow(categoryScroller, 1);
-        root.Children.Add(categoryScroller);
-        Grid.SetRow(refreshBar, 2);
+        Grid.SetRow(refreshBar, 1);
         root.Children.Add(refreshBar);
-        Grid.SetRow(content, 3);
+        Grid.SetRow(content, 2);
         root.Children.Add(content);
         Content = root;
 
@@ -286,7 +230,7 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
         UpdateFilterLabel();
         KeyDown += OnKeyDown;
 
-        AppHost.TilesResized += (_, _) => { tileWidth = 0; Relayout(); };
+        AppHost.TilesResized += (_, _) => grid.TileWidthSetting = Services.Settings.TileWidth;
         searchDebounce = DispatcherQueue.CreateTimer();
         searchDebounce.Interval = TimeSpan.FromMilliseconds(150);
         searchDebounce.IsRepeating = false;
@@ -301,6 +245,9 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
         EnsureModel();
         AppHost.EngineReady += OnEngineReady;
         Ui.ReaderClosed += (_, _) => model?.ReaderClosed();
+        App.MainWindow.Shell.ContentClassChanged += (_, _) => ApplyWidthClass();
+        Loaded += (_, _) => ApplyWidthClass();
+        ApplyWidthClass();
         filter = App.MainWindow.SearchText.Trim();
         App.MainWindow.SearchChanged += (_, text) =>
         {
@@ -308,6 +255,26 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
             searchDebounce.Stop();
             searchDebounce.Start();
         };
+    }
+
+    internal StackPanel Tools { get; }
+
+    private void ApplyWidthClass()
+    {
+        var pad = Tz.Space.Page(App.MainWindow.Shell.ContentClass);
+        header.Margin = new Thickness(pad, Tz.Space.PageTop, pad, Tz.Space.Compact);
+        refreshBar.Margin = new Thickness(pad, Tz.Space.XSmall, pad, Tz.Space.XSmall);
+        listHeader.Margin = new Thickness(pad, 0, pad, 0);
+        list.Padding = new Thickness(pad, 0, pad, Tz.Space.ListEnd);
+        if (listHeader.ColumnDefinitions.Count > 0)
+        {
+            LibraryListRow.Fit(listHeader);
+        }
+        foreach (var row in rows.Values)
+        {
+            row.Fit();
+        }
+        grid.SetSidePadding(pad);
     }
 
     public void OnShown()
@@ -354,11 +321,18 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
         var listMode = Services.Settings.LibraryView == "list";
         foreach (var container in realized)
         {
-            if (listMode && rows.TryGetValue(container, out var row) && row.Data?.MangaId == mangaId)
+            if (rows.TryGetValue(container, out var row) && row.Data?.MangaId == mangaId)
             {
                 yield return row.CoverElement;
             }
-            if (!listMode && tiles.TryGetValue(container, out var tile) && tile.Data?.MangaId == mangaId)
+        }
+        if (listMode)
+        {
+            yield break;
+        }
+        foreach (var (tile, _) in grid.RealizedTiles())
+        {
+            if (tile.Data?.MangaId == mangaId)
             {
                 yield return tile.CoverElement;
             }
@@ -371,97 +345,39 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
         model?.Invalidate();
     }
 
-    private void UpdateSummary()
-    {
-        var unread = all.Sum(e => (long)e.UnreadCount);
-        summary.Text = all.Count == 0 ? string.Empty : $"{all.Count:N0} {(all.Count == 1 ? "title" : "titles")} · {unread:N0} unread";
-    }
-
     private void BuildCategories()
     {
-        if (categories.Count == 0)
-        {
-            categoryScroller.Visibility = Visibility.Collapsed;
-            categoryUids = [];
-            categoryBar.Items.Clear();
-            if (Services.Settings.LibraryCategory is not null)
-            {
-                Services.Settings.LibraryCategory = null;
-                Services.Settings.Save();
-            }
-            return;
-        }
-        categoryScroller.Visibility = Visibility.Visible;
+        var uncategorized = all.Any(e => e.CategoryUids.Count == 0);
+        App.MainWindow.Shell.Pane.SetCategories(categories, uncategorized);
         var selected = Services.Settings.LibraryCategory;
-        if (selected is { } s && s != 0 && categories.All(c => c.Uid != s))
+        if (selected is long uid && (uid == 0 ? !uncategorized || categories.Count == 0 : categories.All(c => c.Uid != uid)))
         {
-            selected = null;
             Services.Settings.LibraryCategory = null;
             Services.Settings.Save();
         }
-        List<(long? Uid, string Name, int Count)> specs = [(null, "All", all.Count)];
-        foreach (var category in categories.OrderBy(c => c.Order))
+        UpdateCategoryTitle();
+    }
+
+    private void UpdateCategoryTitle()
+    {
+        pageTitle.Text = Services.Settings.LibraryCategory switch
         {
-            specs.Add((category.Uid, category.Name, all.Count(e => e.CategoryUids.Contains(category.Uid))));
-        }
-        var uncategorized = all.Count(e => e.CategoryUids.Count == 0);
-        if (uncategorized > 0)
+            null => categories.Count == 0 ? "Library" : "All",
+            0 => "Uncategorized",
+            var uid => categories.FirstOrDefault(c => c.Uid == uid)?.Name ?? "Library",
+        };
+        ToolTipService.SetToolTip(pageTitle, pageTitle.Text);
+        // This page also refreshes in the background, while another one is open.
+        if (App.MainWindow.Nav.CurrentRoot == "library")
         {
-            specs.Add((0, "Uncategorized", uncategorized));
-        }
-        if (selected == 0 && uncategorized == 0)
-        {
-            selected = null;
-        }
-        syncingCategories = true;
-        try
-        {
-            if (!specs.Select(x => x.Uid).SequenceEqual(categoryUids))
-            {
-                categoryBar.Items.Clear();
-                categoryUids = specs.Select(x => x.Uid).ToList();
-                foreach (var _ in specs)
-                {
-                    var name = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
-                    var count = new TextBlock { Style = LibraryActions.Style("CaptionTextBlockStyle"), Foreground = LibraryActions.Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
-                    var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(4, 0, 10, 0) };
-                    panel.Children.Add(name);
-                    panel.Children.Add(count);
-                    categoryBar.Items.Add(new SelectorBarItem { Child = panel });
-                }
-            }
-            for (var i = 0; i < specs.Count; i++)
-            {
-                var (_, name, count) = specs[i];
-                var item = categoryBar.Items[i];
-                var panel = (StackPanel)item.Child;
-                ((TextBlock)panel.Children[0]).Text = name;
-                ((TextBlock)panel.Children[1]).Text = count.ToString("N0");
-                AutomationProperties.SetName(item, $"{name}, {count:N0} {(count == 1 ? "title" : "titles")}");
-            }
-            var index = categoryUids.IndexOf(selected);
-            categoryBar.SelectedItem = categoryBar.Items[Math.Max(index, 0)];
-        }
-        finally
-        {
-            syncingCategories = false;
+            App.MainWindow.Shell.Pane.Select("library");
         }
     }
 
-    private void OnCategoryChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    internal Task SelectCategoryAsync()
     {
-        if (syncingCategories || sender.SelectedItem is not { } item)
-        {
-            return;
-        }
-        var index = sender.Items.IndexOf(item);
-        if (index < 0 || index >= categoryUids.Count || categoryUids[index] == Services.Settings.LibraryCategory)
-        {
-            return;
-        }
-        Services.Settings.LibraryCategory = categoryUids[index];
-        Services.Settings.Save();
-        _ = Log.Guard("next-library", () => ApplyFilterAsync(animate: true));
+        UpdateCategoryTitle();
+        return ApplyFilterAsync(animate: true);
     }
 
     private void BuildSortMenu()
@@ -497,24 +413,24 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
             FrameworkElement cell;
             if (sort is null)
             {
-                cell = new TextBlock { Text = label, Style = LibraryActions.Style("CaptionTextBlockStyle"), Foreground = LibraryActions.Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
+                cell = new TextBlock { Text = label, Style = LibraryActions.Style("TzCaption"), Foreground = LibraryActions.Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
             }
             else
             {
                 var active = Services.Settings.LibrarySort == sort;
-                var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-                panel.Children.Add(new TextBlock { Text = label, Style = LibraryActions.Style("CaptionTextBlockStyle"), Foreground = LibraryActions.Brush(active ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush") });
+                var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tz.Space.Compact };
+                panel.Children.Add(new TextBlock { Text = label, Style = LibraryActions.Style("TzCaption"), Foreground = LibraryActions.Brush(active ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush") });
                 if (active)
                 {
-                    panel.Children.Add(new FontIcon { Glyph = sort == "title" ? "\uE70E" : "\uE70D", FontFamily = LibraryActions.Symbols, FontSize = 10 });
+                    panel.Children.Add(new FontIcon { Glyph = sort == "title" ? Icons.ChevronUp : Icons.ChevronDown, FontFamily = LibraryActions.Symbols, FontSize = Tz.Icon.Tiny });
                 }
                 var button = new Button
                 {
                     Content = panel,
                     Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                     BorderThickness = new Thickness(0),
-                    Padding = new Thickness(4, 2, 4, 2),
-                    Margin = new Thickness(-4, 0, 0, 0),
+                    Padding = new Thickness(Tz.Space.XSmall, Tz.Space.Tiny, Tz.Space.XSmall, Tz.Space.Tiny),
+                    Margin = new Thickness(-Tz.Space.XSmall, 0, 0, 0),
                 };
                 AutomationProperties.SetName(button, active ? $"{label}, sorted" : $"Sort by {label}");
                 button.Click += (_, _) => SetSort(sort);
@@ -523,12 +439,34 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
             Grid.SetColumn(cell, i + 1);
             listHeader.Children.Add(cell);
         }
+        LibraryListRow.Fit(listHeader);
     }
 
-    private void SetView(string view)
+    private void BuildMoreMenu()
+    {
+        moreMenu.Items.Clear();
+        var listMode = Services.Settings.LibraryView == "list";
+        foreach (var (label, view, titles) in new[] { ("Covers only", "grid", false), ("Covers with titles", "grid", true), ("List", "list", grid.Titles) })
+        {
+            var item = new RadioMenuFlyoutItem { Text = label, GroupName = "LibraryView", IsChecked = view == "list" ? listMode : !listMode && grid.Titles == titles };
+            item.Click += (_, _) => SetView(view, titles);
+            moreMenu.Items.Add(item);
+        }
+        moreMenu.Items.Add(new MenuFlyoutSeparator());
+        var select = new ToggleMenuFlyoutItem { Text = "Select titles", IsChecked = selecting };
+        select.Click += (_, _) => SetSelecting(!selecting);
+        moreMenu.Items.Add(select);
+        var refresh = new MenuFlyoutItem { Text = "Check for new chapters", IsEnabled = !refreshing };
+        refresh.Click += (_, _) => _ = Log.Guard("next-library-refresh", RefreshFromSourcesAsync);
+        moreMenu.Items.Add(refresh);
+    }
+
+    internal void SetView(string view, bool titles)
     {
         Services.Settings.LibraryView = view;
+        Services.Settings.LibraryTitles = titles;
         Services.Settings.Save();
+        grid.Titles = titles;
         ApplyView();
         if (source.Count > 0)
         {
@@ -541,13 +479,16 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
         var listMode = Services.Settings.LibraryView == "list";
         grid.Visibility = listMode ? Visibility.Collapsed : Visibility.Visible;
         listPane.Visibility = listMode ? Visibility.Visible : Visibility.Collapsed;
-        viewButton.Label = listMode ? "Grid view" : "List view";
-        viewButton.Icon = LibraryActions.Glyph(listMode ? "\uF0E2" : "\uE8FD");
-        AutomationProperties.SetName(viewButton, listMode ? "Show as grid" : "Show as list");
-        ToolTipService.SetToolTip(viewButton, listMode ? "Show as grid" : "Show as list");
         if (selecting)
         {
-            (listMode ? (ListViewBase)grid : list).SelectedItems.Clear();
+            if (listMode)
+            {
+                list.SelectedItems.Clear();
+            }
+            else
+            {
+                grid.ClearSelection();
+            }
             ApplySelectionMode();
         }
     }
@@ -574,9 +515,9 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
     private void UpdateFilterLabel()
     {
         var active = FilterTokens.Count;
-        filterButton.Label = active == 0 ? "Filter" : $"Filter ({active})";
+        filterButton.Foreground = LibraryActions.Brush(active == 0 ? "TzTextSecondary" : "TzAccent");
         AutomationProperties.SetName(filterButton, active == 0 ? "Filter" : $"Filter, {active} active");
-        ToolTipService.SetToolTip(filterButton, "Filter titles");
+        ToolTipService.SetToolTip(filterButton, active == 0 ? "Filter titles" : $"Filter titles, {active} active");
     }
 
     private void BuildFilterMenu()
@@ -630,7 +571,7 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
         if (tokens.Count > 0)
         {
             filterMenu.Items.Add(new MenuFlyoutSeparator());
-            var clear = new MenuFlyoutItem { Text = "Clear filters", Icon = LibraryActions.Glyph("\uE894") };
+            var clear = new MenuFlyoutItem { Text = "Clear filters", Icon = LibraryActions.Glyph(Icons.Close) };
             clear.Click += (_, _) =>
             {
                 Services.Settings.LibraryFilter = string.Empty;
@@ -684,7 +625,6 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
         if (change.Kind is Tsuzuki.Presentation.LibraryViewChangeKind.Loaded or Tsuzuki.Presentation.LibraryViewChangeKind.Updated)
         {
             BuildCategories();
-            UpdateSummary();
         }
         if (loaded)
         {
@@ -716,7 +656,7 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
         listHeader.Visibility = items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         emptyTitle.Text = empty ? "Your library is empty" : "Nothing here";
         emptyBody.Text = empty
-            ? "Pair your phone to bring your library over, or find something new on MangaDex."
+            ? "Find something to read, or bring your library in from a backup."
             : text.Length > 0 ? $"No titles match “{text}”." : tokens.Count > 0 ? "No titles match these filters." : "No titles in this category yet.";
         emptyActions.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
         UpdateSelectionBar();
@@ -731,14 +671,14 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
         var (read, total) = LibraryActions.Progress(e);
         var caption = total == 0 ? "No chapters yet"
             : read == 0 ? $"{total:N0} chapters"
-            : e.UnreadCount == 0 ? $"Caught up · {total:N0} ch."
+            : e.UnreadCount == 0 ? $"Caught up, {total:N0} ch."
             : $"Ch. {read:N0} of {total:N0}";
-        return new TileData(e.MangaId, e.Title, e.ThumbnailUrl, caption, e.UnreadCount, !e.Readable, e.IsMerged, Tag: e, InLibrary: true, Source: e.Source);
+        return new TileData(e.MangaId, e.Title, e.ThumbnailUrl, caption, e.UnreadCount, !e.Readable, e.IsMerged, Tag: e, InLibrary: true, Source: e.Source) { CoverSource = e.CoverSource };
     }
 
     private static bool SameTile(TileData a, TileData b) =>
         a.MangaId == b.MangaId && a.Title == b.Title && a.Caption == b.Caption && a.Badge == b.Badge
-        && a.ThumbnailUrl == b.ThumbnailUrl && a.PhoneOnly == b.PhoneOnly && a.Merged == b.Merged && Equals(a.Tag, b.Tag);
+        && a.ThumbnailUrl == b.ThumbnailUrl && a.SourceMissing == b.SourceMissing && a.Merged == b.Merged && Equals(a.Tag, b.Tag);
 
     private static void SyncIncremental(BulkObservableCollection<TileData> current, IReadOnlyList<TileData> targets)
     {
@@ -808,42 +748,27 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
         Ui.Enqueue(DispatcherQueue, DispatcherQueuePriority.Low, () =>
         {
             var listMode = Services.Settings.LibraryView == "list";
-            ListViewBase view = listMode ? list : grid;
-            var visible = realized
-                .Where(c => listMode ? rows.ContainsKey(c) : tiles.ContainsKey(c))
-                .Select(c => (Element: listMode ? (UIElement)rows[c] : tiles[c], Index: view.IndexFromContainer(c)))
-                .Where(x => x.Index >= 0)
-                .OrderBy(x => x.Index)
-                .Take(take)
-                .Select(x => x.Element)
-                .ToList();
+            List<UIElement> visible;
+            if (listMode)
+            {
+                visible = realized.Where(rows.ContainsKey)
+                    .Select(c => (Element: (UIElement)rows[c], Index: list.IndexFromContainer(c)))
+                    .Where(x => x.Index >= 0)
+                    .OrderBy(x => x.Index)
+                    .Take(take)
+                    .Select(x => x.Element)
+                    .ToList();
+            }
+            else
+            {
+                visible = grid.RealizedTilesInVisualOrder()
+                    .Where(x => x.Index >= 0)
+                    .Take(take)
+                    .Select(x => (UIElement)x.Tile)
+                    .ToList();
+            }
             _ = Motion.Stagger(visible, TimeSpan.FromMilliseconds(18), rise: 12);
         }, "next-library-stagger");
-    }
-
-    private void OnGridContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
-    {
-        if (args.ItemContainer is not { } container || container.ContentTemplateRoot is not Grid host)
-        {
-            return;
-        }
-        if (!tiles.TryGetValue(container, out var tile))
-        {
-            tile = new CoverTile();
-            tile.Clicked += (_, t) => OpenDetails(t.Data, t.CoverElement);
-            host.Children.Add(tile);
-            tiles[container] = tile;
-        }
-        args.Handled = true;
-        if (args.InRecycleQueue)
-        {
-            realized.Remove(container);
-            return;
-        }
-        tile.Data = (TileData)args.Item;
-        tile.SelectionActive = selecting;
-        container.IsTabStop = selecting;
-        realized.Add(container);
     }
 
     private void OnListContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
@@ -883,11 +808,9 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
     {
         if (selecting == on)
         {
-            selectButton.IsChecked = on;
             return;
         }
         selecting = on;
-        selectButton.IsChecked = on;
         ApplySelectionMode();
         UpdateSelectionBar();
         if (on)
@@ -906,24 +829,20 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
 
     private void ApplySelectionMode()
     {
-        var mode = selecting ? ListViewSelectionMode.Multiple : ListViewSelectionMode.None;
         var listMode = Services.Settings.LibraryView == "list";
-        grid.SelectionMode = selecting && !listMode ? mode : ListViewSelectionMode.None;
-        list.SelectionMode = selecting && listMode ? mode : ListViewSelectionMode.None;
-        foreach (var (container, tile) in tiles)
+        grid.SelectionActive = selecting && !listMode;
+        list.SelectionMode = selecting && listMode ? ListViewSelectionMode.Multiple : ListViewSelectionMode.None;
+        foreach (var container in rows.Keys)
         {
-            tile.SelectionActive = selecting;
-            ((Control)container).IsTabStop = selecting;
-        }
-        foreach (var (container, row) in rows)
-        {
-            row.SelectionActive = selecting;
+            rows[container].SelectionActive = selecting;
             ((Control)container).IsTabStop = selecting;
         }
     }
 
     private List<TileData> Selected =>
-        (Services.Settings.LibraryView == "list" ? list.SelectedItems : grid.SelectedItems).OfType<TileData>().ToList();
+        Services.Settings.LibraryView == "list"
+            ? list.SelectedItems.OfType<TileData>().ToList()
+            : grid.SelectedItems is { Count: > 0 } selected ? [.. selected] : [];
 
     private void UpdateSelectionBar()
     {
@@ -996,7 +915,7 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
         {
             menu.Items.Add(new MenuFlyoutSeparator());
         }
-        var create = new MenuFlyoutItem { Text = "New category…", Icon = LibraryActions.Glyph("\uE710") };
+        var create = new MenuFlyoutItem { Text = "New category…", Icon = LibraryActions.Glyph(Icons.Plus) };
         create.Click += (_, _) => _ = Log.Guard("next-library-categories", async () =>
         {
             var name = await Dialogs.PromptAsync("New category", "Name", "Create");
@@ -1017,7 +936,7 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
             return;
         }
         var title = selected.Count == 1 ? selected[0].Title : $"{selected.Count:N0} titles";
-        if (!await Dialogs.ConfirmDestructiveAsync($"Remove {title} from library?", "Your reading progress is kept. Your phone drops them from its library at the next sync.", "Remove", "Keep"))
+        if (!await Dialogs.ConfirmDestructiveAsync($"Remove {title} from library?", "Your reading progress is kept." + (AppHost.PhonePaired ? " Your phone drops them from its library at the next sync." : string.Empty), "Remove", "Keep"))
         {
             return;
         }
@@ -1033,12 +952,11 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
 
     private async Task RefreshFromSourcesAsync()
     {
-        if (Services.Engine is not { } engine || refreshing)
+        if (Services.Engine is null || refreshing)
         {
             return;
         }
         refreshing = true;
-        refreshButton.IsEnabled = false;
         refreshProgress.IsIndeterminate = true;
         refreshBar.Message = string.Empty;
         refreshBar.IsOpen = true;
@@ -1054,48 +972,13 @@ public sealed partial class LibraryPage : TzPage, ITzPage, ICoverHost
         });
         try
         {
-            var result = await engine.Refresher.RefreshLibraryAsync(progress);
-            Toasts.Show(result.NewChapters > 0 ? $"{result.NewChapters:N0} new chapters" : "You're up to date",
-                result.Failed > 0 ? $"{result.Failed:N0} titles could not be checked" : null, Icons.Sparkles);
+            await LibraryUpdater.CheckNowAsync(progress);
         }
         finally
         {
             refreshing = false;
-            refreshButton.IsEnabled = true;
             refreshBar.IsOpen = false;
         }
-    }
-
-    private void Relayout()
-    {
-        if (!EnsureTileMetrics())
-        {
-            Ui.Enqueue(DispatcherQueue, DispatcherQueuePriority.Low, () => EnsureTileMetrics());
-        }
-    }
-
-    private bool EnsureTileMetrics()
-    {
-        var panel = grid.ItemsPanelRoot as ItemsWrapGrid ?? ItemsTree.FindDescendant<ItemsWrapGrid>(grid);
-        if (panel is null)
-        {
-            return false;
-        }
-        var available = grid.ActualWidth - grid.Padding.Left - grid.Padding.Right;
-        if (available <= 0 || double.IsNaN(available))
-        {
-            return false;
-        }
-        var columns = Math.Max(2, (int)Math.Floor((available + TileSpacing) / (Services.Settings.TileWidth + TileSpacing)));
-        var width = Math.Floor((available - 1) / columns) - TileSpacing;
-        if (Math.Abs(width - tileWidth) < 0.5 && !double.IsNaN(panel.ItemWidth))
-        {
-            return true;
-        }
-        tileWidth = width;
-        panel.ItemWidth = width + TileSpacing;
-        panel.ItemHeight = width * 1.5 + 62 + 24;
-        return true;
     }
 
     private static AppBarButton Command(string glyph, string label)

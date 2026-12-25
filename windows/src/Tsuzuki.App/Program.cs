@@ -38,8 +38,13 @@ public static partial class Program
     [STAThread]
     private static void Main(string[] args)
     {
+#if TSUZUKI_DEV
         DevHarness.Parse(args);
-        VelopackApp.Build().Run();
+#endif
+        if (!Tsuzuki.Core.DevBuild.Active)
+        {
+            VelopackApp.Build().OnBeforeUninstallFastCallback(_ => AppLinks.Release()).Run();
+        }
         WinRT.ComWrappersSupport.InitializeComWrappers();
         if (RedirectedToRunningInstance())
         {
@@ -59,7 +64,15 @@ public static partial class Program
         if (main.IsCurrent)
         {
             instance = main;
-            main.Activated += (_, _) => App.MainWindow?.DispatcherQueue.TryEnqueue(() => App.MainWindow.BringToFront());
+            main.Activated += (_, activation) =>
+            {
+                var link = AppLinks.In(activation);
+                App.MainWindow?.DispatcherQueue.TryEnqueue(() =>
+                {
+                    App.MainWindow.BringToFront();
+                    AppLinks.Open(link);
+                });
+            };
             return false;
         }
         var handle = CreateEvent(IntPtr.Zero, true, false, null);
@@ -133,5 +146,5 @@ public static partial class Program
         GetWindowThreadProcessId(hwnd, out var owner) != 0 && owner == processId;
 
     private static string InstanceKey() =>
-        DevHarness.Current?.Instance is { } name ? $"tsuzuki-{name}" : Tsuzuki.Core.AppIdentity.InstanceKey;
+        DevHarness.Current is { } dev ? $"tsuzuki-dev-{dev.Instance ?? "main"}" : Tsuzuki.Core.AppIdentity.InstanceKey;
 }

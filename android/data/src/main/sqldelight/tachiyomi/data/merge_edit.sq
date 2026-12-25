@@ -1,0 +1,190 @@
+-- Queries for editing converted Neko-style merged titles (attach, detach, change main/info source, per-origin settings).
+-- Never executed while MergeUseSwitch.enabled is false.
+
+journalByMangaId:
+SELECT *
+FROM merge_journal
+WHERE manga_id = :mangaId;
+
+journalGenerationByKey:
+SELECT J.generation
+FROM merge_journal J
+JOIN mangas M ON M._id = J.manga_id
+WHERE M.source = :source AND M.url = :url
+ORDER BY M._id
+LIMIT 1;
+
+updateJournal:
+UPDATE merge_journal
+SET generation = :generation,
+    title = :title
+WHERE manga_id = :mangaId;
+
+updateJournalTitleOnly:
+UPDATE merge_journal
+SET title = :title
+WHERE manga_id = :mangaId;
+
+updateJournalGeneration:
+UPDATE merge_journal
+SET generation = :generation
+WHERE manga_id = :mangaId;
+
+updateOriginForReattach:
+UPDATE merge_origin
+SET role = :role,
+    title = :title,
+    legacy_manga_id = :legacyMangaId,
+    source_dir = :sourceDir,
+    title_dir = :titleDir,
+    priority = :priority
+WHERE _id = :originId;
+
+updateOriginRole:
+UPDATE merge_origin
+SET role = :role
+WHERE _id = :originId;
+
+updateOriginRoleAndLegacyId:
+UPDATE merge_origin
+SET role = :role,
+    legacy_manga_id = :legacyMangaId
+WHERE _id = :originId;
+
+demotePrimaryOrigin:
+UPDATE merge_origin
+SET role = 'attached'
+WHERE manga_id = :mangaId AND role = 'primary';
+
+updateOriginSettings:
+UPDATE merge_origin
+SET priority = :priority,
+    `update` = :update,
+    download = :download
+WHERE _id = :originId AND manga_id = :mangaId;
+
+clearOriginLegacyId:
+UPDATE merge_origin
+SET legacy_manga_id = NULL
+WHERE legacy_manga_id = :legacyMangaId;
+
+clearAliasLegacyId:
+UPDATE merge_alias
+SET legacy_manga_id = NULL
+WHERE legacy_manga_id = :legacyMangaId;
+
+updateAliasGenerationForOwner:
+UPDATE merge_alias
+SET generation = :generation
+WHERE manga_id = :mangaId;
+
+updateOwnerKey:
+UPDATE mangas
+SET source = :source,
+    url = :url
+WHERE _id = :mangaId;
+
+updateOwnerMembership:
+UPDATE mangas
+SET favorite = :favorite,
+    date_added = :dateAdded
+WHERE _id = :mangaId;
+
+markOwnerChanged:
+UPDATE mangas
+SET version = version + 1,
+    last_modified_at = strftime('%s', 'now')
+WHERE _id = :mangaId;
+
+mangaTitleById:
+SELECT title
+FROM mangas
+WHERE _id = :mangaId;
+
+chaptersByOrigin:
+SELECT _id, url, name, scanlator, read, bookmark, last_page_read, chapter_number,
+       source_order, date_fetch, date_upload, last_modified_at, version, is_syncing, memo
+FROM chapters
+WHERE manga_id = :mangaId AND origin_id = :originId
+ORDER BY _id;
+
+chaptersOfMangaFull:
+SELECT _id, origin_id, url, name, scanlator, read, bookmark, last_page_read, chapter_number,
+       source_order, date_fetch, date_upload, last_modified_at, version, is_syncing, memo
+FROM chapters
+WHERE manga_id = :mangaId
+ORDER BY _id;
+
+chapterByMangaAndUrl:
+SELECT _id, origin_id, url, name, scanlator, read, bookmark, last_page_read, chapter_number,
+       source_order, date_fetch, date_upload, last_modified_at, version, is_syncing, memo
+FROM chapters
+WHERE manga_id = :mangaId AND url = :url
+ORDER BY _id
+LIMIT 1;
+
+deleteChapterById:
+DELETE FROM chapters
+WHERE _id = :chapterId;
+
+moveTrackToOwner:
+UPDATE manga_sync
+SET manga_id = :ownerId
+WHERE _id = :trackId;
+
+hasCategoryLink:
+SELECT EXISTS(
+    SELECT 1
+    FROM mangas_categories
+    WHERE manga_id = :mangaId AND category_id = :categoryId
+);
+
+activeLegacyParent:
+SELECT parent._id
+FROM merged AS ref
+JOIN mangas AS parent ON parent._id = ref.merge_id
+WHERE ref.manga_id = :childId AND ref.merge_id != ref.manga_id AND parent.favorite = 1
+LIMIT 1;
+
+anyLegacyParent:
+SELECT ref.merge_id
+FROM merged AS ref
+WHERE ref.manga_id = :childId AND ref.merge_id != ref.manga_id
+LIMIT 1;
+
+hasActiveOrigin:
+SELECT EXISTS(
+    SELECT 1
+    FROM merge_origin
+    WHERE manga_id = :mangaId AND role != 'detached'
+);
+
+detachAllOriginsOfOwner:
+UPDATE merge_origin
+SET role = 'detached'
+WHERE manga_id = :mangaId AND role != 'detached';
+
+detachAllAliasesOfOwner:
+UPDATE merge_alias
+SET state = 'detached'
+WHERE manga_id = :mangaId;
+
+hasExcludedScanlator:
+SELECT EXISTS(
+    SELECT 1
+    FROM excluded_scanlators
+    WHERE manga_id = :mangaId AND scanlator = :scanlator
+);
+
+mangaIdByKeyExcluding:
+SELECT _id
+FROM mangas
+WHERE source = :source AND url = :url AND _id != :excludeId
+ORDER BY _id
+LIMIT 1;
+
+mangaIdsByKeyExcluding:
+SELECT _id
+FROM mangas
+WHERE source = :source AND url = :url AND _id != :excludeId
+ORDER BY _id;

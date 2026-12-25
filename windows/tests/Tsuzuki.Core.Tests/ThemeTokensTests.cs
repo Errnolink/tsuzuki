@@ -5,7 +5,7 @@ namespace Tsuzuki.Core.Tests;
 
 public class ThemeTokensTests
 {
-    private static readonly string[] RequiredKeys = ["TzBackground", "TzCard", "TzText", "TzStrokeStrong", "TzAccent"];
+    private static readonly string[] RequiredKeys = ["TzBackground", "TzCardBackground", "TzText", "TzStrokeStrong", "TzAccent", "TzTonalFill", "TzOnImage", "TzOnImageSecondary", "TzOnImageScrim", "TzOnImageStroke"];
 
     private static string TokensPath()
     {
@@ -56,10 +56,10 @@ public class ThemeTokensTests
 
     [Theory]
     [InlineData("TzBackground")]
-    [InlineData("TzCard")]
     [InlineData("TzText")]
     [InlineData("TzStrokeStrong")]
     [InlineData("TzAccent")]
+    [InlineData("TzTonalFill")]
     public void LightAndDarkBothDefineTokenAndDiffer(string key)
     {
         var light = Palette("Light");

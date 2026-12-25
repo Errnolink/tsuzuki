@@ -228,6 +228,21 @@ class ReaderPageSplitFetcher(private val split: ReaderPageSplit, private val opt
             fallbackBitmapCache.evictAll()
         }
 
+        /** Lets go of every page but the one used last, which on the screen is the one being read. */
+        fun keepNewest() {
+            rawBytesCache.keepNewest()
+            fallbackBitmapCache.keepNewest()
+        }
+
+        private fun LruCache<*, *>.keepNewest() {
+            // The eldest go first, and one entry too much is enough to make trimToSize drop one.
+            while (snapshot().size > 1) trimToSize(size() - 1)
+        }
+
+        internal fun rawBytesCacheSize(): Int = rawBytesCache.size()
+
+        internal fun fallbackBitmapCacheSize(): Int = fallbackBitmapCache.size()
+
         private fun performFullDecode(imageBytes: ByteArray, pageIndex: Int): CachedDecodedImage? {
             // BitmapFactory decodes AVIF with the platform AV1 codec, and the AOSP software one
             // (c2.android.av1-dav1d) rejects frames wider or taller than 4096 px, so a tall AVIF

@@ -40,6 +40,14 @@
         <item quantity="other">%d days</item>
     </plurals>
 
+    <plurals name="tsuzuki_merge_update_left">
+        <item quantity="one">%d title</item>
+        <item quantity="other">%d titles</item>
+    </plurals>
+    <plurals name="tsuzuki_merge_update_done">
+        <item quantity="one">%d merged title updated</item>
+        <item quantity="other">%d merged titles updated</item>
+    </plurals>
     <plurals name="tsuzuki_n_selected">
         <item quantity="one">%d selected</item>
         <item quantity="other">%d selected</item>
@@ -48,17 +56,33 @@
         <item quantity="one">%d title is from a source without an installed extension. It restores as “source not found” and becomes readable after you install the extension and restore again.</item>
         <item quantity="other">%d titles are from sources without an installed extension. They restore as “source not found” and become readable after you install the extension and restore again.</item>
     </plurals>
+    <plurals name="tsuzuki_num_left">
+        <item quantity="one">%d left</item>
+        <item quantity="other">%d left</item>
+    </plurals>
+    <plurals name="tsuzuki_downloads_cancelled">
+        <item quantity="one">Download cancelled</item>
+        <item quantity="other">%d downloads cancelled</item>
+    </plurals>
     <plurals name="tsuzuki_num_titles">
         <item quantity="one">%d title</item>
         <item quantity="other">%d titles</item>
+    </plurals>
+    <plurals name="tsuzuki_pull_missed">
+        <item quantity="one">%1$d title didn\'t update</item>
+        <item quantity="other">%1$d titles didn\'t update</item>
+    </plurals>
+    <plurals name="tsuzuki_pull_left_out">
+        <item quantity="one">%1$d title never gets new chapters</item>
+        <item quantity="other">%1$d titles never get new chapters</item>
     </plurals>
     <plurals name="tsuzuki_num_unread">
         <item quantity="one">%d unread</item>
         <item quantity="other">%d unread</item>
     </plurals>
-    <plurals name="tsuzuki_num_downloaded">
-        <item quantity="one">%d downloaded</item>
-        <item quantity="other">%d downloaded</item>
+    <plurals name="tsuzuki_unread_resume">
+        <item quantity="one">%d unread chapter. Resume next chapter</item>
+        <item quantity="other">%d unread chapters. Resume next chapter</item>
     </plurals>
     <plurals name="tsuzuki_num_downloads">
         <item quantity="one">%d download</item>
@@ -99,10 +123,6 @@
         <item quantity="other">Next %d chapters</item>
     </plurals>
 
-    <plurals name="num_trackers">
-        <item quantity="one">%d tracker</item>
-        <item quantity="other">%d trackers</item>
-    </plurals>
 
     <plurals name="missing_chapters_warning">
         <item quantity="one">Skipping %d chapter, either the source is missing it or it has been filtered out</item>
@@ -151,5 +171,41 @@
     <plurals name="notification_update_error">
         <item quantity="one">%1$d update failed</item>
         <item quantity="other">%1$d updates failed</item>
+    </plurals>
+    <plurals name="tsuzuki_eh_sync_wait">
+        <item quantity="one">E-Hentai asks for a pause of %1$d minute. The sync stopped. Try again after that.</item>
+        <item quantity="other">E-Hentai asks for a pause of %1$d minutes. The sync stopped. Try again after that.</item>
+    </plurals>
+    <plurals name="tsuzuki_widget_new_chapters">
+        <item quantity="one">%1$d new chapter</item>
+        <item quantity="other">%1$d new chapters</item>
+    </plurals>
+    <plurals name="tsuzuki_widget_titles_picked">
+        <item quantity="one">%1$d title picked</item>
+        <item quantity="other">%1$d titles picked</item>
+    </plurals>
+    <plurals name="tsuzuki_eh_banned">
+        <item quantity="one">E-Hentai has banned your connection for a while. The app asks again in %1$d minute at the earliest.</item>
+        <item quantity="other">E-Hentai has banned your connection for a while. The app asks again in %1$d minutes at the earliest.</item>
+    </plurals>
+    <plurals name="tsuzuki_eh_image_limit">
+        <item quantity="one">Your E-Hentai image limit is used up. The app asks again in %1$d minute at the earliest.</item>
+        <item quantity="other">Your E-Hentai image limit is used up. The app asks again in %1$d minutes at the earliest.</item>
+    </plurals>
+    <plurals name="tsuzuki_eh_gallery_stopped">
+        <item quantity="one">E-Hentai keeps sending a message instead of the images. The app asks for this gallery again in %1$d minute at the earliest.</item>
+        <item quantity="other">E-Hentai keeps sending a message instead of the images. The app asks for this gallery again in %1$d minutes at the earliest.</item>
+    </plurals>
+    <plurals name="tsuzuki_eh_too_many">
+        <item quantity="one">E-Hentai says there were too many requests. The app asks again in %1$d minute at the earliest.</item>
+        <item quantity="other">E-Hentai says there were too many requests. The app asks again in %1$d minutes at the earliest.</item>
+    </plurals>
+    <plurals name="tsuzuki_eh_interval_seconds">
+        <item quantity="one">%1$d second</item>
+        <item quantity="other">%1$d seconds</item>
+    </plurals>
+    <plurals name="tsuzuki_eh_image_limits_rate">
+        <item quantity="one">%1$d comes back every minute.</item>
+        <item quantity="other">%1$d come back every minute.</item>
     </plurals>
 </resources>

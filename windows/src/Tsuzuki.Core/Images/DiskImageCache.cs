@@ -27,17 +27,20 @@ public sealed class DiskImageCache : IImageCache
     private static readonly TimeSpan RefusalLifetime = TimeSpan.FromMinutes(30);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> refused = new();
 
-    public DiskImageCache(string root, HttpClient http, Func<long, ISource?> sources, long maxBytes, int visibleConcurrency = 6, int backgroundConcurrency = 3, HostGate? gate = null)
+    public DiskImageCache(string root, HttpClient http, Func<long, ISource?> sources, long maxBytes, int visibleConcurrency = 6, int backgroundConcurrency = 3, HostGate? gate = null, CoverRatioStore? ratios = null)
     {
         this.root = root;
         this.http = http;
         this.sources = sources;
         this.maxBytes = maxBytes;
         this.gate = gate ?? HostGate.Polite;
+        Ratios = ratios;
         visibleSlots = new SemaphoreSlim(visibleConcurrency);
         backgroundSlots = new SemaphoreSlim(backgroundConcurrency);
         Directory.CreateDirectory(root);
     }
+
+    public CoverRatioStore? Ratios { get; }
 
     public TimeSpan DownloadTimeout { get; init; } = TimeSpan.FromSeconds(45);
 
@@ -310,6 +313,7 @@ public sealed class DiskImageCache : IImageCache
             File.Move(temp, path, overwrite: true);
             temp = null;
             success = true;
+            CaptureRatio(image, path);
             if (Interlocked.Increment(ref downloadsSinceTrim) >= 200)
             {
                 Interlocked.Exchange(ref downloadsSinceTrim, 0);
@@ -347,6 +351,27 @@ public sealed class DiskImageCache : IImageCache
             {
                 Fetched?.Invoke(this, new ImageFetch(image.Url, success, bytes, watch.Elapsed, cached));
             }
+        }
+    }
+
+    private void CaptureRatio(ImageRequest image, string path)
+    {
+        if (Ratios is not { } store)
+        {
+            return;
+        }
+        try
+        {
+            if (ImageHeader.Read(path) is (int width, int height))
+            {
+                store.Put(CoverRatioStore.CanonicalKey(image.Key), (double)height / width);
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
         }
     }
 

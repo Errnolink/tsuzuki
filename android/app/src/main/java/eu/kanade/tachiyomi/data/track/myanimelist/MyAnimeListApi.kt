@@ -2,7 +2,11 @@ package eu.kanade.tachiyomi.data.track.myanimelist
 
 import android.net.Uri
 import androidx.core.net.toUri
+import dev.errnolink.tsuzuki.data.track.TrackerApps
+import dev.errnolink.tsuzuki.data.track.TrackerClient
 import dev.errnolink.tsuzuki.data.track.TrackerOAuth
+import dev.errnolink.tsuzuki.data.track.readingToken
+import dev.errnolink.tsuzuki.data.track.trying
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.model.TrackMangaMetadata
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
@@ -45,9 +49,10 @@ class MyAnimeListApi(
     private val authClient = client.newBuilder().addInterceptor(interceptor).build()
 
     suspend fun getAccessToken(authCode: String, codeVerifier: String): MALOAuth {
+        val app = TrackerApps.current.myAnimeList.signIn
         return withIOContext {
             val formBody: RequestBody = FormBody.Builder()
-                .add("client_id", CLIENT_ID)
+                .add("client_id", app.id)
                 .add("code", authCode)
                 .add("code_verifier", codeVerifier)
                 .add("grant_type", "authorization_code")
@@ -55,22 +60,25 @@ class MyAnimeListApi(
             with(json) {
                 client.newCall(POST("$BASE_OAUTH_URL/token", body = formBody))
                     .awaitSuccess()
-                    .parseAs()
+                    .let { readingToken { it.parseAs<MALOAuth>() } }
+                    .copy(clientId = app.id)
             }
         }
     }
 
-    suspend fun getCurrentUser(): String {
+    suspend fun getCurrentUser(): String = getProfile().name
+
+    suspend fun getProfile(trial: MALOAuth? = null): MALUser {
         return withIOContext {
             val request = Request.Builder()
                 .url("$BASE_API_URL/users/@me")
                 .get()
                 .build()
+                .trying(trial)
             with(json) {
                 authClient.newCall(request)
                     .awaitSuccess()
                     .parseAs<MALUser>()
-                    .name
             }
         }
     }
@@ -304,7 +312,7 @@ class MyAnimeListApi(
 
     companion object {
         // Registered under KMK's MAL account
-        private const val CLIENT_ID = "2be14959235191ece14eebdc2eea0466"
+        internal const val CLIENT_ID = "2be14959235191ece14eebdc2eea0466"
 
         private const val BASE_OAUTH_URL = "https://myanimelist.net/v1/oauth2"
         private const val BASE_API_URL = "https://api.myanimelist.net/v2"
@@ -321,7 +329,7 @@ class MyAnimeListApi(
 
         internal fun authorizationUrl(session: TrackerOAuth.Session) = "$BASE_OAUTH_URL/authorize".toHttpUrl()
             .newBuilder()
-            .addQueryParameter("client_id", CLIENT_ID)
+            .addQueryParameter("client_id", TrackerApps.current.myAnimeList.signIn.id)
             .addQueryParameter("code_challenge", session.verifier)
             .addQueryParameter("code_challenge_method", "plain")
             .addQueryParameter("response_type", "code")
@@ -333,9 +341,9 @@ class MyAnimeListApi(
             .appendPath("my_list_status")
             .build()
 
-        fun refreshTokenRequest(oauth: MALOAuth): Request {
+        fun refreshTokenRequest(app: TrackerClient, oauth: MALOAuth): Request {
             val formBody: RequestBody = FormBody.Builder()
-                .add("client_id", CLIENT_ID)
+                .add("client_id", app.id)
                 .add("refresh_token", oauth.refreshToken)
                 .add("grant_type", "refresh_token")
                 .build()

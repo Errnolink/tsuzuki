@@ -2,12 +2,10 @@ package dev.errnolink.tsuzuki.designsystem
 
 import android.os.Build
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,18 +26,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Image
-import androidx.compose.material3.minimumInteractiveComponentSize
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -82,15 +76,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.LocalWindowInfo
 import com.kyant.backdrop.drawBackdrop
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.SubcomposeLayout
-import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.runtime.snapshotFlow
@@ -110,12 +101,9 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -141,6 +129,10 @@ private val LiquidPad = 16.dp
 
 /** Soft, wide shadow under the menu glass. */
 private val MenuShadowElevation = 12.dp
+private val MenuShadowColor = Color.Black.copy(alpha = 0.35f)
+
+/** A borderless icon's glass fades on the way home and takes its shadow along. */
+private fun Density.menuShadow(frame: MenuLiquidFrame): Float = MenuShadowElevation.toPx() * frame.glassAlpha
 
 /** iOS 26 menus are one width whatever their content. */
 private val MenuWidth = 260.dp
@@ -229,7 +221,7 @@ class PullDownMenuPositionProvider(
         // menus neither enter the status bar nor overlap the tab bar.
         val bottomEdge = (windowSize.height - bottomInsetPx).coerceAtLeast(safeTopPx)
         val result = computeMorphPlacement(
-            anchor = nudgeAnchor,
+            anchor = nudgeAnchor.inView(windowSize, marginPx),
             bounds = IntRect(0, safeTopPx, windowSize.width, bottomEdge),
             viewport = IntSize(windowSize.width, bottomEdge),
             popupSize = IntSize(popupContentSize.width - 2 * padPx, popupContentSize.height - 2 * padPx),
@@ -243,6 +235,18 @@ class PullDownMenuPositionProvider(
         origin = TransformOrigin(result.align.pinFractionX(), result.grow.pinFractionY())
         return IntOffset(result.offset.x - padPx, result.offset.y - padPx)
     }
+}
+
+/** A control that is scrolled half out of the window counts as far as it is seen, or its menu would hang out of the window too. */
+internal fun IntRect.inView(window: IntSize, marginPx: Int): IntRect {
+    val newTop = if (top < 0) marginPx else top.coerceAtMost(window.height - marginPx)
+    val newLeft = if (left < 0) marginPx else left.coerceAtMost(window.width - marginPx)
+    return IntRect(
+        newLeft,
+        newTop,
+        (if (right > window.width) window.width - marginPx else right).coerceAtLeast(newLeft),
+        (if (bottom > window.height) window.height - marginPx else bottom).coerceAtLeast(newTop),
+    )
 }
 
 class PullDownAction(
@@ -618,6 +622,8 @@ fun PullDownMenu(
     /** LIB-04: space the popover never enters (the shell's tab bar); its bottom edge ends above it. */
     bottomInset: Dp = 0.dp,
     morphSource: MenuMorphSource? = LocalMenuMorphSource.current,
+    /** [GlassMaterial.Dense] where a menu lies over pictures that would show through behind its words. */
+    material: GlassMaterial = GlassMaterial.Thick,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     PullDownMenuSeeded(
@@ -631,6 +637,7 @@ fun PullDownMenu(
         maxHeight = maxHeight,
         bottomInset = bottomInset,
         morphSource = morphSource,
+        material = material,
         content = content,
     )
 }
@@ -647,6 +654,45 @@ internal fun PullDownMenuSeeded(
     maxHeight: Dp? = null,
     bottomInset: Dp = 0.dp,
     morphSource: MenuMorphSource? = null,
+    material: GlassMaterial = GlassMaterial.Thick,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    var mounted by remember { mutableStateOf(expanded) }
+    if (expanded && !mounted) {
+        mounted = true
+    }
+    if (!mounted) return
+    PullDownMenuMounted(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        onUnmounted = { mounted = false },
+        modifier = modifier,
+        offset = offset,
+        paneTitle = paneTitle,
+        properties = properties,
+        width = width,
+        maxHeight = maxHeight,
+        bottomInset = bottomInset,
+        morphSource = morphSource,
+        material = material,
+        content = content,
+    )
+}
+
+@Composable
+private fun PullDownMenuMounted(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    onUnmounted: () -> Unit,
+    modifier: Modifier,
+    offset: DpOffset,
+    paneTitle: String?,
+    properties: PopupProperties,
+    width: Dp?,
+    maxHeight: Dp?,
+    bottomInset: Dp,
+    morphSource: MenuMorphSource?,
+    material: GlassMaterial,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val motion = TsuzukiTheme.motion
@@ -673,7 +719,7 @@ internal fun PullDownMenuSeeded(
         )
     }
     val submenuHolder = remember { SubmenuHolder() }
-    val dragSession = remember {
+    val dragSession = remember(morph) {
         MenuDragSession(
             haptics = haptics,
             pullMaxPx = with(density) { MenuLiquidMotion.PullMax.toPx() },
@@ -685,7 +731,6 @@ internal fun PullDownMenuSeeded(
     val borderlessTrigger = morphSource?.borderless == true
     val footprint = remember { SubmenuFootprint() }
     val activeSubmenu = submenuHolder.activeSubmenu
-    var mounted by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     var panelPlaced by remember { mutableStateOf(false) }
     var panelSize by remember { mutableStateOf(Size.Zero) }
@@ -698,8 +743,8 @@ internal fun PullDownMenuSeeded(
     fun landed() {
         closing = false
         morphSource?.reveal(wobble = false)
-        mounted = false
         panelPlaced = false
+        onUnmounted()
     }
     // A menu that leaves composition is gone: give the trigger back so a shared source (one
     // capsule reused across screens) never stays hidden.
@@ -717,7 +762,6 @@ internal fun PullDownMenuSeeded(
             submenuHolder.activeSubmenu = null
             dragSession.reset()
             morphSource?.dragSession = dragSession
-            mounted = true
             haptics.select()
             if (morph) {
                 // Only a settled menu starts from the button; an interrupted close turns around in place.
@@ -736,7 +780,7 @@ internal fun PullDownMenuSeeded(
                 morphSource?.hide()
             }
         } else {
-            if (morphSource?.dragSession === dragSession) morphSource?.dragSession = null
+            if (morphSource?.dragSession === dragSession) morphSource.dragSession = null
             dragSession.reset()
             if (morph) {
                 if (liquid.inFlight) {
@@ -748,7 +792,7 @@ internal fun PullDownMenuSeeded(
                         onLanded = ::landed,
                         borderless = borderlessTrigger,
                     )
-                } else if (mounted) {
+                } else {
                     // Closed before the drop left the button: nothing to drain.
                     liquid.cancelPour()
                     landed()
@@ -759,7 +803,9 @@ internal fun PullDownMenuSeeded(
         }
     }
 
-    val transition = updateTransition(targetState = expanded, label = "PullDownMenuTransition")
+    val transitionState = remember { MutableTransitionState(false) }
+    transitionState.targetState = expanded
+    val transition = rememberTransition(transitionState, label = "PullDownMenuTransition")
     val alpha by transition.animateFloat(
         transitionSpec = {
             if (motion.reduced) {
@@ -774,15 +820,13 @@ internal fun PullDownMenuSeeded(
     ) { isVisible -> if (isVisible) 1f else 0f }
     LaunchedEffect(transition.currentState, transition.targetState, morph) {
         if (!morph && !transition.currentState && !transition.targetState) {
-            mounted = false
             panelPlaced = false
+            onUnmounted()
         }
     }
     LaunchedEffect(dragSession, morph) {
         snapshotFlow { dragSession.pullTarget }.collectLatest { target -> if (morph) liquid.pullTo(target) }
     }
-
-    if (!mounted) return
 
     val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
     val dynamicMaxHeight = remember(screenHeightDp, positionProvider.maxAvailableHeightPx, density) {
@@ -863,10 +907,10 @@ internal fun PullDownMenuSeeded(
                         modifier
                             // Scrollable menus keep their scroll; the rest scrub with a dragged finger.
                             .then(if (scrollable) Modifier else Modifier.menuScrubGesture(dragSession))
+                            .keyboardStartsHere()
                             .graphicsLayer {
-                                shadowElevation = MenuShadowElevation.toPx() * (if (morph && borderlessTrigger) frame().glassAlpha else 1f)
-                                ambientShadowColor = Color.Black.copy(alpha = 0.35f)
-                                spotShadowColor = Color.Black.copy(alpha = 0.35f)
+                                ambientShadowColor = MenuShadowColor
+                                spotShadowColor = MenuShadowColor
                                 if (morph) {
                                     // The button and the drop are one liquid; the pinned corner
                                     // carries the landing overshoot, and a finger dragged outside
@@ -882,22 +926,35 @@ internal fun PullDownMenuSeeded(
                                     scaleY = s * (1f + abs(pull.y) / h)
                                     translationX = (pin.pivotFractionX * w - w / 2f) * (1f - s) + pull.x / 2f
                                     translationY = (pin.pivotFractionY * h - h / 2f) * (1f - s) + pull.y / 2f
-                                    shape = LiquidGlassShape(f.glass)
-                                    clip = false
                                     this.alpha = liquid.fade.value
+                                    // The button's own shadow; the drop's is on the next layer.
+                                    castLiquidShadow(f.glass.a, menuShadow(f), f.glass.shadowOfA(MenuLiquidMotion.MergeSmoothness.toPx()))
                                 } else {
                                     transformOrigin = positionProvider.origin
+                                    shadowElevation = MenuShadowElevation.toPx()
                                     shape = cardShape
                                     clip = true
                                     this.alpha = alpha
                                 }
                             }
+                            .then(
+                                if (morph) {
+                                    Modifier.graphicsLayer {
+                                        ambientShadowColor = MenuShadowColor
+                                        spotShadowColor = MenuShadowColor
+                                        val f = frame()
+                                        castLiquidShadow(f.glass.b, menuShadow(f), f.glass.shadowOfB(MenuLiquidMotion.MergeSmoothness.toPx()))
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .semantics { this.paneTitle = paneTitle ?: labels.menu },
                     ) {
                         GlassSurface(
                             context = glass,
                             // Blurred glass behind the menu, or fully opaque: never see-through without blur.
-                            material = if (glass?.enabled == true) GlassMaterial.Thick else GlassMaterial.Opaque,
+                            material = if (glass?.enabled == true) material else GlassMaterial.Opaque,
                             frost = MenuFrost,
                             shape = cardShape,
                             liquid = if (morph) ({ frame().glass }) else null,
@@ -1123,6 +1180,8 @@ private fun BoxScope.InlineSubmenu(
     Box(
         Modifier
             .matchParentSize()
+            // A place to press, not a control: the keyboard goes past it.
+            .focusProperties { canFocus = false }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -1262,7 +1321,7 @@ private fun BoxScope.InlineSubmenu(
                         .heightIn(min = MenuRowHeight)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
+                            indication = hoverIndication(),
                             role = Role.Button,
                             onClickLabel = labels.collapseSubmenu,
                             onClick = onClose,
@@ -1292,7 +1351,7 @@ private fun BoxScope.InlineSubmenu(
                         modifier = Modifier.weight(1f).padding(end = 8.dp),
                     )
                     Image(
-                        imageVector = TsuzukiIcons.ChevronRight,
+                        imageVector = MenuSymbols.ChevronRight,
                         contentDescription = null,
                         colorFilter = ColorFilter.tint(colors.secondary),
                         modifier = Modifier
@@ -1329,6 +1388,8 @@ private fun BoxScope.InlineSubmenu(
                 shape = TopRoundedShape(height(), SubmenuPanelRadius.toPx())
                 clip = true
             }
+            // A place to press, not a control: the keyboard goes past it.
+            .focusProperties { canFocus = false }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -1498,7 +1559,7 @@ private fun RowScope.MenuRowLeading(
         Box(Modifier.width(MenuCheckColumnWidth), contentAlignment = Alignment.CenterStart) {
             if (checked) {
                 Image(
-                    imageVector = TsuzukiIcons.Check,
+                    imageVector = MenuSymbols.Check,
                     contentDescription = LocalTsuzukiComponentLabels.current.selected,
                     colorFilter = ColorFilter.tint(checkTint),
                     modifier = Modifier.size(MenuCheckSize),
@@ -1520,6 +1581,8 @@ fun PullDownMenuItem(
     toggle: Boolean = false,
     destructive: Boolean = false,
     enabled: Boolean = true,
+    /** Stands at the end of the row in place of the check mark. */
+    trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val colors = TsuzukiTheme.colors
     val tint = when {
@@ -1541,7 +1604,7 @@ fun PullDownMenuItem(
                     Modifier.toggleable(
                         value = selected == true,
                         interactionSource = interaction,
-                        indication = null,
+                        indication = hoverIndication(),
                         enabled = enabled,
                         role = Role.Checkbox,
                         onValueChange = { onClick() },
@@ -1549,7 +1612,7 @@ fun PullDownMenuItem(
                 } else {
                     Modifier.clickable(
                         interactionSource = interaction,
-                        indication = null,
+                        indication = hoverIndication(),
                         enabled = enabled,
                         role = menuRowRole(selected, toggle),
                         onClick = onClick,
@@ -1582,10 +1645,12 @@ fun PullDownMenuItem(
                 )
             }
         }
-        if (hasIcon && selected == true) {
+        if (trailing != null) {
+            trailing()
+        } else if (hasIcon && selected == true) {
             val checkTint = if (destructive) colors.destructive else colors.accent
             Image(
-                imageVector = TsuzukiIcons.Check,
+                imageVector = MenuSymbols.Check,
                 contentDescription = LocalTsuzukiComponentLabels.current.selected,
                 colorFilter = ColorFilter.tint(checkTint),
                 modifier = Modifier.padding(start = 10.dp).size(15.dp),
@@ -1632,7 +1697,7 @@ fun PullDownSubmenuItem(
             .menuDragRow(enabled = true, submenu = true, onClick = open)
             .clickable(
                 interactionSource = interaction,
-                indication = null,
+                indication = hoverIndication(),
                 role = Role.Button,
                 onClick = open,
             )
@@ -1667,7 +1732,7 @@ fun PullDownSubmenuItem(
                 trailing()
             } else {
                 Image(
-                    imageVector = TsuzukiIcons.ChevronRight,
+                    imageVector = MenuSymbols.ChevronRight,
                     contentDescription = null,
                     colorFilter = ColorFilter.tint(colors.secondary),
                     modifier = Modifier.size(14.dp),
@@ -1694,7 +1759,7 @@ fun PullDownSubmenuOption(
             .menuDragRow(enabled = true, onClick = onClick)
             .clickable(
                 interactionSource = interaction,
-                indication = null,
+                indication = hoverIndication(),
                 role = Role.RadioButton,
                 onClick = onClick,
             )
@@ -1706,6 +1771,8 @@ fun PullDownSubmenuOption(
             text = label,
             style = TsuzukiTheme.typography.body,
             color = colors.text,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = trailing != null).padding(end = 8.dp),
         )
         trailing?.invoke(this)
@@ -1732,8 +1799,8 @@ enum class ColorRole { None, Accent, Destructive }
 
 fun triStateGlyph(state: PullDownTriState): Pair<ImageVector?, ColorRole> = when (state) {
     PullDownTriState.Off -> null to ColorRole.None
-    PullDownTriState.Include -> TsuzukiIcons.Check to ColorRole.Accent
-    PullDownTriState.Exclude -> TsuzukiIcons.X to ColorRole.Destructive
+    PullDownTriState.Include -> MenuSymbols.Check to ColorRole.Accent
+    PullDownTriState.Exclude -> MaterialSymbols.Close to ColorRole.Destructive
 }
 
 fun triStateDescription(
@@ -1774,7 +1841,7 @@ fun PullDownTriStateItem(
             .menuDragRow(enabled = enabled, onClick = cycle)
             .clickable(
                 interactionSource = interaction,
-                indication = null,
+                indication = hoverIndication(),
                 enabled = enabled,
                 role = Role.Button,
                 onClick = cycle,
@@ -1802,7 +1869,11 @@ fun PullDownTriStateItem(
             modifier = Modifier.weight(1f),
         )
         if (glyph != null) {
-            val badgeTint = if (glyphRole == ColorRole.Accent) colors.accent else colors.destructive
+            val badgeTint = when (glyphRole) {
+                ColorRole.Accent -> colors.accent
+                ColorRole.Destructive -> colors.destructive
+                ColorRole.None -> colors.secondary
+            }
             Box(
                 modifier = Modifier
                     .padding(start = 8.dp)
@@ -1820,19 +1891,6 @@ fun PullDownTriStateItem(
             }
         }
     }
-}
-
-@Deprecated("Unused; tap cycles")
-@Composable
-fun PullDownTriStateItem(
-    label: String,
-    state: PullDownTriState,
-    onSet: (PullDownTriState) -> Unit,
-    onCycle: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-) {
-    PullDownTriStateItem(label = label, state = state, onCycle = onCycle, modifier = modifier, enabled = enabled, icon = null)
 }
 
 @Composable
@@ -1855,95 +1913,6 @@ fun PullDownToggleItem(
         toggle = true,
         enabled = enabled,
     )
-}
-
-@Deprecated("Menus stop hosting steppers")
-@Composable
-fun PullDownStepperRow(
-    label: String,
-    value: Int,
-    onDecrement: () -> Unit,
-    onIncrement: () -> Unit,
-    modifier: Modifier = Modifier,
-    valueLabel: String = value.toString(),
-    canDecrement: Boolean = true,
-    canIncrement: Boolean = true,
-) {
-    val colors = TsuzukiTheme.colors
-    val labels = LocalTsuzukiComponentLabels.current
-    val haptics = LocalHaptics.current ?: rememberHaptics()
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = TsuzukiSpacing.touchTarget)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        TsuzukiText(
-            text = label,
-            style = TsuzukiTheme.typography.callout,
-            color = colors.text,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp),
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(TsuzukiSpacing.tiny),
-        ) {
-            StepperButton(
-                icon = TsuzukiIcons.Minus,
-                contentDescription = labels.decreaseItem(label),
-                enabled = canDecrement,
-                onClick = {
-                    haptics.select()
-                    onDecrement()
-                },
-            )
-            TsuzukiText(
-                text = valueLabel,
-                style = TsuzukiTheme.typography.callout.copy(textAlign = TextAlign.Center),
-                color = colors.secondary,
-                modifier = Modifier.widthIn(min = 36.dp),
-            )
-            StepperButton(
-                icon = TsuzukiIcons.Plus,
-                contentDescription = labels.increaseItem(label),
-                enabled = canIncrement,
-                onClick = {
-                    haptics.select()
-                    onIncrement()
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun StepperButton(
-    icon: ImageVector,
-    contentDescription: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = TsuzukiTheme.colors
-    Box(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .size(32.dp)
-            .clip(CircleShape)
-            .background(colors.text.copy(alpha = if (colors.isDark) 0.10f else 0.06f))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Image(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            colorFilter = ColorFilter.tint(if (enabled) colors.text else colors.secondary.copy(alpha = 0.5f)),
-            modifier = Modifier.size(16.dp),
-        )
-    }
 }
 
 private fun Modifier.fadeEdges(scrollState: ScrollState): Modifier =
@@ -2011,24 +1980,68 @@ fun PullDownConfirmSheet(
                 )
             }
             extraContent?.invoke(this)
-            PillButton(
-                label = confirmLabel ?: labels.confirm,
-                onClick = {
+            ConfirmButtons(
+                confirmLabel = confirmLabel ?: labels.confirm,
+                onConfirm = {
                     if (destructive) haptics.warning()
                     onDismissRequest()
                     onConfirm()
                 },
+                onCancel = onDismissRequest,
                 destructive = destructive,
-                modifier = Modifier.fillMaxWidth(),
-                large = true,
             )
-            PillButton(
-                label = labels.cancel,
-                onClick = onDismissRequest,
-                prominent = false,
-                modifier = Modifier.fillMaxWidth(),
-                large = true,
+        }
+    }
+}
+
+/**
+ * The two answers of a question: Cancel, then what it asks, side by side and equally wide.
+ * A label that half the width would cut puts them below each other instead, the answer first.
+ */
+@Composable
+fun ConfirmButtons(
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+    destructive: Boolean = false,
+) {
+    val cancelLabel = LocalTsuzukiComponentLabels.current.cancel
+    Layout(
+        content = {
+            TsuzukiButton(
+                label = cancelLabel,
+                onClick = onCancel,
+                size = TsuzukiButtonSize.Md,
+                variant = TsuzukiButtonVariant.Soft,
+                fillWidth = true,
             )
+            TsuzukiButton(
+                label = confirmLabel,
+                onClick = onConfirm,
+                size = TsuzukiButtonSize.Md,
+                variant = if (destructive) TsuzukiButtonVariant.Danger else TsuzukiButtonVariant.Filled,
+                fillWidth = true,
+            )
+        },
+        modifier = modifier.fillMaxWidth(),
+    ) { buttons, constraints ->
+        val gap = TsuzukiSpacing.medium.roundToPx()
+        val widest = buttons.maxOf { it.maxIntrinsicWidth(Constraints.Infinity) }
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else widest * 2 + gap
+        val half = (width - gap) / 2
+        val beside = widest <= half
+        val (cancel, confirm) = buttons.map { it.measure(Constraints.fixedWidth(if (beside) half else width)) }
+        if (beside) {
+            layout(width, maxOf(cancel.height, confirm.height)) {
+                cancel.placeRelative(0, 0)
+                confirm.placeRelative(width - half, 0)
+            }
+        } else {
+            layout(width, confirm.height + gap + cancel.height) {
+                confirm.placeRelative(0, 0)
+                cancel.placeRelative(0, confirm.height + gap)
+            }
         }
     }
 }
@@ -2052,7 +2065,6 @@ fun <T> PopUpButton(
     var expanded by remember { mutableStateOf(false) }
     val selectedItem = options.firstOrNull { it.value == selected }
     val selectedLabel = selectedItem?.label ?: selected.toString()
-    val haptics = LocalHaptics.current ?: rememberHaptics()
 
     Box(modifier = modifier) {
         Row(
@@ -2062,7 +2074,6 @@ fun <T> PopUpButton(
                 .then(
                     if (interactive) {
                         Modifier.clickable(enabled = enabled, role = Role.Button) {
-                            haptics.select()
                             expanded = true
                         }
                     } else {
@@ -2076,13 +2087,13 @@ fun <T> PopUpButton(
             TsuzukiText(
                 text = selectedLabel,
                 modifier = Modifier.weight(1f, fill = false),
-                style = TsuzukiTheme.typography.callout.copy(textAlign = TextAlign.End),
+                style = TsuzukiTheme.typography.subhead.copy(textAlign = TextAlign.End),
                 color = if (enabled) TsuzukiTheme.colors.secondary else TsuzukiTheme.colors.secondary.copy(alpha = 0.5f),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Image(
-                imageVector = TsuzukiIcons.ChevronsUpDown,
+                imageVector = MenuSymbols.Expand,
                 contentDescription = null,
                 colorFilter = ColorFilter.tint(
                     if (enabled) TsuzukiTheme.colors.secondary else TsuzukiTheme.colors.secondary.copy(alpha = 0.5f),
@@ -2126,11 +2137,9 @@ fun <T> PopUpRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     enabled: Boolean = true,
-    divider: Boolean = true,
     leading: (@Composable () -> Unit)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val haptics = LocalHaptics.current ?: rememberHaptics()
     val stackValue = LocalDensity.current.fontScale >= 1.5f
     val menuDropdown: @Composable () -> Unit = {
         PullDownMenu(
@@ -2165,7 +2174,7 @@ fun <T> PopUpRow(
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 TsuzukiText(
                     text = title,
-                    style = TsuzukiTheme.typography.callout,
+                    style = TsuzukiTheme.typography.subhead,
                     color = if (enabled) TsuzukiTheme.colors.text else TsuzukiTheme.colors.secondary.copy(alpha = 0.5f),
                 )
                 if (subtitle != null) {
@@ -2183,14 +2192,15 @@ fun <T> PopUpRow(
             .fillMaxWidth()
             .heightIn(min = TsuzukiSpacing.rowMin)
             .clickable(enabled = enabled, role = Role.Button) {
-                haptics.select()
                 expanded = true
             }
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            // The value brings its own room above and below.
+            .padding(horizontal = TsuzukiSpacing.row, vertical = 4.dp)
         if (stackValue) {
             Column(rowModifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 labelBlock(Modifier)
-                Box {
+                // The button's own margin goes, so the value starts under the title.
+                Box(Modifier.offset(x = (-8).dp)) {
                     PopUpButton(
                         selected = selected,
                         options = options,
@@ -2219,15 +2229,6 @@ fun <T> PopUpRow(
                     menuDropdown()
                 }
             }
-        }
-        if (divider) {
-            Spacer(
-                Modifier
-                    .padding(start = 16.dp)
-                    .fillMaxWidth()
-                    .height(TsuzukiSpacing.hairline)
-                    .background(TsuzukiTheme.colors.separator.copy(alpha = 0.6f)),
-            )
         }
     }
 }

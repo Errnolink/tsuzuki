@@ -1,5 +1,9 @@
 package dev.errnolink.tsuzuki.ui.details
 
+import eu.kanade.tachiyomi.data.track.EnhancedTracker
+import eu.kanade.tachiyomi.data.track.Tracker
+import eu.kanade.tachiyomi.data.track.TrackerManager
+import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.ui.manga.MangaScreenModel
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.coroutines.CoroutineScope
@@ -38,14 +42,16 @@ object DetailsEarlyState {
         smartSearched: Boolean,
         getManga: GetManga,
         sourceManager: SourceManager,
+        trackerManager: TrackerManager,
     ): MangaScreenModel.State {
         val manga = knownManga(mangaId) ?: run {
             val read = readScope.async { getManga.await(mangaId)?.also(::prime) }
             awaitBounded(read, EARLY_READ_BUDGET_MS)
         } ?: return MangaScreenModel.State.Loading
+        val source = sourceManager.getOrStub(manga.source)
         return MangaScreenModel.State.Success(
             manga = manga,
-            source = sourceManager.getOrStub(manga.source),
+            source = source,
             isFromSource = isFromSource,
             chapters = emptyList(),
             availableScanlators = persistentSetOf(),
@@ -56,10 +62,16 @@ object DetailsEarlyState {
             showMergeInOverflow = false,
             showMergeWithAnother = smartSearched,
             mergedData = null,
+            // The Tracking button opens the settings for a reader without a login, so this can't wait for the database.
+            hasLoggedInTrackers = supportedTrackers(trackerManager.loggedInTrackers(), listOf(source)).isNotEmpty(),
             meta = null,
             alwaysShowReadingProgress = false,
         )
     }
+
+    /** Of the trackers with a login, those that take a title of these sources. */
+    internal fun supportedTrackers(loggedIn: List<Tracker>, sources: List<Source>): List<Tracker> =
+        loggedIn.filter { (it as? EnhancedTracker)?.accept(sources) ?: true }
 
     internal fun <T> awaitBounded(read: Deferred<T?>, budgetMs: Long): T? =
         runCatching { runBlocking { withTimeoutOrNull(budgetMs) { read.await() } } }.getOrNull()

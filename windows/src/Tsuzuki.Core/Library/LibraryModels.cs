@@ -16,7 +16,16 @@ public sealed record LibraryEntry(
     long DateAdded,
     IReadOnlyList<long> CategoryUids,
     bool IsMerged,
-    bool Readable);
+    bool Readable,
+    MangaStatus Status = MangaStatus.Unknown)
+{
+    public long CoverSource { get; init; } = Source;
+}
+
+public sealed record LibraryTitle(long MangaId, long Source, string Title, string? ThumbnailUrl)
+{
+    public long CoverSource { get; init; } = Source;
+}
 
 public sealed record ContinueEntry(
     long MangaId,
@@ -29,7 +38,10 @@ public sealed record ContinueEntry(
     int? PageCount,
     long LastReadAt,
     string? LastDevice,
-    long Source);
+    long Source)
+{
+    public long CoverSource { get; init; } = Source;
+}
 
 public sealed record MergedRef(long Source, string Url, bool IsInfoManga, int Priority);
 
@@ -50,6 +62,8 @@ public sealed record MangaDetails(
     IReadOnlyList<MergedRef> MergedRefs,
     long LastRefreshed)
 {
+    public long CoverSource { get; init; } = Source;
+
     public static readonly TimeSpan RefreshLifetime = TimeSpan.FromHours(6);
 
     public bool RefreshDue(DateTimeOffset now) => now.ToUnixTimeMilliseconds() - LastRefreshed > (long)RefreshLifetime.TotalMilliseconds;
@@ -83,7 +97,10 @@ public sealed record HistoryEntry(
     int LastPageRead,
     long LastReadAt,
     long Source,
-    int? PageCount);
+    int? PageCount)
+{
+    public long CoverSource { get; init; } = Source;
+}
 
 public sealed record UpdateEntry(
     long MangaId,
@@ -97,7 +114,10 @@ public sealed record UpdateEntry(
     long DateUpload,
     bool Read,
     int LastPageRead,
-    long Source);
+    long Source)
+{
+    public long CoverSource { get; init; } = Source;
+}
 
 public sealed record ChapterSyncResult(int Added, int Updated, int Removed);
 

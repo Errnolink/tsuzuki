@@ -3,6 +3,10 @@ package eu.kanade.tachiyomi.data.track.shikimori
 import android.net.Uri
 import androidx.compose.ui.util.fastAny
 import androidx.core.net.toUri
+import dev.errnolink.tsuzuki.data.track.TrackerApps
+import dev.errnolink.tsuzuki.data.track.TrackerClient
+import dev.errnolink.tsuzuki.data.track.readingToken
+import dev.errnolink.tsuzuki.data.track.trying
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.model.TrackMangaMetadata
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
@@ -23,6 +27,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.FormBody
+import okhttp3.Headers
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import tachiyomi.core.common.util.lang.withIOContext
@@ -143,9 +148,9 @@ class ShikimoriApi(
         }
     }
 
-    suspend fun getCurrentUser(): SMUser {
+    suspend fun getCurrentUser(trial: SMOAuth? = null): SMUser {
         return with(json) {
-            authClient.newCall(GET("$API_URL/users/whoami"))
+            authClient.newCall(GET("$API_URL/users/whoami").trying(trial))
                 .awaitSuccess()
                 .parseAs<SMUser>()
         }
@@ -180,7 +185,7 @@ class ShikimoriApi(
             with(json) {
                 authClient.newCall(
                     POST(
-                        "https://shikimori.one/api/graphql",
+                        "$BASE_URL/api/graphql",
                         body = payload.toString().toRequestBody(jsonMime),
                     ),
                 )
@@ -209,50 +214,58 @@ class ShikimoriApi(
     }
 
     suspend fun accessToken(code: String): SMOAuth {
+        val app = TrackerApps.current.shikimori.signIn
         return withIOContext {
             with(json) {
-                client.newCall(accessTokenRequest(code))
+                client.newCall(accessTokenRequest(app, code))
                     .awaitSuccess()
-                    .parseAs()
+                    .let { readingToken { it.parseAs<SMOAuth>() } }
+                    .copy(clientId = app.id)
             }
         }
     }
 
-    private fun accessTokenRequest(code: String) = POST(
+    private fun accessTokenRequest(app: TrackerClient, code: String) = POST(
         OAUTH_URL,
+        headers = tokenHeaders(app),
         body = FormBody.Builder()
             .add("grant_type", "authorization_code")
-            .add("client_id", CLIENT_ID)
-            .add("client_secret", CLIENT_SECRET)
+            .add("client_id", app.id)
+            .add("client_secret", app.secret)
             .add("code", code)
-            .add("redirect_uri", REDIRECT_URL)
+            .add("redirect_uri", app.callback)
             .build(),
     )
 
     companion object {
-        const val BASE_URL = "https://shikimori.one"
+        // The site moved here. Its old address redirects, and a redirect to another host loses the login.
+        const val BASE_URL = "https://shikimori.io"
         private const val API_URL = "$BASE_URL/api"
         private const val OAUTH_URL = "$BASE_URL/oauth/token"
         private const val LOGIN_URL = "$BASE_URL/oauth/authorize"
 
-        private const val REDIRECT_URL = "komikku://shikimori-auth"
+        internal const val REDIRECT_URL = "komikku://shikimori-auth"
 
-        private const val CLIENT_ID = "hst3O_VlZ0HrrXcnZAd6m-SCIc1_mv5cQV-3nQCdJ0E"
-        private const val CLIENT_SECRET = "n1Pn9AIKvUhDzjehfPt_5nk7xbr4wSnas6djggw_AjE"
+        internal const val CLIENT_ID = "hst3O_VlZ0HrrXcnZAd6m-SCIc1_mv5cQV-3nQCdJ0E"
+        internal const val CLIENT_SECRET = "n1Pn9AIKvUhDzjehfPt_5nk7xbr4wSnas6djggw_AjE"
 
         fun authUrl(): Uri = LOGIN_URL.toUri().buildUpon()
-            .appendQueryParameter("client_id", CLIENT_ID)
-            .appendQueryParameter("redirect_uri", REDIRECT_URL)
+            .appendQueryParameter("client_id", TrackerApps.current.shikimori.signIn.id)
+            .appendQueryParameter("redirect_uri", TrackerApps.current.shikimori.signIn.callback)
             .appendQueryParameter("response_type", "code")
             .appendQueryParameter("state", dev.errnolink.tsuzuki.data.track.TrackerOAuth.instance.begin("shikimori-auth").state)
             .build()
 
-        fun refreshTokenRequest(token: String) = POST(
+        // Tsuzuki: the site wants every request to name the app that is registered there
+        private fun tokenHeaders(app: TrackerClient) = if (app.own) Headers.headersOf("User-Agent", app.userAgent) else Headers.headersOf()
+
+        fun refreshTokenRequest(app: TrackerClient, token: String) = POST(
             OAUTH_URL,
+            headers = tokenHeaders(app),
             body = FormBody.Builder()
                 .add("grant_type", "refresh_token")
-                .add("client_id", CLIENT_ID)
-                .add("client_secret", CLIENT_SECRET)
+                .add("client_id", app.id)
+                .add("client_secret", app.secret)
                 .add("refresh_token", token)
                 .build(),
         )

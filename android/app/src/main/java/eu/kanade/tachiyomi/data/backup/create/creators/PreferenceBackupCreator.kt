@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.backup.create.creators
 
+import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
 import eu.kanade.tachiyomi.data.backup.models.BooleanPreferenceValue
@@ -23,7 +24,9 @@ class PreferenceBackupCreator(
 ) {
 
     fun createApp(includePrivatePreferences: Boolean): List<BackupPreference> {
-        return preferenceStore.getAll().toBackupPreferences()
+        // Versions that still restore these keys would take over this device's extension-sync choice.
+        return preferenceStore.getAll().filterKeys { it !in SyncPreferences.LOCAL_ONLY_PREF_KEYS }
+            .toBackupPreferences()
             .withPrivatePreferences(includePrivatePreferences)
     }
 

@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.withContext
 
@@ -16,7 +17,7 @@ fun initialPreparedDetailsState(current: MangaScreenModel.State): MangaScreenMod
 
 @OptIn(ExperimentalCoroutinesApi::class)
 fun prepareDetailsFlow(states: Flow<MangaScreenModel.State>): Flow<MangaScreenModel.State> =
-    states.mapLatest { state ->
+    states.distinctUntilChanged().mapLatest { state ->
         if (state is MangaScreenModel.State.Success) {
             withContext(Dispatchers.Default) {
                 state.processedChapters

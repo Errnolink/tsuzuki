@@ -25,14 +25,12 @@ fun DeleteLibraryMangaDialog(
             title = stringResource(MR.strings.manga_from_library),
             checked = removeLibrary,
             onCheckedChange = { removeLibrary = it },
-            divider = !containsLocalManga,
         )
         if (!containsLocalManga) {
             GroupedRow(
                 title = stringResource(MR.strings.downloaded_chapters),
                 checked = removeDownloads,
                 onCheckedChange = { removeDownloads = it },
-                divider = false,
             )
         }
         PillButton(

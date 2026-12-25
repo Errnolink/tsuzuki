@@ -25,3 +25,11 @@ VALUES (:mangaId, :categoryId);
 deleteMangaCategoryByMangaId:
 DELETE FROM mangas_categories
 WHERE manga_id = :mangaId;
+
+-- How many titles of the library each category holds.
+countTitles:
+SELECT MC.category_id, count(DISTINCT MC.manga_id) AS titles
+FROM mangas_categories MC
+JOIN mangas M ON M._id = MC.manga_id
+WHERE M.favorite = 1
+GROUP BY MC.category_id;

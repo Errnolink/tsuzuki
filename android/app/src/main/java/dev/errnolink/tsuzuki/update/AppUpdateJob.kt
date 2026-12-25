@@ -9,6 +9,8 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkerParameters
+import dev.errnolink.tsuzuki.work.holdOnLowBattery
+import dev.errnolink.tsuzuki.work.isHeldByLowBattery
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -22,6 +24,7 @@ class AppUpdateCheckWorker(
 ) : CoroutineWorker(context, workerParams) {
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        if (isHeldByLowBattery()) return@withContext Result.retry()
         val preferences = Injekt.get<UpdatePreferences>()
         if (!preferences.autoUpdate().get()) {
             return@withContext Result.success()
@@ -30,7 +33,11 @@ class AppUpdateCheckWorker(
         val checker = AppUpdateChecker(preferences = preferences)
         when (val result = checker.checkForUpdate(isUserPrompt = false)) {
             is CheckResult.NewUpdate -> {
-                AppDownloadWorker.start(context, result.candidate.downloadUrl)
+                AppDownloadWorker.start(context, result.candidate)
+                Result.success()
+            }
+            is CheckResult.NeedsNewerAndroid -> {
+                UpdateNotifier(context).sayNeedsNewerAndroid(result, preferences)
                 Result.success()
             }
             is CheckResult.NoNewUpdate -> {
@@ -51,7 +58,6 @@ object AppUpdateJob {
     fun setupDailyTask(context: Context) {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
-            .setRequiresBatteryNotLow(true)
             .build()
 
         val request = PeriodicWorkRequestBuilder<AppUpdateCheckWorker>(
@@ -59,6 +65,7 @@ object AppUpdateJob {
             1, TimeUnit.HOURS,
         )
             .setConstraints(constraints)
+            .holdOnLowBattery()
             .addTag(TAG_DAILY)
             .build()
 

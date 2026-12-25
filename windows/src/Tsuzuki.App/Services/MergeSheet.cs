@@ -8,6 +8,7 @@ using Tsuzuki.App.Design;
 using Tsuzuki.App.Navigation;
 using Tsuzuki.Core.Library;
 using Tsuzuki.Core.Sources;
+using Tsuzuki.Core.Storage;
 
 namespace Tsuzuki.App;
 
@@ -27,24 +28,26 @@ public static class MergeSheet
         var currentId = mangaId;
         var searchVersion = 0;
         var busy = false;
+        var converted = MergeStoreSwitch.Enabled;
+        var offered = false;
         CancellationTokenSource? searchCancel = null;
         IReadOnlyList<MergedRef> children = [];
         HashSet<string> members = [];
 
-        var root = new StackPanel { Width = 640 };
-        root.Children.Add(new TextBlock { Text = "MERGE · 統合", Style = Res<Style>("TzKicker") });
-        var title = new TextBlock { Style = Res<Style>("TzLargeTitle"), Margin = new Thickness(0, 4, 0, 0) };
+        var root = new StackPanel { MaxWidth = Tz.Measure.Sheet };
+        root.Children.Add(new TextBlock { Text = "Merge", Style = Res<Style>("TzKicker") });
+        var title = new TextBlock { Style = Res<Style>("TzLargeTitle"), Margin = new Thickness(0, Tz.Space.XSmall, 0, 0) };
         root.Children.Add(title);
-        var lead = new TextBlock { Style = Res<Style>("TzSecondary"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
+        var lead = new TextBlock { Style = Res<Style>("TzSecondary"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, Tz.Space.Small, 0, 0) };
         root.Children.Add(lead);
 
-        var sourcesHeader = new TextBlock { Text = "SOURCES", Style = Res<Style>("TzKicker"), Margin = new Thickness(0, 24, 0, 8) };
-        var sources = new StackPanel { Spacing = 6 };
+        var sourcesHeader = new TextBlock { Text = "SOURCES", Style = Res<Style>("TzKicker"), Margin = new Thickness(0, Tz.Space.Section, 0, Tz.Space.Small) };
+        var sources = new StackPanel { Spacing = Tz.Space.Compact };
         root.Children.Add(sourcesHeader);
         root.Children.Add(sources);
 
-        root.Children.Add(new TextBlock { Text = "ADD A SOURCE", Style = Res<Style>("TzKicker"), Margin = new Thickness(0, 24, 0, 8) });
-        var searchRow = new Grid { ColumnSpacing = 8 };
+        root.Children.Add(new TextBlock { Text = "ADD A SOURCE", Style = Res<Style>("TzKicker"), Margin = new Thickness(0, Tz.Space.Section, 0, Tz.Space.Small) });
+        var searchRow = new Grid { ColumnSpacing = Tz.Space.Small };
         searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -52,7 +55,7 @@ public static class MergeSheet
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(query, "Search for a title to merge");
         searchRow.Children.Add(query);
         var readable = engine.Sources.All.ToList();
-        var scope = new ComboBox { MinWidth = 168 };
+        var scope = new ComboBox { MinWidth = Tz.Measure.Field };
         scope.Items.Add("Everywhere");
         scope.Items.Add("Your library");
         foreach (var source in readable)
@@ -63,27 +66,25 @@ public static class MergeSheet
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(scope, "Where to search");
         Grid.SetColumn(scope, 1);
         searchRow.Children.Add(scope);
-        var search = new Button { Style = Res<Style>("TzSoftButton"), Content = "Search" };
+        var search = new Button { Style = Res<Style>("TzTonalButton"), Content = "Search" };
         Grid.SetColumn(search, 2);
         searchRow.Children.Add(search);
         root.Children.Add(searchRow);
-        var results = new StackPanel { Spacing = 4 };
-        root.Children.Add(new ScrollViewer { Content = results, MaxHeight = 300, Margin = new Thickness(0, 10, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        var results = new StackPanel { Spacing = Tz.Space.XSmall };
+        root.Children.Add(new ScrollViewer { Content = results, MaxHeight = Tz.Measure.Menu, Margin = new Thickness(0, Tz.Space.Small, 0, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
 
         var status = new TextBlock { Style = Res<Style>("TzCaption"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
-        var footer = new Grid { Margin = new Thickness(0, 22, 0, 0), ColumnSpacing = 10 };
+        var footer = new Grid { Margin = new Thickness(0, Tz.Space.Section, 0, 0), ColumnSpacing = Tz.Space.Small };
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         footer.Children.Add(status);
         var unmerge = new Button { Style = Res<Style>("TzGhostButton"), Content = "Unmerge", Foreground = Theme.Brush("TzDanger") };
         ToolTipService.SetToolTip(unmerge, "Split this title back into its sources");
-        Grid.SetColumn(unmerge, 1);
-        footer.Children.Add(unmerge);
-        var done = new Button { Style = Res<Style>("TzAccentButton"), Content = "Done", Padding = new Thickness(22, 0, 22, 0) };
+        var done = new Button { Style = Res<Style>("TzAccentButton"), Content = "Done" };
         done.Click += (_, _) => _ = App.MainWindow.CloseSheetAsync();
-        Grid.SetColumn(done, 2);
-        footer.Children.Add(done);
+        var actions = new ButtonRow(ControlSize.List(unmerge), ControlSize.List(done));
+        Grid.SetColumn(actions, 1);
+        footer.Children.Add(actions);
         root.Children.Add(footer);
 
         void Say(string text, bool error = false)
@@ -100,11 +101,11 @@ public static class MergeSheet
             }
             children = manga.MergedRefs.Where(r => r.Source != LibraryRefresher.MergedSourceId).ToList();
             members = children.Select(r => Key(r.Source, r.Url)).Append(Key(manga.Source, manga.Url)).ToHashSet();
-            var merged = manga.Source == LibraryRefresher.MergedSourceId && children.Count > 0;
+            var merged = MergeStoreSwitch.HoldsSources(manga);
             title.Text = merged ? "Merged sources" : "Merge with another title";
             lead.Text = merged
-                ? "Chapters from every source show together here and on your phone. Read marks stay with the source each chapter comes from."
-                : $"Pick a second source for {manga.Title}. Chapters from both show together, and the merge syncs to your phone.";
+                ? "Chapters from every source show together. Read marks stay with the source each chapter comes from."
+                : $"Pick a second source for {manga.Title}. Chapters from both show together.";
             sourcesHeader.Visibility = merged ? Visibility.Visible : Visibility.Collapsed;
             sources.Visibility = sourcesHeader.Visibility;
             unmerge.Visibility = sourcesHeader.Visibility;
@@ -128,25 +129,26 @@ public static class MergeSheet
         {
             var childId = await engine.Library.FindMangaIdAsync(child.Source, child.Url);
             var details = childId is { } id ? await engine.Library.GetMangaAsync(id) : null;
-            var chapterCount = childId is { } owner ? (await engine.Library.GetChaptersAsync(owner)).Count : 0;
-            var grid = new Grid { ColumnSpacing = 12 };
+            var chapterCount = childId is { } owner ? (await engine.Library.GetChaptersAsync(owner)).Count(c => !converted || c.OwnerMangaId == owner) : 0;
+            var own = childId is { } listing ? await engine.MergedTitles.OwnListingAsync(listing) : null;
+            var grid = new Grid { ColumnSpacing = Tz.Space.Medium };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            grid.Children.Add(Cover(details?.ThumbnailUrl, child.Source, 40, 60));
+            grid.Children.Add(Cover(own is null ? details?.ThumbnailUrl : own.ThumbnailUrl, child.Source, 40, 60));
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            text.Children.Add(new TextBlock { Text = details?.Title ?? child.Url, Style = Res<Style>("TzBodyStrong"), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 });
-            var caption = $"{engine.Sources.DisplayName(child.Source)} · {chapterCount:N0} {(chapterCount == 1 ? "chapter" : "chapters")}";
+            text.Children.Add(new TextBlock { Text = own?.Title ?? details?.Title ?? child.Url, Style = Res<Style>("TzBodyStrong"), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 });
+            var caption = $"{engine.Sources.DisplayName(child.Source)}, {chapterCount:N0} {(chapterCount == 1 ? "chapter" : "chapters")}";
             if (!engine.Sources.IsReadable(child.Source))
             {
-                caption += " · reads on your phone";
+                caption += ", extension not installed";
             }
             text.Children.Add(new TextBlock { Text = caption, Style = Res<Style>("TzCaption"), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 });
             Grid.SetColumn(text, 1);
             grid.Children.Add(text);
 
-            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-            var info = new RadioButton { Content = "Info", GroupName = "merge-info", IsChecked = child.IsInfoManga, MinWidth = 0, Margin = new Thickness(0, 0, 8, 0) };
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tz.Space.Tiny, VerticalAlignment = VerticalAlignment.Center };
+            var info = new RadioButton { Content = "Info", GroupName = "merge-info", IsChecked = child.IsInfoManga, MinWidth = 0, Margin = new Thickness(0, 0, Tz.Space.Small, 0) };
             ToolTipService.SetToolTip(info, "Use this source's title, cover and description");
             info.Checked += (_, _) =>
             {
@@ -163,11 +165,49 @@ public static class MergeSheet
             down.Click += (_, _) => Run("merge-order", () => engine.Merges.ReorderAsync(currentId, Swap(children, index, index + 1)));
             actions.Children.Add(down);
             var remove = IconButton(Icons.Close, children.Count > 2 ? "Remove from this merge" : "A merge needs two sources. Use Unmerge instead.", children.Count > 2);
-            remove.Click += (_, _) => Run("merge-remove", () => engine.Merges.RemoveAsync(currentId, child));
+            remove.Click += (_, _) => Run("merge-remove", () => RemoveAsync(child));
             actions.Children.Add(remove);
             Grid.SetColumn(actions, 2);
             grid.Children.Add(actions);
             return Card(grid);
+        }
+
+        async Task RemoveAsync(MergedRef child)
+        {
+            await engine.Merges.RemoveAsync(currentId, child);
+            await MergeMoves.FinishAsync(engine);
+            var moved = await engine.MergedTitles.TitleLeftByAsync(currentId);
+            if (moved != currentId)
+            {
+                currentId = moved;
+                await AppNav.OpenDetailsAsync(moved, origin);
+            }
+        }
+
+        async Task<long> MergeAsync(long candidate)
+        {
+            if (converted && await engine.Library.GetMangaAsync(currentId) is { Source: LibraryRefresher.MergedSourceId })
+            {
+                await OfferUpdateAsync();
+            }
+            try
+            {
+                return await engine.Merges.MergeAsync(currentId, candidate);
+            }
+            catch (OldMergedTitleException) when (!offered)
+            {
+                await OfferUpdateAsync();
+                return await engine.Merges.MergeAsync(currentId, candidate);
+            }
+        }
+
+        async Task OfferUpdateAsync()
+        {
+            if (!offered)
+            {
+                offered = true;
+                await MergeUpdates.AskAsync();
+            }
         }
 
         void Run(string where, Func<Task> change)
@@ -215,12 +255,12 @@ public static class MergeSheet
             {
                 var library = await engine.Library.GetLibraryAsync();
                 foreach (var entry in library
-                             .Where(e => e.Source != LibraryRefresher.MergedSourceId && !members.Contains(Key(e.Source, e.Url))
+                             .Where(e => e.Source != LibraryRefresher.MergedSourceId && !(converted && e.IsMerged) && !members.Contains(Key(e.Source, e.Url))
                                  && e.Title.Contains(text, StringComparison.CurrentCultureIgnoreCase))
                              .Take(LibraryLimit))
                 {
                     found++;
-                    results.Children.Add(ResultRow(entry.Title, entry.ThumbnailUrl, entry.Source, "In your library · " + engine.Sources.DisplayName(entry.Source),
+                    results.Children.Add(ResultRow(entry.Title, entry.ThumbnailUrl, entry.CoverSource, "In your library, " + engine.Sources.DisplayName(entry.Source),
                         () => Task.FromResult(entry.MangaId), refresh: false));
                 }
             }
@@ -274,12 +314,12 @@ public static class MergeSheet
             }
             Say(found == 0
                 ? failed > 0 ? "Nothing found. Some sources didn't answer." : "Nothing found. Try a shorter or alternative title."
-                : $"{found:N0} {(found == 1 ? "match" : "matches")}" + (failed > 0 ? $" · {failed:N0} {(failed == 1 ? "source" : "sources")} didn't answer" : string.Empty));
+                : $"{found:N0} {(found == 1 ? "match" : "matches")}" + (failed > 0 ? $", {failed:N0} {(failed == 1 ? "source" : "sources")} didn't answer" : string.Empty));
         }
 
         UIElement ResultRow(string name, string? cover, long sourceId, string caption, Func<Task<long>> resolve, bool refresh)
         {
-            var grid = new Grid { ColumnSpacing = 12 };
+            var grid = new Grid { ColumnSpacing = Tz.Space.Medium };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -289,12 +329,12 @@ public static class MergeSheet
             text.Children.Add(new TextBlock { Text = caption, Style = Res<Style>("TzCaption"), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 });
             Grid.SetColumn(text, 1);
             grid.Children.Add(text);
-            var merge = new Button { Style = Res<Style>("TzSoftButton"), Content = "Merge", VerticalAlignment = VerticalAlignment.Center };
+            var merge = new Button { Style = Res<Style>("TzTonalButton"), Content = "Merge", VerticalAlignment = VerticalAlignment.Center };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(merge, "Merge " + name);
             merge.Click += (_, _) => Run("merge-add", async () =>
             {
                 var candidate = await resolve();
-                var parent = await engine.Merges.MergeAsync(currentId, candidate);
+                var parent = await MergeAsync(candidate);
                 if (refresh)
                 {
                     _ = Log.Guard("merge-refresh", async () => await engine.Refresher.RefreshAsync(candidate, includeDetails: true));
@@ -302,7 +342,7 @@ public static class MergeSheet
                 var created = parent != currentId;
                 currentId = parent;
                 results.Children.Clear();
-                Toasts.Show("Merged", $"{name} is now part of this title. It will sync to your phone.", Icons.Merge);
+                Toasts.Show("Merged", $"{name} is now part of this title.", Icons.Merge);
                 if (created)
                 {
                     await AppNav.OpenDetailsAsync(parent, origin);
@@ -310,7 +350,7 @@ public static class MergeSheet
             });
             grid.Children.Add(merge);
             Grid.SetColumn(merge, 2);
-            return new Border { Padding = new Thickness(8, 6, 8, 6), CornerRadius = Res<CornerRadius>("TzCardRadius"), Child = grid };
+            return new Border { Padding = new Thickness(Tz.Space.Small, Tz.Space.Compact, Tz.Space.Small, Tz.Space.Compact), CornerRadius = Res<CornerRadius>("TzCardRadius"), Child = grid };
         }
 
         search.Click += (_, _) => _ = Log.Guard("merge-search", SearchAsync);
@@ -325,12 +365,20 @@ public static class MergeSheet
         unmerge.Click += (_, _) => _ = Log.Guard("merge-unmerge", async () =>
         {
             if (!await Dialogs.ConfirmDestructiveAsync("Unmerge this title?",
-                    "Each source goes back to your library as its own title, in the same categories. Read progress stays with each source and syncs to your phone.",
+                    "Each source goes back to your library as its own title, in the same categories. Read progress stays with each source.",
                     "Unmerge", "Keep merged"))
             {
                 return;
             }
-            await engine.Merges.UnmergeAsync(currentId);
+            try
+            {
+                await engine.Merges.UnmergeAsync(currentId);
+            }
+            catch (InvalidOperationException error) when (converted)
+            {
+                Say(error.Message, error: true);
+                return;
+            }
             await App.MainWindow.CloseSheetAsync();
             Toasts.Show("Unmerged", "Each source is back in your library.", Icons.Merge);
             await App.MainWindow.Nav.PopAsync();
@@ -344,7 +392,7 @@ public static class MergeSheet
         App.MainWindow.SheetClosed += OnClosed;
         await RenderAsync(animate: false);
         App.MainWindow.ShowSheet(root);
-        if (start.Source != LibraryRefresher.MergedSourceId)
+        if (start.Source != LibraryRefresher.MergedSourceId && !MergeStoreSwitch.HoldsSources(start))
         {
             _ = Log.Guard("merge-search", SearchAsync);
         }
@@ -361,11 +409,11 @@ public static class MergeSheet
 
     private static Border Card(UIElement child) => new()
     {
-        Padding = new Thickness(10, 8, 8, 8),
+        Padding = new Thickness(Tz.Space.Small, Tz.Space.Small, Tz.Space.Small, Tz.Space.Small),
         CornerRadius = Res<CornerRadius>("TzCardRadius"),
-        Background = Theme.Brush("TzCard"),
+        Background = Theme.Brush("TzCardBackground"),
         BorderBrush = Theme.Brush("TzStroke"),
-        BorderThickness = new Thickness(1),
+        BorderThickness = new Thickness(Tz.Space.Hairline),
         Child = child,
     };
 
@@ -373,21 +421,15 @@ public static class MergeSheet
     {
         Width = width,
         Height = height,
-        CornerRadius = new CornerRadius(4),
-        Background = Theme.Brush("TzCard"),
+        CornerRadius = Design.Tz.Radius("TzCoverRadiusSmall"),
+        Background = Theme.Brush("TzCardBackground"),
         Child = new CoverImage { Url = url, SourceId = sourceId, DecodeWidth = (int)(width * 2) },
     };
 
     private static Button IconButton(string glyph, string label, bool enabled)
     {
-        var button = new Button
-        {
-            Style = Res<Style>("TzIconButton"),
-            IsEnabled = enabled,
-            Content = new FontIcon { Glyph = glyph, FontFamily = Res<FontFamily>("TzIconFont"), FontSize = 15 },
-        };
-        ToolTipService.SetToolTip(button, label);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
+        var button = ToolButton.Create(glyph, label, "TzIconFont");
+        button.IsEnabled = enabled;
         return button;
     }
 }

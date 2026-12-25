@@ -3,7 +3,6 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <ResourceDictionary.ThemeDictionaries>
     <ResourceDictionary x:Key="Dark">
-      <Color x:Key="TzAccentColor">#8BB9FF</Color>
       <Color x:Key="SystemAccentColor">#5B8FE0</Color>
       <Color x:Key="SystemAccentColorLight1">#73A3EE</Color>
       <Color x:Key="SystemAccentColorLight2">#8BB9FF</Color>
@@ -12,17 +11,23 @@
       <Color x:Key="SystemAccentColorDark2">#2D5DA8</Color>
       <Color x:Key="SystemAccentColorDark3">#1E4785</Color>
       <Color x:Key="TzContentLayerColor">#101114</Color>
-      <Color x:Key="TzContentLayerFade">#00101114</Color>
-      <SolidColorBrush x:Key="TzContentLayer" Color="#101114" Opacity="0.92" />
       <SolidColorBrush x:Key="TzBackground" Color="#101114" />
-      <SolidColorBrush x:Key="TzCard" Color="#1A1B20" />
       <SolidColorBrush x:Key="TzCardBackground" Color="#0DFFFFFF" />
-      <SolidColorBrush x:Key="TzCardBackgroundHover" Color="#15FFFFFF" />
-      <SolidColorBrush x:Key="TzCardStroke" Color="#1A000000" />
-      <SolidColorBrush x:Key="TzChipBackground" Color="#1E1F25" />
       <SolidColorBrush x:Key="TzChipCount" Color="#14FFFFFF" />
-      <SolidColorBrush x:Key="TzCardHover" Color="#22232A" />
-      <SolidColorBrush x:Key="TzElevated" Color="#292A30" />
+      <SolidColorBrush x:Key="TzTonalFill" Color="#1AF5F5F7" />
+      <SolidColorBrush x:Key="TzElevated" Color="#2D2D2D" />
+      <SolidColorBrush x:Key="TzPopupHover" Color="#14FFFFFF" />
+      <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#2D2D2D" />
+      <SolidColorBrush x:Key="FlyoutPresenterBackground" Color="#2D2D2D" />
+      <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#2D2D2D" />
+      <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#1CFFFFFF" />
+      <SolidColorBrush x:Key="FlyoutBorderThemeBrush" Color="#1CFFFFFF" />
+      <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#1CFFFFFF" />
+      <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#14FFFFFF" />
+      <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPressed" Color="#14FFFFFF" />
+      <SolidColorBrush x:Key="MenuFlyoutSubItemBackgroundPointerOver" Color="#14FFFFFF" />
+      <SolidColorBrush x:Key="MenuFlyoutSubItemBackgroundPressed" Color="#14FFFFFF" />
+      <SolidColorBrush x:Key="MenuFlyoutSubItemBackgroundSubMenuOpened" Color="#14FFFFFF" />
       <SolidColorBrush x:Key="TzStroke" Color="#FFFFFF" Opacity="0.07" />
       <SolidColorBrush x:Key="TzStrokeStrong" Color="#FFFFFF" Opacity="0.14" />
       <SolidColorBrush x:Key="TzStateHover" Color="#FFFFFF" Opacity="0.06" />
@@ -34,6 +39,8 @@
       <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#9A9BA6" />
       <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#7C7D88" />
       <SolidColorBrush x:Key="TextControlForeground" Color="#F5F5F7" />
+      <SolidColorBrush x:Key="TextControlBorderBrush" Color="#FFFFFF" Opacity="0.14" />
+      <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#FFFFFF" Opacity="0.14" />
       <SolidColorBrush x:Key="TextControlForegroundPointerOver" Color="#F5F5F7" />
       <SolidColorBrush x:Key="TextControlForegroundFocused" Color="#F5F5F7" />
       <SolidColorBrush x:Key="TzAccent" Color="#8BB9FF" />
@@ -43,14 +50,18 @@
       <SolidColorBrush x:Key="TzDanger" Color="#FF8B86" />
       <SolidColorBrush x:Key="TzWarning" Color="#F5C26B" />
       <SolidColorBrush x:Key="TzScrim" Color="#000000" Opacity="0.45" />
-      <SolidColorBrush x:Key="TzTileAction" Color="#101114" Opacity="0.85" />
+      <SolidColorBrush x:Key="TzOnImage" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="TzOnImageSecondary" Color="#FFFFFF" Opacity="0.55" />
+      <SolidColorBrush x:Key="TzOnImageScrim" Color="#000000" Opacity="0.45" />
+      <SolidColorBrush x:Key="TzOnImageStroke" Color="#FFFFFF" Opacity="0.22" />
+      <SolidColorBrush x:Key="TzCardShade" Color="#000000" Opacity="0.18" />
+      <SolidColorBrush x:Key="TzTileAction" Color="#1B1B1B" Opacity="0.9" />
       <SolidColorBrush x:Key="TzTileActionIcon" Color="#FFFFFF" />
       <SolidColorBrush x:Key="TzSkeleton" Color="#FFFFFF" Opacity="0.06" />
       <SolidColorBrush x:Key="TzReaderBackground" Color="#0B0B0D" />
       <SolidColorBrush x:Key="TzReaderChrome" Color="#16171B" Opacity="0.82" />
     </ResourceDictionary>
     <ResourceDictionary x:Key="Light">
-      <Color x:Key="TzAccentColor">#205DC2</Color>
       <Color x:Key="SystemAccentColor">#2F6FD6</Color>
       <Color x:Key="SystemAccentColorLight1">#4A84E0</Color>
       <Color x:Key="SystemAccentColorLight2">#6C9DEB</Color>
@@ -59,17 +70,23 @@
       <Color x:Key="SystemAccentColorDark2">#174A9E</Color>
       <Color x:Key="SystemAccentColorDark3">#10377A</Color>
       <Color x:Key="TzContentLayerColor">#F7F7FA</Color>
-      <Color x:Key="TzContentLayerFade">#00F7F7FA</Color>
-      <SolidColorBrush x:Key="TzContentLayer" Color="#F7F7FA" Opacity="0.94" />
       <SolidColorBrush x:Key="TzBackground" Color="#F2F2F7" />
-      <SolidColorBrush x:Key="TzCard" Color="#FFFFFF" />
       <SolidColorBrush x:Key="TzCardBackground" Color="#B3FFFFFF" />
-      <SolidColorBrush x:Key="TzCardBackgroundHover" Color="#80F9F9F9" />
-      <SolidColorBrush x:Key="TzCardStroke" Color="#0F000000" />
-      <SolidColorBrush x:Key="TzChipBackground" Color="#FFFFFF" />
       <SolidColorBrush x:Key="TzChipCount" Color="#12000000" />
-      <SolidColorBrush x:Key="TzCardHover" Color="#F1F1F6" />
+      <SolidColorBrush x:Key="TzTonalFill" Color="#0F191A20" />
       <SolidColorBrush x:Key="TzElevated" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="TzPopupHover" Color="#10000000" />
+      <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="FlyoutPresenterBackground" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#18000000" />
+      <SolidColorBrush x:Key="FlyoutBorderThemeBrush" Color="#18000000" />
+      <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#18000000" />
+      <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#10000000" />
+      <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPressed" Color="#10000000" />
+      <SolidColorBrush x:Key="MenuFlyoutSubItemBackgroundPointerOver" Color="#10000000" />
+      <SolidColorBrush x:Key="MenuFlyoutSubItemBackgroundPressed" Color="#10000000" />
+      <SolidColorBrush x:Key="MenuFlyoutSubItemBackgroundSubMenuOpened" Color="#10000000" />
       <SolidColorBrush x:Key="TzStroke" Color="#000000" Opacity="0.08" />
       <SolidColorBrush x:Key="TzStrokeStrong" Color="#000000" Opacity="0.15" />
       <SolidColorBrush x:Key="TzStateHover" Color="#000000" Opacity="0.045" />
@@ -81,6 +98,8 @@
       <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#5E5F6A" />
       <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#8E8F99" />
       <SolidColorBrush x:Key="TextControlForeground" Color="#191A20" />
+      <SolidColorBrush x:Key="TextControlBorderBrush" Color="#000000" Opacity="0.15" />
+      <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#000000" Opacity="0.15" />
       <SolidColorBrush x:Key="TextControlForegroundPointerOver" Color="#191A20" />
       <SolidColorBrush x:Key="TextControlForegroundFocused" Color="#191A20" />
       <SolidColorBrush x:Key="TzAccent" Color="#205DC2" />
@@ -90,8 +109,13 @@
       <SolidColorBrush x:Key="TzDanger" Color="#D93A33" />
       <SolidColorBrush x:Key="TzWarning" Color="#B7791F" />
       <SolidColorBrush x:Key="TzScrim" Color="#000000" Opacity="0.28" />
-      <SolidColorBrush x:Key="TzTileAction" Color="#FFFFFF" Opacity="0.92" />
-      <SolidColorBrush x:Key="TzTileActionIcon" Color="#191A20" />
+      <SolidColorBrush x:Key="TzOnImage" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="TzOnImageSecondary" Color="#FFFFFF" Opacity="0.55" />
+      <SolidColorBrush x:Key="TzOnImageScrim" Color="#000000" Opacity="0.45" />
+      <SolidColorBrush x:Key="TzOnImageStroke" Color="#FFFFFF" Opacity="0.22" />
+      <SolidColorBrush x:Key="TzCardShade" Color="#000000" Opacity="0.18" />
+      <SolidColorBrush x:Key="TzTileAction" Color="#1B1B1B" Opacity="0.9" />
+      <SolidColorBrush x:Key="TzTileActionIcon" Color="#FFFFFF" />
       <SolidColorBrush x:Key="TzSkeleton" Color="#000000" Opacity="0.06" />
       <SolidColorBrush x:Key="TzReaderBackground" Color="#0B0B0D" />
       <SolidColorBrush x:Key="TzReaderChrome" Color="#16171B" Opacity="0.82" />
@@ -103,8 +127,7 @@
   <FontFamily x:Key="TzMinchoFont">Yu Mincho</FontFamily>
   <FontFamily x:Key="TzIconFont">ms-appx:///Assets/Fonts/lucide.ttf#lucide</FontFamily>
 
-  <CornerRadius x:Key="TzCoverRadius">10</CornerRadius>
-  <CornerRadius x:Key="TzCardRadius">8</CornerRadius>
-  <CornerRadius x:Key="TzControlRadius">4</CornerRadius>
-  <CornerRadius x:Key="TzPillRadius">18</CornerRadius>
+  <Color x:Key="TzOnImageColor">#FFFFFF</Color>
+  <Color x:Key="TzOnImageScrimBase">#000000</Color>
+
 </ResourceDictionary>

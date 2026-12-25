@@ -3,41 +3,20 @@ package dev.errnolink.tsuzuki.ui.reader
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import dev.errnolink.tsuzuki.designsystem.MenuMorphSource
-import dev.errnolink.tsuzuki.designsystem.rememberMenuMorphSource
+import dev.errnolink.tsuzuki.ui.reader.stage.StageCards
 
-/**
- * Shared Liquid Glass morph origins for reader triggers so popovers (Chapters, Lighting, Settings)
- * pour smoothly out of whichever top/dock button the reader tapped.
- */
+/** What the reader and the cards over it share. */
 @Stable
-internal class ReaderMorphSources(
-    val chaptersTop: MenuMorphSource,
-    val chaptersDock: MenuMorphSource,
-    val lighting: MenuMorphSource,
-    val settings: MenuMorphSource,
-) {
-    var activeChaptersSource by mutableStateOf(chaptersDock)
+internal class ReaderMorphSources {
+    /** The room the reading sheet takes, so the page above it can have the rest. */
+    val sheet = SheetRoom()
+
+    /** Where the cards of the reader open. */
+    val cards = StageCards()
 }
 
 internal val LocalReaderMorphSources = compositionLocalOf<ReaderMorphSources?> { null }
 
 @Composable
-internal fun rememberReaderMorphSources(): ReaderMorphSources {
-    val chaptersTop = rememberMenuMorphSource(borderless = true)
-    val chaptersDock = rememberMenuMorphSource(borderless = true)
-    val lighting = rememberMenuMorphSource(borderless = true)
-    val settings = rememberMenuMorphSource(borderless = true)
-    return remember(chaptersTop, chaptersDock, lighting, settings) {
-        ReaderMorphSources(
-            chaptersTop = chaptersTop,
-            chaptersDock = chaptersDock,
-            lighting = lighting,
-            settings = settings,
-        )
-    }
-}
+internal fun rememberReaderMorphSources(): ReaderMorphSources = remember { ReaderMorphSources() }

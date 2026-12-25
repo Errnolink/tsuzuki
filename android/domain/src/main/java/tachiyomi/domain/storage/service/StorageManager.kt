@@ -37,7 +37,12 @@ class StorageManager(
 
     private val scope = CoroutineScope(Dispatchers.IO)
 
-    private var baseDir: UniFile? = getBaseDir(storagePreferences.baseStorageDirectory().get())
+    // Tsuzuki: opening the folder asks its provider, so the first use does it and not the first screen
+    @Volatile
+    private var openedBaseDir = lazy { getBaseDir(storagePreferences.baseStorageDirectory().get()) }
+
+    private val baseDir: UniFile?
+        get() = openedBaseDir.value
 
     private val _changes: Channel<Unit> = Channel(Channel.UNLIMITED)
     val changes = _changes.receiveAsFlow()
@@ -48,7 +53,7 @@ class StorageManager(
             .drop(1)
             .distinctUntilChanged()
             .onEach { uri ->
-                baseDir = getBaseDir(uri)
+                openedBaseDir = lazyOf(getBaseDir(uri))
                 baseDir?.let { parent ->
                     parent.createDirectory(AUTOMATIC_BACKUPS_PATH)
                     parent.createDirectory(LOCAL_SOURCE_PATH)
@@ -140,11 +145,8 @@ class StorageManager(
         private fun hasManageExternalStoragePermission(context: Context): Boolean {
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 Environment.isExternalStorageManager()
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) ==
-                    PackageManager.PERMISSION_GRANTED
             } else {
-                context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) ==
                     PackageManager.PERMISSION_GRANTED
             }
         }
@@ -160,16 +162,10 @@ class StorageManager(
                     val intent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
                     context.startActivity(intent)
                 }
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ActivityCompat.requestPermissions(
-                    context as Activity,
-                    arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE),
-                    1001,
-                )
             } else {
                 ActivityCompat.requestPermissions(
                     context as Activity,
-                    arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                    arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE),
                     1001,
                 )
             }

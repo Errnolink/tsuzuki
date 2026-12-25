@@ -65,6 +65,9 @@ internal static class SyncRows
 
     public static string SourcePrefKey(string sourceKey, string prefKey) => sourceKey + UnitSeparator + prefKey;
 
+    /// <summary>The source a stored setting belongs to: the table keeps it only in the key.</summary>
+    public static string SourceOfPrefKey(string key) => key[..Math.Max(0, key.IndexOf(UnitSeparator))];
+
     public static byte[] Marshal(IMessage message) => message.ToByteArray();
 
     public static bool PayloadEquals(SyncKind kind, byte[] a, byte[] b)

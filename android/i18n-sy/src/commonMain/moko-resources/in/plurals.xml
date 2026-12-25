@@ -13,33 +13,12 @@
         <item quantity="one">Memuat ulang %1$d halaman…</item>
         <item quantity="other">Memuat ulang %1$d halaman…</item>
     </plurals>
-    <plurals name="pref_tag_sorting_desc">
-        <item quantity="zero">Tidak ada tagar dalam daftar penyortiran. Ini menambahkan opsi di perpustakaan untuk mengurutkan berdasarkan daftar tagar berdasarkan prioritas, yang berarti manga akan diurutkan dengan cara memprioritaskan sesuai dengan tagar yang Anda inginkan</item>
-        <item quantity="one">Ada %1$d tagar dalam daftar penyortiran. Ini menambahkan opsi di perpustakaan untuk mengurutkan berdasarkan daftar tagar berdasarkan prioritas, yang berarti manga akan diurutkan dengan cara memprioritaskan sesuai dengan tagar yang Anda inginkan</item>
-        <item quantity="other">Ada %1$d tagar dalam daftar penyortiran. Ini menambahkan opsi di perpustakaan untuk mengurutkan berdasarkan daftar tagar berdasarkan prioritas, yang berarti manga akan diurutkan dengan cara memprioritaskan sesuai dengan tagar yang Anda inginkan</item>
-    </plurals>
-    <plurals name="migrate_entry">
-        <item quantity="one">Pindahkan %1$d%2$s manga?</item>
-        <item quantity="other">Pindahkan %1$d%2$s manga?</item>
-    </plurals>
-    <plurals name="copy_entry">
-        <item quantity="one">Salin %1$d%2$s manga?</item>
-        <item quantity="other">Salin %1$d%2$s manga?</item>
-    </plurals>
-    <plurals name="entry_migrated">
-        <item quantity="one">%d manga dipindahkan</item>
-        <item quantity="other">%d manga dipindahkan</item>
-    </plurals>
     <!-- Extra gallery info -->
     <plurals name="num_pages">
         <item quantity="one">%1$d page</item>
         <item quantity="other">%1$d pages</item>
     </plurals>
     <!-- Enhanced E/ExHentai Browse View -->
-    <plurals name="browse_language_and_pages">
-        <item quantity="one">%2$s %1$d page</item>
-        <item quantity="other">%2$s %1$d pages</item>
-    </plurals>
     <!-- Humanize time -->
     <plurals name="humanize_year">
         <item quantity="one">%1$d tahun yang lalu</item>
@@ -68,8 +47,5 @@
     <plurals name="humanize_second">
         <item quantity="one">%1$d detik yang lalu</item>
         <item quantity="other">%1$d detik yang lalu</item>
-    </plurals>
-    <plurals name="row_count">
-        <item quantity="other">%d baris</item>
     </plurals>
 </resources>

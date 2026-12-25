@@ -10,20 +10,17 @@ import dev.errnolink.tsuzuki.designsystem.Download
 import dev.errnolink.tsuzuki.designsystem.Folder
 import dev.errnolink.tsuzuki.designsystem.Info
 import dev.errnolink.tsuzuki.designsystem.Gear
+import dev.errnolink.tsuzuki.designsystem.Plus
 import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
 import dev.errnolink.tsuzuki.designsystem.TriangleAlert
-import dev.errnolink.tsuzuki.ui.settings.GroupDivider
-import dev.errnolink.tsuzuki.ui.settings.PreferenceLeadingIconWidth
 import dev.errnolink.tsuzuki.ui.settings.SettingsSectionBadgeCurrent
 import dev.errnolink.tsuzuki.ui.settings.SettingsScaffold
-import dev.errnolink.tsuzuki.ui.settings.SwitchPreferenceWidget
 import eu.kanade.tachiyomi.ui.more.DownloadQueueState
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
+import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import androidx.compose.runtime.Composable
 import androidx.compose.animation.graphics.res.animatedVectorResource
 import androidx.compose.animation.graphics.res.rememberAnimatedVectorPainter
@@ -52,6 +49,9 @@ fun MoreScreen(
     // KMK -->
     onClickLibraryUpdateErrors: () -> Unit,
     // KMK <--
+    // SY -->
+    onClickBatchAdd: (() -> Unit)? = null,
+    // SY <--
 ) {
 
     SettingsScaffold(
@@ -60,25 +60,26 @@ fun MoreScreen(
     ) {
         item(key = "more-modes") {
             InsetGroupedList {
-                SwitchPreferenceWidget(
+                GroupedRow(
                     title = stringResource(MR.strings.label_downloaded_only),
                     subtitle = stringResource(MR.strings.downloaded_only_summary),
-                    icon = TsuzukiIcons.Download,
                     checked = downloadedOnly,
-                    onCheckedChanged = onDownloadedOnlyChange,
-                    divider = false,
+                    onCheckedChange = onDownloadedOnlyChange,
+                    leading = { SettingsSectionBadgeCurrent(TsuzukiIcons.Download) },
                 )
-                GroupDivider(PreferenceLeadingIconWidth)
-                SwitchPreferenceWidget(
+                GroupedRow(
                     title = stringResource(MR.strings.pref_incognito_mode),
                     subtitle = stringResource(MR.strings.pref_incognito_mode_summary),
-                    icon = rememberAnimatedVectorPainter(
-                        AnimatedImageVector.animatedVectorResource(R.drawable.anim_incognito),
-                        incognitoMode,
-                    ),
                     checked = incognitoMode,
-                    onCheckedChanged = onIncognitoModeChange,
-                    divider = false,
+                    onCheckedChange = onIncognitoModeChange,
+                    leading = {
+                        SettingsSectionBadgeCurrent(
+                            rememberAnimatedVectorPainter(
+                                AnimatedImageVector.animatedVectorResource(R.drawable.anim_incognito),
+                                incognitoMode,
+                            ),
+                        )
+                    },
                 )
             }
         }
@@ -88,7 +89,6 @@ fun MoreScreen(
                     MoreRow(
                         title = stringResource(MR.strings.label_recent_updates),
                         icon = TsuzukiIcons.Bell,
-                        divider = true,
                         onClick = onClickUpdates,
                     )
                 }
@@ -96,7 +96,6 @@ fun MoreScreen(
                     MoreRow(
                         title = stringResource(MR.strings.label_recent_manga),
                         icon = TsuzukiIcons.History,
-                        divider = true,
                         onClick = onClickHistory,
                     )
                 }
@@ -125,26 +124,22 @@ fun MoreScreen(
                         }
                     },
                     icon = TsuzukiIcons.ArrowDownUp,
-                    divider = true,
                     onClick = onClickDownloadQueue,
                 )
                 MoreRow(
                     title = stringResource(MR.strings.categories),
                     icon = TsuzukiIcons.Folder,
-                    divider = true,
                     onClick = onClickCategories,
                 )
                 MoreRow(
                     title = stringResource(MR.strings.label_stats),
                     icon = TsuzukiIcons.ChartLine,
-                    divider = true,
                     onClick = onClickStats,
                 )
                 // KMK -->
                 MoreRow(
                     title = stringResource(KMR.strings.option_label_library_update_errors),
                     icon = TsuzukiIcons.TriangleAlert,
-                    divider = false,
                     onClick = onClickLibraryUpdateErrors,
                 )
                 // KMK <--
@@ -155,23 +150,33 @@ fun MoreScreen(
                 MoreRow(
                     title = stringResource(MR.strings.label_backup),
                     icon = TsuzukiIcons.ArrowLeftRight,
-                    divider = false,
                     onClick = onClickBackupAndRestore,
                 )
             }
         }
+        // SY -->
+        if (onClickBatchAdd != null) {
+            item(key = "more-batch-add") {
+                InsetGroupedList {
+                    MoreRow(
+                        title = stringResource(SYMR.strings.eh_batch_add),
+                        icon = TsuzukiIcons.Plus,
+                        onClick = onClickBatchAdd,
+                    )
+                }
+            }
+        }
+        // SY <--
         item(key = "more-about") {
             InsetGroupedList {
                 MoreRow(
                     title = stringResource(MR.strings.label_settings),
                     icon = TsuzukiIcons.Gear,
-                    divider = true,
                     onClick = onClickSettings,
                 )
                 MoreRow(
                     title = stringResource(MR.strings.pref_category_about),
                     icon = TsuzukiIcons.Info,
-                    divider = false,
                     onClick = onClickAbout,
                 )
             }
@@ -183,7 +188,6 @@ fun MoreScreen(
 private fun MoreRow(
     title: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    divider: Boolean,
     value: String? = null,
     onClick: () -> Unit,
 ) {
@@ -191,7 +195,6 @@ private fun MoreRow(
         title = title,
         value = value,
         chevron = true,
-        divider = divider,
         leading = { SettingsSectionBadgeCurrent(icon) },
         onClick = onClick,
     )

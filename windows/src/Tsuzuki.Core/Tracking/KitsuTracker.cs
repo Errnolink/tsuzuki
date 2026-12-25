@@ -3,11 +3,15 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json.Nodes;
 using Tsuzuki.Core.Proto;
+using Tsuzuki.Core.Sources;
 
 namespace Tsuzuki.Core.Tracking;
 
-public sealed class KitsuTracker(HttpClient http, ITrackerCredentials credentials) : ITracker
+public sealed class KitsuTracker(HttpClient client, ITrackerCredentials credentials, TimeProvider? clock = null) : IPasswordTracker, ITrackerByIdLookup
 {
+    // Kitsu publishes no limit for reading or for the library. Our own careful choice. Its server allows 15 password sign-ins a minute:
+    // https://github.com/hummingbird-me/kitsu-server/blob/the-future/config/initializers/rack-attack.rb, read 25 December 2026.
+    private readonly TrackerHttp http = new(client, new SitePace("Kitsu", PaceRule.OneEach(TimeSpan.FromSeconds(1), burst: 3, keptForReader: 1), clock), clock ?? TimeProvider.System);
     private const string ClientId = "dd031b32d2f56c990b1425efe6c42ad847e7fe3ab46bf1299f05ecd856bdb7dd";
     private const string ClientSecret = "54d7307928f63414defd96399fc31ba847961ceaecef3a5fd93144e960c0e151";
     private const string BaseUrl = "https://kitsu.app/api/edge/";
@@ -38,24 +42,25 @@ public sealed class KitsuTracker(HttpClient http, ITrackerCredentials credential
 
     public async Task LoginAsync(string username, string password, CancellationToken ct = default)
     {
-        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        var form = new Dictionary<string, string>
         {
             ["username"] = username,
             ["password"] = password,
             ["grant_type"] = "password",
             ["client_id"] = ClientId,
             ["client_secret"] = ClientSecret,
-        });
-        using var response = await http.PostAsync(LoginUrl, form, ct).ConfigureAwait(false);
+        };
+        using var response = await http.SendAsync(() => new HttpRequestMessage(HttpMethod.Post, LoginUrl) { Content = new FormUrlEncodedContent(form) }, ct).ConfigureAwait(false);
         var body = await response.Content.ReadFromJsonAsync<JsonObject>(ct).ConfigureAwait(false);
         var token = body?["access_token"]?.GetValue<string>();
         if (!response.IsSuccessStatusCode || string.IsNullOrEmpty(token))
         {
             throw new TrackerSignInException(body?["error_description"]?.GetValue<string>() ?? "Kitsu didn't accept that email and password.");
         }
-        using var me = new HttpRequestMessage(HttpMethod.Get, BaseUrl + "users?filter[self]=true");
-        me.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        using var user = await http.SendAsync(me, ct).ConfigureAwait(false);
+        using var user = await http.SendAsync(() => new HttpRequestMessage(HttpMethod.Get, BaseUrl + "users?filter[self]=true")
+        {
+            Headers = { Authorization = new AuthenticationHeaderValue("Bearer", token) },
+        }, ct).ConfigureAwait(false);
         user.EnsureSuccessStatusCode();
         var userId = (await user.Content.ReadFromJsonAsync<JsonObject>(ct).ConfigureAwait(false))?["data"]?[0]?["id"]?.GetValue<string>()
             ?? throw new TrackerSignInException("Kitsu didn't return your account.");
@@ -66,34 +71,50 @@ public sealed class KitsuTracker(HttpClient http, ITrackerCredentials credential
 
     public async Task<IReadOnlyList<TrackSearchResult>> SearchAsync(string query, CancellationToken ct = default)
     {
-        using var response = await http.GetAsync(BaseUrl + "manga?page[limit]=20&filter[text]=" + Uri.EscapeDataString(query), ct).ConfigureAwait(false);
+        using var response = await http.SendAsync(() => new HttpRequestMessage(HttpMethod.Get, BaseUrl + "manga?page[limit]=20&filter[text]=" + Uri.EscapeDataString(query)), ct).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         var json = await response.Content.ReadFromJsonAsync<JsonObject>(ct).ConfigureAwait(false);
         var results = new List<TrackSearchResult>();
         foreach (var node in json?["data"]?.AsArray() ?? [])
         {
-            if (node is not JsonObject item || !long.TryParse(item["id"]?.GetValue<string>(), out var id))
+            if (node is JsonObject item && Result(item) is { } result)
             {
-                continue;
+                results.Add(result);
             }
-            var attributes = item["attributes"];
-            results.Add(new TrackSearchResult(
-                id,
-                attributes?["canonicalTitle"]?.GetValue<string>() ?? string.Empty,
-                "https://kitsu.app/manga/" + id,
-                attributes?["posterImage"]?["small"]?.GetValue<string>(),
-                attributes?["chapterCount"] is JsonValue count && count.TryGetValue<int>(out var chapters) ? chapters : 0,
-                attributes?["synopsis"]?.GetValue<string>()));
         }
         return results;
+    }
+
+    public async Task<TrackSearchResult?> FindByIdAsync(string externalId, CancellationToken ct = default)
+    {
+        var path = externalId.All(char.IsAsciiDigit) ? "manga?filter[id]=" : "manga?filter[slug]=";
+        using var response = await http.SendAsync(() => new HttpRequestMessage(HttpMethod.Get, BaseUrl + path + Uri.EscapeDataString(externalId)), ct).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        var json = await response.Content.ReadFromJsonAsync<JsonObject>(ct).ConfigureAwait(false);
+        return json?["data"]?.AsArray() is { Count: > 0 } items && items[0] is JsonObject item ? Result(item) : null;
+    }
+
+    private static TrackSearchResult? Result(JsonObject item)
+    {
+        if (!long.TryParse(item["id"]?.GetValue<string>(), out var id))
+        {
+            return null;
+        }
+        var attributes = item["attributes"];
+        return new TrackSearchResult(
+            id,
+            attributes?["canonicalTitle"]?.GetValue<string>() ?? string.Empty,
+            "https://kitsu.app/manga/" + id,
+            attributes?["posterImage"]?["small"]?.GetValue<string>(),
+            attributes?["chapterCount"] is JsonValue count && count.TryGetValue<int>(out var chapters) ? chapters : 0,
+            attributes?["synopsis"]?.GetValue<string>());
     }
 
     public async Task<BackupTracking> BindAsync(TrackSearchResult result, CancellationToken ct = default)
     {
         var (_, userId) = Session() ?? throw new TrackerSignInException("Sign in to Kitsu first.");
         var track = new BackupTracking { SyncId = Id, MediaId = result.RemoteId, Title = result.Title, TrackingUrl = result.Url ?? string.Empty, TotalChapters = result.TotalChapters, Status = Planned };
-        using (var find = Authorized(HttpMethod.Get, $"library-entries?filter[manga_id]={result.RemoteId}&filter[user_id]={userId}", null))
-        using (var found = await http.SendAsync(find, ct).ConfigureAwait(false))
+        using (var found = await http.SendAsync(() => Authorized(HttpMethod.Get, $"library-entries?filter[manga_id]={result.RemoteId}&filter[user_id]={userId}", null), ct).ConfigureAwait(false))
         {
             found.EnsureSuccessStatusCode();
             var json = await found.Content.ReadFromJsonAsync<JsonObject>(ct).ConfigureAwait(false);
@@ -116,25 +137,24 @@ public sealed class KitsuTracker(HttpClient http, ITrackerCredentials credential
                 },
             },
         };
-        using var create = Authorized(HttpMethod.Post, "library-entries", body);
-        using var created = await http.SendAsync(create, ct).ConfigureAwait(false);
+        using var created = await http.SendAsync(() => Authorized(HttpMethod.Post, "library-entries", body), ct).ConfigureAwait(false);
         created.EnsureSuccessStatusCode();
         var made = await created.Content.ReadFromJsonAsync<JsonObject>(ct).ConfigureAwait(false);
         track.LibraryId = long.TryParse(made?["data"]?["id"]?.GetValue<string>(), out var libraryId) ? libraryId : 0;
         return track;
     }
 
-    public async Task<BackupTracking> RefreshAsync(BackupTracking track, CancellationToken ct = default)
+    public async Task<BackupTracking?> RefreshAsync(BackupTracking track, CancellationToken ct = default)
     {
-        using var request = Authorized(HttpMethod.Get, $"library-entries?filter[id]={track.LibraryId}", null);
-        using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
+        using var response = await http.SendAsync(() => Authorized(HttpMethod.Get, $"library-entries?filter[id]={track.LibraryId}", null), ct).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         var json = await response.Content.ReadFromJsonAsync<JsonObject>(ct).ConfigureAwait(false);
-        var copy = track.Clone();
-        if (json?["data"]?.AsArray() is { Count: > 0 } entries && entries[0] is JsonObject entry)
+        if (json?["data"]?.AsArray() is not { Count: > 0 } entries || entries[0] is not JsonObject entry)
         {
-            Apply(copy, entry);
+            return null;
         }
+        var copy = track.Clone();
+        Apply(copy, entry);
         return copy;
     }
 
@@ -149,8 +169,7 @@ public sealed class KitsuTracker(HttpClient http, ITrackerCredentials credential
             ["finishedAt"] = Date(track.FinishedReadingDate),
         };
         var body = new JsonObject { ["data"] = new JsonObject { ["type"] = "libraryEntries", ["id"] = track.LibraryId.ToString(), ["attributes"] = attributes } };
-        using var request = Authorized(HttpMethod.Patch, $"library-entries/{track.LibraryId}", body);
-        using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
+        using var response = await http.SendAsync(() => Authorized(HttpMethod.Patch, $"library-entries/{track.LibraryId}", body), ct).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
     }
 

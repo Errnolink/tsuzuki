@@ -3,8 +3,6 @@ package dev.errnolink.tsuzuki.ui.settings
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxWidth
 import dev.errnolink.tsuzuki.designsystem.PillButton
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.ui.unit.dp
 
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -22,7 +20,6 @@ import cafe.adriel.voyager.core.model.StateScreenModel
 import cafe.adriel.voyager.core.model.rememberScreenModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
-import eu.kanade.presentation.components.AppBar
 import dev.errnolink.tsuzuki.ui.shell.WarningBanner
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.data.backup.create.BackupCreateJob
@@ -35,7 +32,6 @@ import kotlinx.coroutines.flow.update
 import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.i18n.MR
-import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 
 class TsuzukiCreateBackupScreen : Screen() {
@@ -111,7 +107,7 @@ class TsuzukiCreateBackupScreen : Screen() {
         state: CreateBackupScreenModel.State,
         model: CreateBackupScreenModel,
     ) {
-        options.forEachIndexed { index, option ->
+        options.forEach { option ->
             SettingsOptionRow(
                 label = stringResource(option.label),
                 checked = option.getter(state.options),
@@ -119,7 +115,6 @@ class TsuzukiCreateBackupScreen : Screen() {
                     model.toggle(option.setter, it)
                 },
                 enabled = option.enabled(state.options),
-                divider = index < options.lastIndex,
             )
         }
     }
