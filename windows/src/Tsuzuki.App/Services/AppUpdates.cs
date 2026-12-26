@@ -11,6 +11,7 @@ public enum UpdateCheck
     UpToDate,
     Ready,
     Failed,
+    DownloadFailed,
 }
 
 public static class AppUpdates
@@ -18,6 +19,9 @@ public static class AppUpdates
     private static DispatcherQueueTimer? timer;
     private static UpdateManager? manager;
     private static Task<UpdateCheck>? running;
+    private static UpdateInfo? downloading;
+    private static int percent;
+    private static bool asked;
 
     public static void Start(MainWindow window)
     {
@@ -42,7 +46,18 @@ public static class AppUpdates
 
     public static async Task CheckNowAsync()
     {
-        switch (await CheckAsync())
+        asked = true;
+        if (downloading is not null)
+        {
+            ShowDownload();
+        }
+        var result = await CheckAsync();
+        asked = false;
+        if (result != UpdateCheck.Ready)
+        {
+            AppInfoBars.Dismiss("update");
+        }
+        switch (result)
         {
             case UpdateCheck.UpToDate:
                 Toasts.Show("You're up to date", $"Tsuzuki {manager?.CurrentVersion} is the newest Windows build.", Icons.CircleCheck);
@@ -52,6 +67,9 @@ public static class AppUpdates
                 break;
             case UpdateCheck.Failed:
                 Toasts.Show("Could not check for updates", "GitHub could not be reached. Try again later.", Icons.Download);
+                break;
+            case UpdateCheck.DownloadFailed:
+                Toasts.Show("Could not download the update", "Check your connection, then try again.", Icons.Download);
                 break;
         }
     }
@@ -79,15 +97,50 @@ public static class AppUpdates
             {
                 return UpdateCheck.UpToDate;
             }
-            await manager.DownloadUpdatesAsync(update);
+            percent = 0;
+            downloading = update;
+            if (asked)
+            {
+                ShowDownload();
+            }
+            var ui = DispatcherQueue.GetForCurrentThread();
+            await manager.DownloadUpdatesAsync(update, value => ui.TryEnqueue(() =>
+            {
+                percent = value;
+                if (asked && downloading == update)
+                {
+                    AppInfoBars.SetMessage("update", Progress(update));
+                }
+            }));
             Offer(update.TargetFullRelease.Version);
             return UpdateCheck.Ready;
         }
         catch (Exception e)
         {
             Log.Error("updates", e);
-            return UpdateCheck.Failed;
+            return downloading is null ? UpdateCheck.Failed : UpdateCheck.DownloadFailed;
         }
+        finally
+        {
+            downloading = null;
+        }
+    }
+
+    private static void ShowDownload()
+    {
+        if (downloading is not { } update)
+        {
+            return;
+        }
+        AppInfoBars.Show("update", Microsoft.UI.Xaml.Controls.InfoBarSeverity.Informational,
+            $"Downloading Tsuzuki {update.TargetFullRelease.Version}",
+            Progress(update));
+    }
+
+    private static string Progress(UpdateInfo update)
+    {
+        var done = update.DeltasToTarget.Length == 0 ? $"{percent}% of {update.TargetFullRelease.Size / 1_000_000} MB" : $"{percent}%";
+        return $"{done}. You can keep reading; a restart button appears here when it's done.";
     }
 
     private static void Offer(SemanticVersion version)

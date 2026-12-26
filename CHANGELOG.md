@@ -2,6 +2,14 @@
 
 From 0.2.0 on, one release covers both apps, tagged `v<version>`. 0.1.0 is tagged `v0.1.0`. 0.3.0 and 0.3.1 shipped Android only.
 
+## 0.4.1 (Windows)
+
+Its files are part of the [v0.4.0 release](https://github.com/Errnolink/tsuzuki/releases/tag/v0.4.0).
+
+- **Updates show what they're doing.** The download has a progress bar, then a restart button. Before, 135 MB downloaded without a word.
+- **Messages at the top of the window are visible again.** In 0.4.0 "Restart to update" and sync errors were hidden for most people.
+- **A click on one of those messages** no longer drags the window.
+
 ## 0.4.0 (Android and Windows)
 
 The biggest update so far: a new look and a rebuilt reader on Android, and a Windows app that stands on its own as a manga reader. It installs over the last version and keeps your library.

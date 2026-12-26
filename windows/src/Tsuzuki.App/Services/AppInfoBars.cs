@@ -103,6 +103,7 @@ public static class AppInfoBars
         wrap.Clip = new RectangleGeometry { Rect = new Rect(0, 0, wrap.ActualWidth, 0) };
         var v = Motion.VisualOf(wrap);
         var c = v.Compositor;
+        wrap.Opacity = 1;
         v.StartAnimation("Opacity", Motion.Scalar(c, 0, 1, Motion.Short4, Curve.StandardDecelerate));
         AnimateHeight(wrap, 0, natural, closing: false, done: () =>
         {
@@ -141,6 +142,14 @@ public static class AppInfoBars
                 }
             }
         };
+    }
+
+    public static void SetMessage(string key, string message)
+    {
+        if (bars.TryGetValue(key, out var slot))
+        {
+            slot.Bar.Message = message;
+        }
     }
 
     public static void Dismiss(string key)

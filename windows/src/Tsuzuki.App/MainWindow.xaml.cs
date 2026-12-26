@@ -249,7 +249,7 @@ public sealed partial class MainWindow : Window
         var narrow = Tsuzuki.Presentation.WindowClass.Classify(windowWidth) == Tsuzuki.Presentation.WidthClass.Narrow;
         SheetCard.Margin = narrow ? new Thickness(Tz.Space.Large) : new Thickness(Tz.Space.Block);
         var pad = Tz.Space.Page(Shell.ContentClass);
-        InfoBarHost.Margin = new Thickness(pad, Tz.Space.Large, pad, 0);
+        InfoBarHost.Margin = new Thickness(pad, Tz.Size.TitleBar, pad, 0);
     }
 
     public void SetSyncState(SyncChipState state, string description, string status)
