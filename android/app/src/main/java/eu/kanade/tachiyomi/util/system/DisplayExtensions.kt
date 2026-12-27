@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.util.system
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
+import android.os.Build
 import android.view.View
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.domain.ui.model.TabletUiMode
@@ -65,7 +66,7 @@ fun Activity.hasDisplayCutout(): Boolean {
  * Checks whether if the device has a display cutout (i.e. notch, camera cutout, etc.).
  */
 fun View.hasDisplayCutout(): Boolean {
-    return rootWindowInsets?.displayCutout != null
+    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && rootWindowInsets?.displayCutout != null
 }
 
 /**

@@ -74,7 +74,8 @@ private fun normalizeHubHost(raw: String): String? {
 private fun percentDecode(value: String): String? {
     if ('%' !in value) return value
     return try {
-        URLDecoder.decode(value.replace("+", "%2B"), Charsets.UTF_8)
+        // The overload that takes a Charset only exists from Android 13 on.
+        URLDecoder.decode(value.replace("+", "%2B"), "UTF-8")
     } catch (_: IllegalArgumentException) {
         null
     }

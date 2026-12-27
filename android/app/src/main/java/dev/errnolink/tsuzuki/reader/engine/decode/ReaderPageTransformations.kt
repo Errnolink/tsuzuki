@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Picture
 import android.graphics.Rect
+import android.os.Build
 import androidx.compose.ui.graphics.Color
 import androidx.core.graphics.createBitmap
 import coil3.size.Size
@@ -155,10 +156,11 @@ private fun copiedEdgePixels(bitmap: Bitmap, columns: IntProgression, rows: IntP
 /**
  * The same pixels as [copiedEdgePixels] from a HARDWARE bitmap, without bringing the whole texture
  * back from the GPU: they are drawn unscaled into a bitmap a few pixels high, and only that one is
- * copied. Null when the bitmap is not a HARDWARE one or the system did not draw it.
+ * copied. Null when the bitmap is not a HARDWARE one, the system did not draw it, or Android is older than 9, which
+ * cannot make a bitmap from a picture.
  */
 private fun hardwareEdgePixels(bitmap: Bitmap, columns: IntProgression, rows: IntProgression): IntArray? {
-    if (bitmap.config != Bitmap.Config.HARDWARE) return null
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || bitmap.config != Bitmap.Config.HARDWARE) return null
     return try {
         val picture = Picture()
         drawEdgePixels(picture.beginRecording(maxOf(columns.count(), rows.count()), 4), bitmap, columns, rows)

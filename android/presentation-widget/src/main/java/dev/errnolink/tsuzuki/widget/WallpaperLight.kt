@@ -21,6 +21,7 @@ private const val LightFrom = 0.5f
  * A phone that tells no colours gets white words with a dark shadow, as most launchers draw theirs.
  */
 internal fun wallpaperIsLight(context: Context): Flow<Boolean> {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return flowOf(false)
     val wallpaper = WallpaperManager.getInstance(context) ?: return flowOf(false)
     return callbackFlow {
         val listener = WallpaperManager.OnColorsChangedListener { colors, which ->
