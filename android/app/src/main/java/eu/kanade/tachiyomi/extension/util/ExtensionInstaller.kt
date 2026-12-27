@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.extension.installer.Installer
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
 import eu.kanade.tachiyomi.extension.model.identityKey
+import eu.kanade.tachiyomi.extension.model.withApkPackageName
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.util.storage.getUriCompat
 import eu.kanade.tachiyomi.util.system.isPackageInstalled
@@ -96,10 +97,12 @@ internal class ExtensionInstaller(
 
                 val installer = extensionInstaller.get()
                 val approvedStores = getApprovedStores()
+                // The row's own name only keys the download; the APK is checked and stored under its real one.
+                val apkExtension = extension.withApkPackageName()
                 val verification = ExtensionApkVerifier.verify(
                     context = context,
                     apkFile = tmpFile,
-                    extension = extension,
+                    extension = apkExtension,
                     approvedStores = approvedStores,
                     enforceNonDowngrade = installer == BasePreferences.ExtensionInstaller.PRIVATE,
                 )
@@ -113,7 +116,7 @@ internal class ExtensionInstaller(
                 }
 
                 step.value = InstallStep.Installing
-                installApk(downloadId, tmpFile, installer, extension, approvedStores)
+                installApk(downloadId, tmpFile, installer, apkExtension, approvedStores)
             } catch (e: Exception) {
                 if (e is InterruptedException) {
                     // Canceled

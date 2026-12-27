@@ -6,6 +6,7 @@ import dev.errnolink.tsuzuki.mangadex.backup.NekoMergeReconciler
 import dev.errnolink.tsuzuki.sync.ExtensionSync
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.extension.interactor.RefreshExtensionStores
+import eu.kanade.domain.extension.interactor.GetExtensionsByType
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.extension.ExtensionManager
@@ -13,6 +14,7 @@ import eu.kanade.tachiyomi.extension.api.ExtensionApi
 import eu.kanade.tachiyomi.extension.api.ExtensionUpdateNotifier
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.LoadResult
+import eu.kanade.tachiyomi.extension.model.withApkPackageName
 import eu.kanade.tachiyomi.extension.util.ExtensionInstallReceiver
 import eu.kanade.tachiyomi.extension.util.ExtensionInstaller
 import eu.kanade.tachiyomi.extension.util.ExtensionLoader
@@ -64,11 +66,12 @@ class ExtensionUpdateStoreMatchTest {
     private val previousInjekt = Injekt
     private val repository = mockk<ExtensionStoreRepository>()
     private lateinit var manager: ExtensionManager
+    private lateinit var sourcePreferences: SourcePreferences
 
     @Before
     fun setUp() {
         val store = MutableTestPreferenceStore()
-        val sourcePreferences = SourcePreferences(store)
+        sourcePreferences = SourcePreferences(store)
         coEvery { repository.refreshAll() } returns emptyMap()
         Injekt = InjektScope(DefaultRegistrar())
         Injekt.addSingleton<PreferenceStore>(store)
@@ -149,6 +152,22 @@ class ExtensionUpdateStoreMatchTest {
 
         val shown = withTimeout(5_000) { manager.installedExtensionsFlow.first { it.singleOrNull()?.isObsolete == true } }
         assertFalse(shown.single().hasUpdate)
+    }
+
+    /** 0.4.0 checked the APK against the row's name, so no source could be added. */
+    @Test
+    fun `every row of the source list installs under the name in the APK`() = runBlocking {
+        val sources = listOf(1L, 2L).map { Extension.Available.Source(it, "en", "Source $it", "https://$it.invalid") }
+        offer(available(KEY_B, versionCode = 1).copy(sources = sources))
+        manager.findAvailableExtensions(force = true)
+
+        val rows = withTimeout(5_000) {
+            GetExtensionsByType(sourcePreferences, manager).subscribe().first { it.available.isNotEmpty() }
+        }.available
+
+        assertEquals(2, rows.map { it.pkgName }.distinct().size)
+        assertEquals(listOf(PKG, PKG), rows.map { it.withApkPackageName().pkgName })
+        assertEquals(installed, installed.withApkPackageName())
     }
 
     private fun offer(vararg extensions: Extension.Available) {

@@ -10,6 +10,13 @@ package eu.kanade.tachiyomi.extension.model
 val Extension.identityKey: String
     get() = "${pkgName}_${signatureHash.lowercase()}"
 
+/**
+ * This extension under the package name its APK carries. The list of available sources shows one row per
+ * source and adds "-<source id>" to the name to tell the rows apart; a real package name never has a dash.
+ */
+fun Extension.withApkPackageName(): Extension =
+    if (this is Extension.Available && '-' in pkgName) copy(pkgName = pkgName.substringBefore('-')) else this
+
 /** Whether [other] is the same package, signed by the same key, as this extension. */
 fun Extension.isSameExtensionAs(other: Extension): Boolean =
     pkgName == other.pkgName && signatureHash.equals(other.signatureHash, ignoreCase = true)

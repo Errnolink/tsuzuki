@@ -2,6 +2,10 @@
 
 From 0.2.0 on, one release covers both apps, tagged `v<version>`. 0.1.0 is tagged `v0.1.0`. 0.3.0 and 0.3.1 shipped Android only.
 
+## 0.4.2 (Android)
+
+- **Adding sources works again.** In 0.4.0 and 0.4.1, every new source ended in "Failed" with a Retry button.
+
 ## 0.4.1 (Android)
 
 - **Tsuzuki opens again on Android 10 to 13.** 0.4.0 crashed the moment it started on those versions.
