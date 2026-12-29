@@ -137,9 +137,17 @@ class MergeUseDownloadsTest {
         Injekt.addSingleton(GetCustomMangaInfo(customManga))
         Injekt.addSingleton(Json { ignoreUnknownKeys = true })
 
+        val saved = mutableMapOf<String, String>()
+        val editor = mockk<SharedPreferences.Editor>(relaxed = true)
+        every { editor.putString(any(), any()) } answers {
+            saved[firstArg()] = secondArg()
+            editor
+        }
+        every { editor.clear() } answers { saved.clear(); editor }
         val sharedPrefs = mockk<SharedPreferences>(relaxed = true) {
-            every { all } returns emptyMap<String, Any?>()
-            every { edit() } returns mockk(relaxed = true)
+            every { all } answers { saved.toMap() }
+            every { getString(any(), any()) } answers { saved[firstArg()] ?: secondArg() }
+            every { edit() } returns editor
         }
         context = mockk(relaxed = true) {
             every { this@mockk.cacheDir } returns cacheDir
@@ -392,6 +400,37 @@ class MergeUseDownloadsTest {
             assertFalse(alphaTitle.exists(), "the empty folder goes")
             delay(300)
             assertTrue(beta.exists(), "the downloads of the other source stay")
+        }
+    }
+
+    @Test
+    fun `a chapter read in the reader is deleted after a restart from its origin's folder, also without its extension`() = runBlocking {
+        val seed = seedConvertedWithSharedUrls()
+        val owner = mangaRepo.getMangaById(seed.ownerId)
+        val alpha = chapterRepo.getChapterById(seed.alphaCh1Id)!!
+        val beta = chapterRepo.getChapterById(seed.betaCh1Id)!!
+        assertNotNull(alpha.originId)
+        assertNotEquals(alpha.originId, beta.originId)
+        // The merged title has no extension of its own, and the attached source's is gone
+        sourcesById.remove(SOURCE_ALPHA)
+        val ch1DirName = provider.getChapterDirName(alpha.name, alpha.scanlator, alpha.url)
+        val alphaFile = File(downloadsRoot, "$ALPHA_SOURCE_DIR/$ALPHA_TITLE_DIR/$ch1DirName/001.jpg").apply {
+            parentFile!!.mkdirs()
+            writeText("ALPHA-PAGE")
+        }
+        val betaFile = File(downloadsRoot, "$BETA_SOURCE_DIR/$BETA_TITLE_DIR/$ch1DirName/001.jpg").apply {
+            parentFile!!.mkdirs()
+            writeText("BETA-PAGE")
+        }
+        MergeUseSwitch.withEnabled(true) {
+            // The reader queues the read chapter with the merged title, and the app restarts before it is deleted.
+            downloadManager.enqueueChaptersToDelete(listOf(alpha.copy(read = true)), owner)
+            downloadManager.deletePendingChapters()
+
+            val deadline = System.currentTimeMillis() + 3_000L
+            while (alphaFile.exists() && System.currentTimeMillis() < deadline) delay(20)
+            assertFalse(alphaFile.exists(), "the chapter read in the reader goes")
+            assertTrue(betaFile.exists(), "the other source's copy of the same chapter stays")
         }
     }
 

@@ -1725,23 +1725,23 @@ public sealed partial class DetailsPage : TzPage, ITzPage, ITransitionPage, ITra
 
     private void OnAutoBound(object? sender, (long MangaId, Tsuzuki.Core.Tracking.ITracker Tracker) bound)
     {
-        if (bound.MangaId != mangaId)
+        if (bound.MangaId != mangaId) return;
+        Ui.Enqueue(DispatcherQueue, async () =>
         {
-            return;
-        }
-        var trackerId = bound.Tracker.Id;
-        Toasts.Show(
-            "Linked to " + bound.Tracker.Name,
-            manga?.Title,
-            Icons.Check,
-            actionLabel: "Undo",
-            action: lead => _ = Log.Guard("autotrack-undo", async () =>
-            {
-                await Services.AutoTrack!.UndoAsync(mangaId, trackerId);
-                await RefreshTrackingAsync();
-            }),
-            seconds: 6);
-        _ = Log.Guard("autotrack-details-refresh", RefreshTrackingAsync);
+            if (!IsLoaded || trackingButton.Flyout?.IsOpen == true) return;
+            Toasts.Show(
+                "Linked to " + bound.Tracker.Name,
+                manga?.Title,
+                Icons.Check,
+                actionLabel: "Undo",
+                action: lead => _ = Log.Guard("autotrack-undo", async () =>
+                {
+                    await Services.AutoTrack!.UndoAsync(mangaId, bound.Tracker.Id);
+                    await RefreshTrackingAsync();
+                }),
+                seconds: 6);
+            await RefreshTrackingAsync();
+        }, "autotrack-details-refresh");
     }
 
     private bool downloadsDirty;

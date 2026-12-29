@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.data.sync.service
 import android.content.Context
 import dev.errnolink.tsuzuki.data.merge.graph.OriginKey
 import dev.errnolink.tsuzuki.data.merge.store.MergeStoreSwitch
+import dev.errnolink.tsuzuki.data.backup.BackupPreferencePolicy
 import dev.errnolink.tsuzuki.data.track.withoutTrackerLogins
 import dev.errnolink.tsuzuki.mangadex.backup.NekoBackupMapper
 import dev.errnolink.tsuzuki.sync.FileMergeRules
@@ -44,6 +45,10 @@ data class SyncResult(
     /** The request advertised chapter-delta, so uncapped category echo rules do not apply. */
     val chapterDelta: Boolean = false,
     // KMK <--
+    /** The hub said `X-Sync-Categories: true`: the list in [backup] is the whole of it, also when empty. */
+    val categoriesComplete: Boolean = false,
+    /** Only the manager knows when the phone has actually applied the file identified by this tag. */
+    val webDavEtag: String? = null,
 ) {
     val protocolV2: Boolean get() = acknowledgement != null
 }
@@ -143,6 +148,7 @@ abstract class SyncService(
             mergeSourcesLists(localSyncData.backup?.backupSources, remoteSyncData.backup?.backupSources)
         val mergedPreferencesList =
             mergePreferencesLists(localSyncData.backup?.backupPreferences, remoteSyncData.backup?.backupPreferences?.withoutTrackerLogins())
+                .filterNot { BackupPreferencePolicy.localOnly(it.key) }
         val mergedSourcePreferencesList = mergeSourcePreferencesLists(
             localSyncData.backup?.backupSourcePreferences,
             remoteSyncData.backup?.backupSourcePreferences,
@@ -341,93 +347,14 @@ abstract class SyncService(
         localSources: List<BackupSource>?,
         remoteSources: List<BackupSource>?,
     ): List<BackupSource> {
-        val logTag = "MergeSources"
-
-        // Create maps using sourceId as key
-        val localSourceMap = localSources?.associateBy { it.sourceId } ?: emptyMap()
-        val remoteSourceMap = remoteSources?.associateBy { it.sourceId } ?: emptyMap()
-
-        logcat(LogPriority.DEBUG, logTag) {
-            "Starting source merge. Local sources: ${localSources?.size}, Remote sources: ${remoteSources?.size}"
-        }
-
-        // Merge both source maps
-        val mergedSources = (localSourceMap.keys + remoteSourceMap.keys).distinct().mapNotNull { sourceId ->
-            val localSource = localSourceMap[sourceId]
-            val remoteSource = remoteSourceMap[sourceId]
-
-            logcat(LogPriority.DEBUG, logTag) {
-                "Processing source ID: $sourceId. Local source: ${localSource != null}, " +
-                    "Remote source: ${remoteSource != null}"
-            }
-
-            when {
-                localSource != null && remoteSource == null -> {
-                    logcat(LogPriority.DEBUG, logTag) { "Using local source: ${localSource.name}." }
-                    localSource
-                }
-                remoteSource != null && localSource == null -> {
-                    logcat(LogPriority.DEBUG, logTag) { "Using remote source: ${remoteSource.name}." }
-                    remoteSource
-                }
-                else -> {
-                    logcat(LogPriority.DEBUG, logTag) { "Remote and local is not empty: $sourceId. Skipping." }
-                    null
-                }
-            }
-        }
-
-        logcat(LogPriority.DEBUG, logTag) { "Source merge completed. Total merged sources: ${mergedSources.size}" }
-
-        return mergedSources
+        return mergeBy(localSources, remoteSources) { it.sourceId }
     }
 
     private fun mergePreferencesLists(
         localPreferences: List<BackupPreference>?,
         remotePreferences: List<BackupPreference>?,
     ): List<BackupPreference> {
-        val logTag = "MergePreferences"
-
-        // Create maps using key as the unique identifier
-        val localPreferencesMap = localPreferences?.associateBy { it.key } ?: emptyMap()
-        val remotePreferencesMap = remotePreferences?.associateBy { it.key } ?: emptyMap()
-
-        logcat(LogPriority.DEBUG, logTag) {
-            "Starting preferences merge. Local preferences: ${localPreferences?.size}, " +
-                "Remote preferences: ${remotePreferences?.size}"
-        }
-
-        // Merge both preferences maps
-        val mergedPreferences = (localPreferencesMap.keys + remotePreferencesMap.keys).distinct().mapNotNull { key ->
-            val localPreference = localPreferencesMap[key]
-            val remotePreference = remotePreferencesMap[key]
-
-            logcat(LogPriority.DEBUG, logTag) {
-                "Processing preference key: $key. Local preference: ${localPreference != null}, " +
-                    "Remote preference: ${remotePreference != null}"
-            }
-
-            when {
-                localPreference != null && remotePreference == null -> {
-                    logcat(LogPriority.DEBUG, logTag) { "Using local preference: ${localPreference.key}." }
-                    localPreference
-                }
-                remotePreference != null && localPreference == null -> {
-                    logcat(LogPriority.DEBUG, logTag) { "Using remote preference: ${remotePreference.key}." }
-                    remotePreference
-                }
-                else -> {
-                    logcat(LogPriority.DEBUG, logTag) { "Both remote and local have keys. Skipping: $key" }
-                    null
-                }
-            }
-        }
-
-        logcat(LogPriority.DEBUG, logTag) {
-            "Preferences merge completed. Total merged preferences: ${mergedPreferences.size}"
-        }
-
-        return mergedPreferences
+        return mergeBy(localPreferences, remotePreferences) { it.key }
     }
 
     private fun mergeSourcePreferencesLists(
@@ -500,56 +427,14 @@ abstract class SyncService(
         localSearches: List<BackupSavedSearch>?,
         remoteSearches: List<BackupSavedSearch>?,
     ): List<BackupSavedSearch> {
-        val logTag = "MergeSavedSearches"
+        return mergeBy(localSearches, remoteSearches) { it.source to it.name }
+    }
 
-        // Define a function to create a composite key from a BackupSavedSearch
-        fun searchCompositeKey(search: BackupSavedSearch): String {
-            return "${search.name}|${search.source}"
-        }
-
-        // Create maps using the composite key
-        val localSearchMap = localSearches?.associateBy { searchCompositeKey(it) } ?: emptyMap()
-        val remoteSearchMap = remoteSearches?.associateBy { searchCompositeKey(it) } ?: emptyMap()
-
-        logcat(LogPriority.DEBUG, logTag) {
-            "Starting saved searches merge. Local saved searches: ${localSearches?.size}, " +
-                "Remote saved searches: ${remoteSearches?.size}"
-        }
-
-        // Merge both saved searches maps
-        val mergedSearches = (localSearchMap.keys + remoteSearchMap.keys).distinct().mapNotNull { compositeKey ->
-            val localSearch = localSearchMap[compositeKey]
-            val remoteSearch = remoteSearchMap[compositeKey]
-
-            logcat(LogPriority.DEBUG, logTag) {
-                "Processing saved search key: $compositeKey. Local search: ${localSearch != null}, " +
-                    "Remote search: ${remoteSearch != null}"
-            }
-
-            when {
-                localSearch != null && remoteSearch == null -> {
-                    logcat(LogPriority.DEBUG, logTag) { "Using local saved search: ${localSearch.name}." }
-                    localSearch
-                }
-                remoteSearch != null && localSearch == null -> {
-                    logcat(LogPriority.DEBUG, logTag) { "Using remote saved search: ${remoteSearch.name}." }
-                    remoteSearch
-                }
-
-                else -> {
-                    logcat(LogPriority.DEBUG, logTag) {
-                        "No saved search found for composite key: $compositeKey. Skipping."
-                    }
-                    null
-                }
-            }
-        }
-
-        logcat(LogPriority.DEBUG, logTag) {
-            "Saved searches merge completed. Total merged saved searches: ${mergedSearches.size}"
-        }
-
-        return mergedSearches
+    private inline fun <T, K> mergeBy(local: List<T>?, remote: List<T>?, key: (T) -> K): List<T> {
+        val merged = LinkedHashMap<K, T>()
+        local.orEmpty().forEach { merged[key(it)] = it }
+        remote.orEmpty().forEach { merged.putIfAbsent(key(it), it) }
+        return merged.values.toList()
     }
     // SY <--
 }

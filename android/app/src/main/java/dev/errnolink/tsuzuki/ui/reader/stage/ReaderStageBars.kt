@@ -43,7 +43,9 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import dev.errnolink.tsuzuki.designsystem.GlassContext
 import dev.errnolink.tsuzuki.designsystem.KasaneSprings
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
@@ -140,6 +142,10 @@ internal fun ReaderStageBars(
         onDispose { stage.small = { null } }
     }
 
+    DisposableEffect(stage, cards, scrub, scrubHeld) {
+        stage.covered = { cards.card != null || scrub.held || scrubHeld.value > 0f || overview.value || capture.value }
+        onDispose { stage.covered = { false } }
+    }
     DisposableEffect(stage) {
         stage.onWholeChapter = { overview.value = true }
         onDispose { stage.onWholeChapter = {} }
@@ -235,6 +241,7 @@ internal fun ReaderStageBars(
                     onBack = { leaving = true },
                 )
                 if (sideSlider) {
+                    DisposableEffect(stage) { onDispose { stage.sliderAt = Rect.Zero } }
                     // The card needs the room; the slider comes back with the row.
                     Box(
                         Modifier
@@ -245,7 +252,12 @@ internal fun ReaderStageBars(
                         SideSlider(
                             stage, shownPage, totalPages, strip, scrub,
                             stripProgress.takeIf { landing == null }, onLeft = sliderOnLeft, enabled = controls && !cards.open, back = back,
-                            onBack = ::goBack, onBounds = { sliderBounds = it }, onJump = ::jump,
+                            onBack = ::goBack,
+                            onBounds = {
+                                sliderBounds = it
+                                stage.sliderAt = it
+                            },
+                            onJump = ::jump,
                         )
                     }
                 }
@@ -367,23 +379,36 @@ internal fun Modifier.arriving(stage: ReaderStageState, distance: Float, across:
 private fun BoxScope.TopShade(stage: ReaderStageState) {
     Box(
         Modifier.matchParentSize().drawBehind {
-            val line = stage.topEdge - stage.origin.y
-            val soft = 64.dp.toPx()
-            val under = ((line - stage.card(stage.pose()).top) / 16.dp.toPx()).coerceIn(0f, 1f)
-            val shade = stage.progress.value.coerceIn(0f, 1f) * under
+            val shade = stage.topShade(this)
             if (shade == 0f) return@drawBehind
+            val end = stage.topEdge - stage.origin.y + TopShadeSoft.toPx()
             drawRect(
-                Brush.verticalGradient(
-                    0f to StageColor.copy(alpha = 0.96f),
-                    0.4f to StageColor.copy(alpha = 0.9f),
-                    0.65f to StageColor.copy(alpha = 0.62f),
-                    0.85f to StageColor.copy(alpha = 0.18f),
-                    1f to StageColor.copy(alpha = 0f),
-                    endY = line + soft,
-                ),
-                size = Size(size.width, line + soft),
+                Brush.verticalGradient(*TopShadeColors, endY = end),
+                size = Size(size.width, end),
                 alpha = shade,
             )
         },
     )
+}
+
+/** So far below the top line its shade ends. */
+internal val TopShadeSoft = 64.dp
+
+/** How dense the shade is on its way from the upper edge to its end. */
+private val TopShadeStops = listOf(0f to 0.96f, 0.4f to 0.9f, 0.65f to 0.62f, 0.85f to 0.18f, 1f to 0f)
+private val TopShadeColors = Array(TopShadeStops.size) { TopShadeStops[it].let { (at, alpha) -> at to StageColor.copy(alpha = alpha) } }
+
+/** The density of the shade at [at], 0 the upper edge and 1 its end. */
+internal fun topShadeAlpha(at: Float): Float {
+    val next = TopShadeStops.indexOfFirst { it.first > at }
+    if (next <= 0) return if (next == 0) TopShadeStops.first().second else 0f
+    val (from, dense) = TopShadeStops[next - 1]
+    val (to, light) = TopShadeStops[next]
+    return lerp(dense, light, (at - from) / (to - from))
+}
+
+/** How much of the shade there is: none where the page ends below the top line. */
+internal fun ReaderStageState.topShade(density: Density): Float {
+    val under = ((topEdge - origin.y - card(pose()).top) / with(density) { 16.dp.toPx() }).coerceIn(0f, 1f)
+    return progress.value.coerceIn(0f, 1f) * under
 }

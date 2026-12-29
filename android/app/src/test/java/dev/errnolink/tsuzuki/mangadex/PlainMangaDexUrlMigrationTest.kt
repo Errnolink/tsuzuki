@@ -122,6 +122,25 @@ class PlainMangaDexUrlMigrationTest {
         assertEquals("/manga/a", db.mergedQueries.selectAll().executeAsList().single().manga_url)
     }
 
+    @Test
+    fun `a Neko wrapper keeps its shared address when only its MangaDex child loses the slash`() = runTest {
+        val url = "/manga/a/"
+        val part = manga(url, favorite = false)
+        val parent = manga(url, favorite = true, source = 6969L)
+        db.mergedQueries.insert(true, true, 0, 0, true, parent, url, part, url, MANGADEX)
+        db.mergedQueries.insert(false, true, 0, -1, true, parent, url, parent, url, 6969L)
+
+        migrate()
+        migrate()
+
+        assertEquals(mapOf(part to "/manga/a", parent to url), urls())
+        val refs = db.mergedQueries.selectByMergeId(parent).executeAsList()
+        assertEquals(listOf(url, url), refs.map { it.merge_url })
+        assertEquals(url, refs.single { it.manga_id == parent }.manga_url)
+        assertEquals("/manga/a", refs.single { it.manga_id == part }.manga_url)
+        assertEquals(parent, db.mergedQueries.infoParent(part, "/manga/a").executeAsOne())
+    }
+
     private fun urls() = db.mangasQueries.getAllManga().executeAsList().associate { it._id to it.url }
 
     private fun manga(url: String, favorite: Boolean, source: Long = MANGADEX): Long {

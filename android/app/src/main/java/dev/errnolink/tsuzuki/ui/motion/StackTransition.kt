@@ -72,6 +72,7 @@ import tachiyomi.presentation.core.util.collectAsState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import uy.kohesive.injekt.api.get
+import dev.errnolink.tsuzuki.ui.linkcard.LocalLinkCover
 import dev.errnolink.tsuzuki.ui.linkcard.TitleArrival
 import dev.errnolink.tsuzuki.ui.linkcard.TitlePreviewScreen
 import dev.errnolink.tsuzuki.ui.shell.LocalShellArrivals
@@ -492,7 +493,14 @@ private fun ScreenLayer(
         onDispose { inertNav.navigationEventDispatcher.dispose() }
     }
     val navOwner = if (interactive) realNav else inertNav
+    val linkCover = when (screen) {
+        is MangaScreen -> remember(screen) { TitleArrival.coverFor(screen.mangaId) }
+        is TitlePreviewScreen -> LocalLinkCover.current
+        else -> null
+    }
+    if (screen is MangaScreen && linkCover != null) SideEffect { TitleArrival.release(screen.mangaId) }
     CompositionLocalProvider(
+        LocalLinkCover provides linkCover,
         LocalHeroFrame provides frame,
         LocalShellTopOwner provides screen.key,
         // DET-04: only the moving front layer consumes stage progress; a layer beneath a

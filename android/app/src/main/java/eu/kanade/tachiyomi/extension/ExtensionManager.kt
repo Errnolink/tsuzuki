@@ -12,7 +12,6 @@ import eu.kanade.tachiyomi.extension.model.AvailableExtensionVersionComparator
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.model.InstallStep
 import eu.kanade.tachiyomi.extension.model.LoadResult
-import eu.kanade.tachiyomi.extension.model.findAvailable
 import eu.kanade.tachiyomi.extension.model.identityKey
 import eu.kanade.tachiyomi.extension.model.isOutdatedComparedTo
 import eu.kanade.tachiyomi.extension.util.ExtensionInstallReceiver
@@ -41,6 +40,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import logcat.LogPriority
+import mihon.domain.extension.model.ExtensionStore
+import mihon.domain.extension.repository.ExtensionIndexFailure
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.model.StubSource
@@ -118,6 +119,8 @@ class ExtensionManager(
 
     val installedExtensionsFlow = sourceRegistrations.map { it.extensions }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    internal fun loadedExtensions(): List<Extension.Installed> = installedExtensionMapFlow.value.values.toList()
 
     private var subLanguagesEnabledOnFirstRun = preferences.enabledLanguages().isSet()
 
@@ -209,16 +212,24 @@ class ExtensionManager(
     private var lastIndexFetch = 0L
     private val INDEX_KEEP_MILLIS = 6 * 60 * 60_000L
 
-    /**
-     * Finds the available extensions in the [api] and updates [availableExtensionMapFlow].
-     */
-    /** With [onFailure] the caller tells the reader when no store answers, and what was there stays. */
+    /** Preserve the last in-memory offers of unavailable stores, never those removed or disabled. */
     suspend fun findAvailableExtensions(force: Boolean = false, onFailure: ((Throwable) -> Unit)? = null) {
         val now = System.currentTimeMillis()
         if (!force && availableExtensionMapFlow.value.isNotEmpty() && now - lastIndexFetch < INDEX_KEEP_MILLIS) return
-        val extensions: List<Extension.Available> = try {
-            var fault: Throwable? = null
-            api.findExtensions { fault = it }.also { fault?.let { if (onFailure != null) return onFailure(it) } }
+        val failed = mutableMapOf<String, String>()
+        var fault: Throwable? = null
+        val extensions = try {
+            val fetched = api.findExtensions {
+                if (it is ExtensionIndexFailure) failed[it.store.indexUrl] = it.store.signingKey
+                fault = it.cause ?: it
+            }
+            if (fault != null && failed.isEmpty()) {
+                fault?.let { onFailure?.invoke(it) }
+                return
+            }
+            if (failed.isEmpty()) fetched else fetched + availableExtensionMapFlow.value.values.filter {
+                it.signatureHash.equals(failed[it.store.indexUrl], ignoreCase = true)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -227,18 +238,24 @@ class ExtensionManager(
             withUIContext { context.toast(MR.strings.extension_api_error) }
             return
         }
-        lastIndexFetch = now
+        lastIndexFetch = if (failed.isEmpty()) now else 0L
+        fault?.let { onFailure?.invoke(it) }
 
         enableAdditionalSubLanguages(extensions)
 
         // KMK -->
         // Several stores can list the same package signed by the same key: keep the newest one, which is
         // also the one updatedInstalledExtensionsStatuses picks as the update.
-        availableExtensionMapFlow.value = extensions
-            .groupBy { it.identityKey }
+        val available = extensions.groupBy { it.identityKey }
             .mapValues { (_, sameExtensions) -> sameExtensions.maxWith(AvailableExtensionVersionComparator) }
-        // KMK <--
-        updatedInstalledExtensionsStatuses(extensions)
+        // An empty index also counts as a reply. Don't infer deletion from some other store's offers.
+        val enabled = if (installedExtensionMapFlow.value.values.any { it.store != null && it.identityKey !in available }) {
+            api.enabledStores()
+        } else {
+            emptyList()
+        }
+        availableExtensionMapFlow.value = available
+        updatedInstalledExtensionsStatuses(available, enabled, failed.keys)
         setupAvailableExtensionsSourcesDataMap(extensions)
     }
 
@@ -272,36 +289,29 @@ class ExtensionManager(
         subLanguagesEnabledOnFirstRun = true
     }
 
-    /**
-     * Sets the update field of the installed extensions with the given [availableExtensions].
-     *
-     * @param availableExtensions The list of extensions given by the [api].
-     */
-    private fun updatedInstalledExtensionsStatuses(availableExtensions: List<Extension.Available>) {
+    private fun updatedInstalledExtensionsStatuses(
+        available: Map<String, Extension.Available>,
+        enabled: List<ExtensionStore>,
+        failed: Set<String>,
+    ) {
         val installedExtensionsMap = installedExtensionMapFlow.value.toMutableMap()
         var changed = false
         for ((pkgName, extension) in installedExtensionsMap) {
-            // KMK -->
-            val availableExt = extension.findAvailable(availableExtensions)
-            // KMK <--
-
-            if (availableExt == null &&
-                (!extension.isObsolete || /* KMK --> */ extension.hasUpdate /* KMK <-- */)
-            ) {
-                // Ext not found: Set isObsolete & clear hasUpdate
-                installedExtensionsMap[pkgName] = extension.copy(
-                    isObsolete = true,
-                    // KMK -->
-                    hasUpdate = false,
-                    // KMK <--
-                )
+            val availableExt = available[extension.identityKey]
+            if (availableExt == null) {
+                val origin = extension.store?.indexUrl
+                if (origin in failed) continue
+                val obsolete = enabled.any {
+                    it.indexUrl == origin && it.signingKey.equals(extension.signatureHash, ignoreCase = true)
+                }
+                if (extension.isObsolete == obsolete && !extension.hasUpdate) continue
+                installedExtensionsMap[pkgName] = extension.copy(isObsolete = obsolete, hasUpdate = false)
                 changed = true
-                // SY -->
             } else if (extension.isBlacklisted() && !extension.isRedundant) {
                 installedExtensionsMap[pkgName] = extension.copy(isRedundant = true)
                 changed = true
                 // SY <--
-            } else if (availableExt != null) {
+            } else {
                 // Ext found: Update installed extensions with new information from repo
                 // Also clear isObsolete and set new repo Name if needed
                 val hasUpdate = extension.updateExists(availableExt)

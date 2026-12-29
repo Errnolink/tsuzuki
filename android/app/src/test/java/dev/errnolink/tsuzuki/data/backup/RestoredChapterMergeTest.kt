@@ -30,6 +30,17 @@ class RestoredChapterMergeTest {
     }
 
     @Test
+    fun `a stale sync reply does not put back a removed bookmark`() {
+        val local = chapter(read = false, page = 2, version = 5)
+        val stale = chapter(read = true, page = 21, version = 4, bookmark = true)
+
+        val merged = RestoredChapterMerge.merge(stale, local, isSync = true)
+
+        assertEquals(false, merged.bookmark)
+        assertEquals(false, merged.read)
+        assertEquals(2, merged.lastPageRead)
+    }
+    @Test
     fun `newer progress from another device is applied`() {
         val local = chapter(read = false, page = 3, version = 2)
         val remote = chapter(read = true, page = 40, version = 3)
@@ -38,6 +49,18 @@ class RestoredChapterMergeTest {
 
         assertTrue(merged.read)
         assertEquals(40, merged.lastPageRead)
+    }
+
+    @Test
+    fun `a file without chapter metadata cannot erase a local origin or lower its version`() {
+        val memo = kotlinx.serialization.json.JsonObject(mapOf("nekoOriginRemoved" to kotlinx.serialization.json.JsonPrimitive(true)))
+        val local = chapter(read = false, page = 30, version = 12).copy(memo = memo)
+        val older = chapter(read = false, page = 5)
+
+        val merged = RestoredChapterMerge.merge(older, local, isSync = false)
+        assertEquals(memo, merged.memo)
+        assertEquals(12, merged.version)
+        assertEquals(30, merged.lastPageRead)
     }
 
     @Test

@@ -5,12 +5,16 @@ import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 import android.view.ViewTreeObserver
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.runtime.withFrameNanos
 import cafe.adriel.voyager.navigator.Navigator
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import kotlinx.coroutines.withTimeoutOrNull
 import tachiyomi.core.common.Constants
+
+internal val LocalLinkCover = compositionLocalOf<ImageBitmap?> { null }
 
 /**
  * The step from the link card that has become a page to the same page in the app. The app's window is not shown
@@ -24,6 +28,18 @@ internal object TitleArrival {
 
     private var title: Long? = null
     private var since = 0L
+    private var cover: Pair<Long, ImageBitmap>? = null
+
+    fun carry(mangaId: Long, image: ImageBitmap?) {
+        cover = image?.let { mangaId to it }
+    }
+
+    fun coverFor(mangaId: Long): ImageBitmap? = cover?.takeIf { it.first == mangaId }?.second
+
+    /** The page of [mangaId] holds the cover now; the hand-off is over. */
+    fun release(mangaId: Long) {
+        if (cover?.first == mangaId) cover = null
+    }
 
     /** Opens [mangaId] in the app, on top of nothing but the home page. */
     fun intent(context: Context, mangaId: Long, grown: Boolean): Intent =
@@ -39,7 +55,9 @@ internal object TitleArrival {
     /** Called when an intent reaches the app, before anything is drawn. */
     fun hold(activity: Activity, intent: Intent) {
         if (!intent.getBooleanExtra(FromCard, false)) return
-        title = intent.getLongExtra(Constants.MANGA_EXTRA, 0L).takeIf { it > 0L } ?: return
+        val arriving = intent.getLongExtra(Constants.MANGA_EXTRA, 0L).takeIf { it > 0L } ?: return
+        if (cover != null && cover?.first != arriving) cover = null
+        title = arriving
         since = SystemClock.uptimeMillis()
         val decor = activity.window.decorView
         decor.viewTreeObserver.addOnPreDrawListener(
@@ -61,6 +79,6 @@ internal object TitleArrival {
             while ((navigator.lastItem as? MangaScreen)?.mangaId != expected) withFrameNanos { }
             repeat(3) { withFrameNanos { } }
         }
-        title = null
+        if (title == expected) title = null
     }
 }

@@ -17,7 +17,7 @@ namespace Tsuzuki.Core.Tests;
 /// </summary>
 public sealed class SyncMergeCasesTests : IDisposable
 {
-    private const string SharedFile = "cb67e923d99db9e51fa64bb31ac6291b8533507816beac643584f6d0d3984553";
+    private const string SharedFile = "346c08ffc5cf91ecb49159476ca38bac095c98c71a86515124869ed1cbe4298b";
     private const int UnknownField = 30001;
 
     private static readonly string FilePath = Path.Combine(AppContext.BaseDirectory, "Sync", "merge-cases.json");

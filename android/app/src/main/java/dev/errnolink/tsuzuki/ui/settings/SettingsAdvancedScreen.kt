@@ -561,7 +561,8 @@ val prefKeys: Set<String> = setOf(
     ): Preference.PreferenceGroup {
         val context = LocalContext.current
         val uriHandler = LocalUriHandler.current
-        val extensionInstallerPref = basePreferences.extensionInstaller()
+        val extensionInstallerPref = remember(basePreferences) { basePreferences.extensionInstaller() }
+        val installer by extensionInstallerPref.collectAsState()
         var shizukuMissing by rememberSaveable { mutableStateOf(false) }
         val trustExtension = remember { Injekt.get<TrustExtension>() }
 
@@ -587,14 +588,7 @@ val prefKeys: Set<String> = setOf(
             Preference.PreferenceItem.ListPreference(
                 preference = extensionInstallerPref,
                 entries = extensionInstallerPref.entries
-                    .filter {
-                        // TODO: allow private option in stable versions once URL handling is more fleshed out
-                        if (isReleaseBuildType) {
-                            it != BasePreferences.ExtensionInstaller.PRIVATE
-                        } else {
-                            true
-                        }
-                    }
+                    .filter { !isReleaseBuildType || it == installer || it != BasePreferences.ExtensionInstaller.PRIVATE }
                     .associateWith { stringResource(it.titleRes) }
                     .toImmutableMap(),
                 title = stringResource(MR.strings.ext_installer_pref),

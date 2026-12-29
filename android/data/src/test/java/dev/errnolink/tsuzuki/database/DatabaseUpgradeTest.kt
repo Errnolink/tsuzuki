@@ -85,6 +85,27 @@ class DatabaseUpgradeTest {
     }
 
     @Test
+    fun `upgrading a 0_4_2 library keeps every row and installs the fresh schema`() {
+        createVersion57()
+        Database::class.schema.migrate(driver, 57, 61)
+        driver.execute(null, "INSERT INTO merge_origin(_id, manga_id, source, url, role) VALUES (1, 1, 7, '/x', 'primary')", 0)
+        driver.execute(null, "UPDATE chapters SET origin_id = 1 WHERE manga_id = 1", 0)
+        val before = driver.names("table").associateWith { driver.rows("SELECT * FROM $it") }
+
+        Database::class.schema.migrate(driver, 61, Database::class.schema.version)
+
+        before.forEach { (table, rows) -> assertEquals(rows, driver.rows("SELECT * FROM $table"), table) }
+        assertEquals(listOf(listOf("ok")), driver.rows("PRAGMA integrity_check"))
+        assertEquals(emptyList<List<String?>>(), driver.rows("PRAGMA foreign_key_check"))
+        JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { fresh ->
+            Database::class.schema.create(fresh)
+            listOf("index", "trigger", "view").forEach { type ->
+                assertEquals(fresh.definitions(type), driver.definitions(type), type)
+            }
+        }
+    }
+
+    @Test
     fun `an upgraded database has the schema of a new one`() {
         createVersion57()
         upgrade()

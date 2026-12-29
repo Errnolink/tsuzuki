@@ -15,7 +15,7 @@ public static class SourceSettingsDialog
         {
             settings = await source.GetSettingsAsync();
         }
-        catch (Exception e) when (e is HttpRequestException or ExtensionHostException or IOException)
+        catch (Exception e) when (e is HttpRequestException or ExtensionHostException or IOException or InvalidDataException)
         {
             Toasts.Show($"Couldn't open the settings of {source.Name}", e.Message, Icons.Alert);
             return false;
@@ -71,7 +71,7 @@ public static class SourceSettingsDialog
                     problem.Visibility = Visibility.Visible;
                 }
             }
-            catch (Exception failure) when (failure is HttpRequestException or ExtensionHostException or IOException)
+            catch (Exception failure) when (failure is HttpRequestException or ExtensionHostException or IOException or InvalidDataException)
             {
                 e.Cancel = true;
                 problem.Text = "Not saved. " + failure.Message;

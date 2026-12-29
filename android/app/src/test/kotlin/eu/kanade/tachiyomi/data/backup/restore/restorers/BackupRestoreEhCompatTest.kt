@@ -82,6 +82,9 @@ class BackupRestoreEhCompatTest {
             },
         )
         Injekt.addSingleton(LibraryPreferences(preferences))
+        Injekt.addSingleton(
+            mockk<dev.errnolink.tsuzuki.data.SmartUpdateDates> { every { areCurrent() } returns true },
+        )
         Injekt.addSingleton(BackupPreferences(preferences))
         Injekt.addSingleton(dev.errnolink.tsuzuki.preference.TsuzukiPreferences(preferences))
         mockkStatic(WorkManagerImpl::class)

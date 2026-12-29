@@ -17,6 +17,8 @@ import tachiyomi.domain.chapter.model.Chapter
 data class WebtoonViewerConfigUiModel(
     val initialIndex: Int = 0,
     val activeChapterId: Long? = null,
+    /** The active chapter when the reader chose it; the strip jumps to it. A chapter scrolled into leaves the strip where it is. */
+    val openedByHand: Long? = null,
     val backgroundColor: Color = Color.Transparent,
     val colorFilter: ColorFilter? = null,
     val contentPadding: PaddingValues = PaddingValues(bottom = 0.dp),

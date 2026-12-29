@@ -58,8 +58,8 @@ class KotatsuBackupConverterTest {
                "rating":-1.0,"cover_url":"https://mangafire.to/cover.jpg","state":"FINISHED","author":"A. Author","source":"MANGAFIRE_EN","tags":[]}}]
         """.trimIndent()
         val history = """
-            [{"manga_id":$mdMangaId,"created_at":1731000000000,"updated_at":1731000100000,"chapter_id":$chapterAId,"page":3,"scroll":0.1,"percent":1.0,"chapters_count":3,"manga":$mdMangaJson},
-             {"manga_id":$mdMangaId,"created_at":1731000000000,"updated_at":1731000200000,"chapter_id":$chapterBId,"page":7,"scroll":0.3,"percent":0.5,"chapters_count":3,"manga":$mdMangaJson}]
+            [{"manga_id":$mdMangaId,"created_at":1731000000000,"updated_at":1731000100000,"chapter_id":$chapterAId,"page":3,"scroll":0.1,"percent":1.0,"chapters":3,"manga":$mdMangaJson},
+             {"manga_id":$mdMangaId,"created_at":1731000000000,"updated_at":1731000200000,"chapter_id":$chapterBId,"page":7,"scroll":0.3,"percent":0.5,"chapters":3,"manga":$mdMangaJson}]
         """.trimIndent()
         val bookmarks = """
             [{"manga":$mdMangaJson,"tags":[],
@@ -90,7 +90,7 @@ class KotatsuBackupConverterTest {
         mangaDex: SourceIdentity? = mangaDexSource,
     ): KotatsuConversion {
         val backup = KotatsuBackupReader.read(ByteArrayInputStream(bytes))
-        return KotatsuBackupConverter(sources, mangaDex) { chapters }.convert(backup)
+        return KotatsuBackupConverter(sources, mangaDex) { _, _, _ -> chapters }.convert(backup)
     }
 
     @Test
@@ -167,7 +167,7 @@ class KotatsuBackupConverterTest {
 
     @Test
     fun `history only titles restore as non-favourite entries with progress`() = runTest {
-        val history = """[{"manga_id":$mdMangaId,"created_at":1731000000000,"updated_at":1731000300000,"chapter_id":$chapterCId,"page":1,"scroll":0.0,"percent":1.0,"chapters_count":3,"manga":$mdMangaJson}]"""
+        val history = """[{"manga_id":$mdMangaId,"created_at":1731000000000,"updated_at":1731000300000,"chapter_id":$chapterCId,"page":1,"scroll":0.0,"percent":1.0,"chapters":3,"manga":$mdMangaJson}]"""
         val conversion = convert(zip("history" to history, "index" to "[]"))
 
         val md = conversion.backup.backupManga.single()
@@ -201,7 +201,7 @@ class KotatsuBackupConverterTest {
         }
         val chapterFiveId = KotatsuIds.mangaId("MANGADEX", "chapter-5")
         val history = """
-            [{"manga_id":$mdMangaId,"created_at":1731000000000,"updated_at":1731000400000,"chapter_id":$chapterFiveId,"page":3,"scroll":0.4,"percent":0.4,"chapters_count":6,"manga":$mdMangaJson}]
+            [{"manga_id":$mdMangaId,"created_at":1731000000000,"updated_at":1731000400000,"chapter_id":$chapterFiveId,"page":3,"scroll":0.4,"percent":0.4,"chapters":6,"manga":$mdMangaJson}]
         """.trimIndent()
         val conversion = convert(zip("history" to history, "index" to "[]"), chapters = chapters)
 
@@ -223,7 +223,7 @@ class KotatsuBackupConverterTest {
         }
         val currentId = KotatsuIds.mangaId("MANGADEX", "chapter-c")
         val history = """
-            [{"manga_id":$mdMangaId,"created_at":1731000000000,"updated_at":1731000400000,"chapter_id":$currentId,"page":2,"scroll":0.1,"percent":0.2,"chapters_count":6,"manga":$mdMangaJson}]
+            [{"manga_id":$mdMangaId,"created_at":1731000000000,"updated_at":1731000400000,"chapter_id":$currentId,"page":2,"scroll":0.1,"percent":0.2,"chapters":6,"manga":$mdMangaJson}]
         """.trimIndent()
         val restored = convert(zip("history" to history, "index" to "[]"), chapters = chapters)
             .backup.backupManga.single().chapters.associateBy { it.url }
@@ -236,7 +236,94 @@ class KotatsuBackupConverterTest {
     }
 
     @Test
-    fun `unavailable chapter lists keep the title and report lost progress`() = runTest {
+    fun `the last page of chapter ten is halfway through twenty while the last chapter at 99 percent is not finished`() = runTest {
+        val list = (20 downTo 1).map { KotatsuChapter("/chapter/part-$it", "Chapter $it", it.toDouble()) }
+        suspend fun restored(number: Int, percent: Float): Boolean {
+            val id = KotatsuIds.mangaId("MANGADEX", "part-$number")
+            val row = """[{"chapter_id":$id,"updated_at":1700000000001,"page":4,"percent":$percent,"chapters":20,"manga":$mdMangaJson}]"""
+            return convert(zip("history" to row), chapters = list).backup.backupManga.single().chapters
+                .single { it.chapterNumber == number.toFloat() }.read
+        }
+        assertTrue(restored(10, 0.5f))
+        assertFalse(restored(20, 0.99f))
+    }
+
+    @Test
+    fun `an installed non MangaDex source gets history and page on the matching chapter`() = runTest {
+        val source = SourceIdentity(mangafireSourceId, "MangaFire", "en", "https://mangafire.to")
+        val id = KotatsuIds.mangaId("MANGAFIRE_EN", "/read/2")
+        val row = """[{"chapter_id":$id,"page":3,"percent":0.55,"chapters":3,"updated_at":1700000034000,
+            "manga":{"id":27,"title":"Fire","source":"MANGAFIRE_EN","url":"/read/book","public_url":"https://mangafire.to/read/book"}}]"""
+        val list = (3 downTo 1).map { KotatsuChapter("/read/$it", "Chapter $it", it.toDouble()) }
+        val entry = convert(zip("history" to row), chapters = list, sources = listOf(source)).backup.backupManga.single()
+        assertEquals("/read/2", entry.history.single().url)
+        assertEquals(1700000034000L, entry.history.single().lastRead)
+        assertEquals(3L, entry.chapters.single { it.url == "/read/2" }.lastPageRead)
+        assertFalse(entry.chapters.single { it.url == "/read/2" }.read)
+        assertTrue(entry.chapters.single { it.url == "/read/1" }.read)
+    }
+
+    @Test
+    fun `unmatched chapter ids preserve history at the estimated position without setting read flags`() = runTest {
+        val row = """[{"chapter_id":-12,"page":6,"percent":0.43,"chapters":10,"updated_at":1700000034000,
+            "manga":{"id":9,"title":"Fire","source":"MANGAFIRE_EN","url":"/fire"}}]"""
+        val source = SourceIdentity(mangafireSourceId, "MangaFire", "en", "https://mangafire.to")
+        val list = (12 downTo 1).map { KotatsuChapter("/read/$it", "Chapter $it", it.toDouble()) }
+        val entry = convert(zip("history" to row), chapters = list, sources = listOf(source)).backup.backupManga.single()
+        assertEquals("/read/5", entry.history.single().url)
+        assertEquals(1700000034000L, entry.history.single().lastRead)
+        assertTrue(entry.chapters.none { it.read })
+        assertTrue(entry.chapters.all { it.lastPageRead == 0L })
+    }
+
+    @Test
+    fun `a favourite with no progress is saved once without a chapter request`() = runTest {
+        val source = SourceIdentity(mangafireSourceId, "MangaFire", "en", "https://mangafire.to")
+        val book = KotatsuManga(9, "Fire", url = "/fire", source = "MANGAFIRE_EN")
+        val backup = KotatsuBackup(favourites = listOf(KotatsuFavourite(manga = book), KotatsuFavourite(manga = book)))
+        var calls = 0
+        val converted = KotatsuBackupConverter(listOf(source), null) { _, _, _ ->
+            calls++
+            listOf(KotatsuChapter("/real", "Chapter 1", 1.0))
+        }.convert(backup)
+        val saved = converted.backup.backupManga.single()
+        assertEquals("/fire", saved.url)
+        assertTrue(saved.favorite)
+        assertTrue(saved.chapters.isEmpty())
+        assertEquals(0, calls)
+    }
+
+    @Test
+    fun `a missing source retains the series count estimate and time even when there is no chapter URL`() = runTest {
+        val row = """[{"chapter_id":-19,"page":7,"percent":0.45,"chapters":20,"updated_at":1700000034000,
+            "manga":{"id":9,"title":"Book","source":"UNKNOWN_EN","url":"/book"}}]"""
+        val output = convert(zip("history" to row), sources = emptyList())
+        val book = output.backup.backupManga.single()
+        assertTrue(book.chapters.isEmpty())
+        assertTrue(book.history.isEmpty())
+        val stored = KotatsuProgress.read(book.getMangaImpl().memo[KotatsuProgress.KEY])!!.positions.single()
+        assertEquals(9, stored.estimatedChapter)
+        assertEquals(20, stored.chapters)
+        assertEquals(7, stored.page)
+        assertEquals(1700000034000L, stored.at)
+    }
+
+    @Test
+    fun `one resolved address gathers both shelves but matching titles on another source survive`() = runTest {
+        val rows = """[
+            {"category_id":1,"manga":{"id":11,"title":"Book","source":"MANGAFIRE_EN","url":"/book"}},
+            {"category_id":2,"manga":{"id":12,"title":"Book","source":"MANGAFIRE_EN","url":"/book"}},
+            {"category_id":2,"manga":{"id":13,"title":"Book","source":"OTHER_EN","public_url":"https://other.example/book"}}
+        ]"""
+        val categories = """[{"category_id":1,"title":"A"},{"category_id":2,"title":"B"}]"""
+        val entries = convert(zip("favourites" to rows, "categories" to categories)).backup.backupManga
+        assertEquals(2, entries.size)
+        assertEquals(listOf(0L, 1L), entries.single { it.source == mangafireSourceId }.categories)
+        assertEquals("https://other.example/book", entries.single { it.source != mangafireSourceId }.url)
+    }
+
+    @Test
+    fun `unavailable chapter lists keep the title and its pending progress`() = runTest {
         val conversion = convert(fixtureZip(), chapters = emptyList())
 
         val md = conversion.backup.backupManga.single { it.source == mangaDexSource.id }

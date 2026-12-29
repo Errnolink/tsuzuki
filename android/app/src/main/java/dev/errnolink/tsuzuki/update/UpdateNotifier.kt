@@ -91,11 +91,12 @@ class UpdateNotifier(private val context: Context) {
         notificationManager.notify(ID_UPDATER_PROMPT, builder.build())
     }
 
-    fun showDownloadError() {
+    fun showDownloadError(invalidPackage: Boolean = false) {
         val builder = context.notificationBuilder(Notifications.CHANNEL_COMMON) {
             setSmallIcon(android.R.drawable.stat_notify_error)
             setContentTitle(context.stringResource(MR.strings.app_name))
-            setContentText(context.stringResource(MR.strings.update_check_notification_download_error))
+            val message = if (invalidPackage) MR.strings.update_check_invalid_package else MR.strings.update_check_notification_download_error
+            setContentText(context.stringResource(message))
             setAutoCancel(true)
             setOngoing(false)
         }

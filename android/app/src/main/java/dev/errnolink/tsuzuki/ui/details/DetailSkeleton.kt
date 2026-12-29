@@ -66,7 +66,8 @@ fun MangaDetailSkeleton(mangaId: Long, coverModifier: Modifier = Modifier) {
             twoPane = twoPane,
             coverRatio = ratio,
             coverModifier = coverModifier,
-            coverImage = remember(mangaId) { dev.errnolink.tsuzuki.ui.motion.MangaHero.source(mangaId)?.image },
+            coverImage = dev.errnolink.tsuzuki.ui.linkcard.LocalLinkCover.current
+                ?: remember(mangaId) { dev.errnolink.tsuzuki.ui.motion.MangaHero.source(mangaId)?.image },
         )
     }
 }

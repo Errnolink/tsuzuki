@@ -108,6 +108,7 @@ public sealed class Tray : IDisposable
     private readonly IntPtr hwnd;
     private readonly IntPtr icon;
     private readonly SubclassProc proc;
+    private bool wanted;
     private bool added;
     private Action? balloonOpen;
     private string tip = string.Empty;
@@ -125,14 +126,18 @@ public sealed class Tray : IDisposable
 
     public void Show(string tip)
     {
+        wanted = true;
         this.tip = tip;
         var data = Data(tip);
         data.Flags = NifMessage | NifIcon | NifTip | NifShowTip;
         if (!added)
         {
             added = Shell_NotifyIconW(NimAdd, ref data);
-            data.Version = NotifyIconVersion4;
-            Shell_NotifyIconW(NimSetVersion, ref data);
+            if (added)
+            {
+                data.Version = NotifyIconVersion4;
+                Shell_NotifyIconW(NimSetVersion, ref data);
+            }
         }
         else
         {
@@ -168,11 +173,10 @@ public sealed class Tray : IDisposable
 
     private IntPtr WndProc(IntPtr window, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, UIntPtr data)
     {
-        if (msg == TaskbarCreated && TaskbarCreated != 0 && added)
+        if (msg == TaskbarCreated && TaskbarCreated != 0 && wanted)
         {
             added = false;
             Show(tip);
-            return IntPtr.Zero;
         }
         if (msg == WmTray)
         {
@@ -184,7 +188,10 @@ public sealed class Tray : IDisposable
             else if (evt == NinBalloonUserClick)
             {
                 OpenRequested?.Invoke(this, EventArgs.Empty);
-                balloonOpen?.Invoke();
+                if (balloonOpen is { } open)
+                {
+                    Ui.Enqueue(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread(), open);
+                }
             }
             else if (evt == WmContextMenu)
             {
@@ -217,6 +224,7 @@ public sealed class Tray : IDisposable
 
     public void Dispose()
     {
+        wanted = false;
         if (added)
         {
             var data = Data(string.Empty);

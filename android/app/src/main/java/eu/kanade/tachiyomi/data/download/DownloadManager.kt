@@ -771,7 +771,8 @@ class DownloadManager(
     fun deletePendingChapters() {
         val pendingChapters = pendingDeleter.getPendingChapters()
         for ((manga, chapters) in pendingChapters) {
-            val source = sourceManager.get(manga.source) ?: continue
+            // Tsuzuki: a merged title has no extension, and an attached source's can be gone: its folders are known by name
+            val source = sourceManager.getOrStub(manga.source)
             deleteChapters(chapters, manga, source)
         }
     }

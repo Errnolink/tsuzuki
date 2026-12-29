@@ -1,6 +1,8 @@
 package dev.errnolink.tsuzuki.update
 
 import android.content.Context
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.work.CoroutineWorker
@@ -42,6 +44,7 @@ class AppDownloadWorker(
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val downloadUrl = inputData.getString(KEY_DOWNLOAD_URL) ?: return@withContext Result.failure()
+        if (!UpdateLogic.releaseAsset(downloadUrl)) return@withContext Result.failure()
         setForegroundSafely()
 
         val apkFile = File(context.cacheDir, "update.apk")
@@ -70,7 +73,18 @@ class AppDownloadWorker(
                 .header("User-Agent", AppUpdateChecker.USER_AGENT)
                 .build()
 
-            val call = networkHelper.client.newCachelessCallWithProgress(request, progressListener)
+            val client = networkHelper.client.newBuilder()
+                .followSslRedirects(false)
+                .addNetworkInterceptor { chain ->
+                    val target = chain.request().url
+                    // GitHub has moved its release files between hosts before. The APK's signature is checked below.
+                    if (target.host != "github.com" && !target.host.endsWith(".githubusercontent.com") ||
+                        !target.isHttps || target.port != 443
+                    ) throw java.io.IOException("Unexpected update address")
+                    chain.proceed(chain.request())
+                }
+                .build()
+            val call = client.newCachelessCallWithProgress(request, progressListener)
             val response = call.awaitSuccess()
 
             apkFile.sink().buffer().use { sink ->
@@ -82,10 +96,10 @@ class AppDownloadWorker(
             notifier.cancelProgress()
             val versionName = inputData.getString(KEY_VERSION_NAME).orEmpty()
             if (refuse(context, apkFile, downloadUrl, versionName)) return@withContext Result.success()
-            val downloadedCode = context.packageManager.getPackageArchiveInfo(apkFile.path, 0)?.let { PackageInfoCompat.getLongVersionCode(it) }
-            if (downloadedCode == null || downloadedCode <= BuildConfig.VERSION_CODE.toLong()) {
+            if (!isUpdate(context, apkFile)) {
                 apkFile.delete()
-                return@withContext Result.success()
+                notifier.showDownloadError(invalidPackage = true)
+                return@withContext Result.failure()
             }
             AppInstaller.install(context, apkFile)
             Result.success()
@@ -103,6 +117,25 @@ class AppDownloadWorker(
         const val TAG = "AppDownloadWorker"
         const val KEY_DOWNLOAD_URL = "download_url"
         const val KEY_VERSION_NAME = "version_name"
+
+        @Suppress("DEPRECATION")
+        internal fun isUpdate(context: Context, apk: File): Boolean {
+            val pm = context.packageManager
+            // Android 10 and 13 require GET_SIGNATURES to collect certificates from an archive.
+            val flags = PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+            val info = pm.getPackageArchiveInfo(apk.path, flags) ?: return false
+            if (info.packageName != context.packageName || PackageInfoCompat.getLongVersionCode(info) <= BuildConfig.VERSION_CODE) {
+                return false
+            }
+            val installed = pm.getPackageInfo(context.packageName, flags)
+            fun PackageInfo.signers() = signingInfo?.apkContentsSigners?.takeIf { it.isNotEmpty() }
+                ?: signatures?.takeIf { it.isNotEmpty() }
+            // A missing certificate is not evidence of a mismatch. PackageInstaller enforces the
+            // installed signing identity even when this PackageManager can't expose it to us.
+            val current = installed.signers() ?: return true
+            val incoming = info.signers() ?: return true
+            return current.size == incoming.size && current.toSet() == incoming.toSet()
+        }
 
         /** Drops an APK made for a newer Android than this phone has, and remembers it so it is not fetched again. */
         internal fun refuse(

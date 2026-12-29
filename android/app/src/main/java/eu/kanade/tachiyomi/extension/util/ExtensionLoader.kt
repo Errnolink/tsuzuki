@@ -166,15 +166,16 @@ internal fun replaceExtensionFileAtomically(source: File, target: File): Boolean
         }
 
         val sharedExtPkgs = installedPkgs
-            .asSequence()
             .filter { isPackageAnExtension(it) }
             .map { ExtensionInfo(packageInfo = it, isShared = true) }
+        val seenNames = sharedExtPkgs.mapTo(HashSet()) { it.packageInfo.packageName }
 
         val privateExtPkgs = getPrivateExtensionDir(context)
             .listFiles()
-            ?.asSequence()
-            ?.filter { it.isFile && it.extension == PRIVATE_EXTENSION_EXTENSION }
-            ?.mapNotNull {
+            .orEmpty()
+            .asSequence()
+            .filter { it.isFile && it.extension == PRIVATE_EXTENSION_EXTENSION }
+            .mapNotNull {
                 // Just in case, since Android 14+ requires them to be read-only
                 if (it.canWrite()) {
                     it.setReadOnly()
@@ -184,20 +185,17 @@ internal fun replaceExtensionFileAtomically(source: File, target: File): Boolean
                 pkgManager.getPackageArchiveInfo(path, PACKAGE_FLAGS)
                     ?.apply { applicationInfo!!.fixBasePaths(path) }
             }
-            ?.filter { isPackageAnExtension(it) }
-            ?.map { ExtensionInfo(packageInfo = it, isShared = false) }
-            ?: emptySequence()
+            .filter { isPackageAnExtension(it) }
+            .map { ExtensionInfo(packageInfo = it, isShared = false) }
+            .toList()
 
-        val extPkgs = (sharedExtPkgs + privateExtPkgs)
-            // Remove duplicates. Shared takes priority than private by default
-            .distinctBy { it.packageInfo.packageName }
-            // Compare version number
+        // Prefer the newer version, with the shared package winning ties. Keep one result per package.
+        val extPkgs = sharedExtPkgs
             .mapNotNull { sharedPkg ->
                 val privatePkg = privateExtPkgs
                     .singleOrNull { it.packageInfo.packageName == sharedPkg.packageInfo.packageName }
                 selectExtensionPackage(sharedPkg, privatePkg)
-            }
-            .toList()
+            } + privateExtPkgs.filter { seenNames.add(it.packageInfo.packageName) }
 
         if (extPkgs.isEmpty()) return emptyList()
 
@@ -397,6 +395,9 @@ internal fun replaceExtensionFileAtomically(source: File, target: File): Boolean
             isShared = extensionInfo.isShared,
             // KMK -->
             signatureHash = signatures.last(),
+            store = stores.singleOrNull { store ->
+                store.isTrustedForExtensions && signatures.all { it.equals(store.signingKey, ignoreCase = true) }
+            },
             storeName = stores.firstOrNull { store ->
                 store.isTrustedForExtensions &&
                     signatures.all { it.equals(store.signingKey, ignoreCase = true) }

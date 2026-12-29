@@ -124,8 +124,11 @@ internal class ScrubPictures(
         var room = PictureBudget - pictures.values.sumOf { it.bytes }
         val middle = wanted.firstOrNull() ?: index
         while (room < 0) {
-            val far = pictures.keys.filter { it !in wanted && it != index }.maxByOrNull { abs(it - middle) } ?: return
+            val far = pictures.keys.asSequence().filter { it !in wanted }.maxByOrNull { abs(it - middle) }
+                ?: wanted.lastOrNull { it != middle && it in pictures }
+                ?: return
             room += pictures.remove(far)?.bytes ?: 0
+            if (far in wanted) wanted = wanted.takeWhile { it != far }
         }
     }
 

@@ -37,7 +37,8 @@ data class KotatsuHistoryEntry(
     @SerialName("updated_at") val updatedAt: Long = 0,
     @SerialName("chapter_id") val chapterId: Long = 0,
     @SerialName("page") val page: Int = 0,
-    @SerialName("percent") val percent: Float = 0f,
+    @SerialName("percent") val percent: Float = -1f,
+    @SerialName("chapters") val chapters: Int = 0,
     @SerialName("manga") val manga: KotatsuManga = KotatsuManga(),
 )
 

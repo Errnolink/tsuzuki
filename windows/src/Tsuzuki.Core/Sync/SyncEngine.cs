@@ -19,7 +19,8 @@ internal sealed record EngineResult(
     int Sent,
     byte[]? Wire = null,
     byte[]? WireGzip = null,
-    bool Replayed = false);
+    bool Replayed = false,
+    bool Categories = false);
 
 /// <summary>Renders kept per form, dropped with the write epoch: a legacy and a native answer of one seq never mix.</summary>
 internal sealed class FormCache
@@ -124,19 +125,22 @@ internal sealed class SyncEngine
         var on = _merge && exchange is not null;
         var requestId = exchange?.RequestId is { Length: > 0 and <= 256 } id && id.StartsWith(deviceId + ":", StringComparison.Ordinal) ? id : null;
         var deviceKey = DeviceKey(deviceId, deviceName);
+        var bodyHash = string.Empty;
         if (on && requestId is not null)
         {
+            bodyHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+                rawIncoming is { } bytes ? bytes.Span : incoming.ToByteArray()));
+            if (deletedCategoryUids.Count > 0) bodyHash += ":" + string.Join(',', deletedCategoryUids);
             var kept = await _db.ReadAsync(db =>
             {
-                try { return MergeState.FindAnswer(db, requestId); }
+                try { return MergeState.FindAnswer(db, requestId, deviceKey, bodyHash); }
                 catch (SqliteException) { return null; }
             }).ConfigureAwait(false);
             // The same request again is answered from the kept answer: nothing is committed a second time.
             if (kept is { } answer)
-                return new EngineResult(new BackupMessage(), answer.Cursor, answer.Changed, answer.FullRequested, 0, Array.Empty<long>(), Array.Empty<ProgressHandoff>(), 0, Wire: answer.Body, Replayed: true);
+                return new EngineResult(new BackupMessage(), answer.Cursor, answer.Changed, answer.FullRequested, 0, Array.Empty<long>(), Array.Empty<ProgressHandoff>(), 0, Wire: answer.Body, Replayed: true, Categories: answer.Categories);
         }
 
-        var items = Split(incoming, rawIncoming);
         var deletedCategories = deletedCategoryUids.Select(uid => "uid:" + uid).ToList();
 
         var expectFull = forceFull || clientCursor == 0;
@@ -155,8 +159,9 @@ internal sealed class SyncEngine
             }
         }
 
-        var (appliedNewSeq, full, cursor, fullRequested, outcome, mangaIds, handoffs) = await _db.WriteAsync(db =>
+        var (appliedNewSeq, full, cursor, fullRequested, outcome, mangaIds, handoffs, categories, received) = await _db.WriteAsync(db =>
         {
+            var items = Split(incoming, rawIncoming, db);
             var store = new ItemStore(_db);
             store.EnsureState(db);
             var startSeq = _db.GetSeq(db);
@@ -177,7 +182,7 @@ internal sealed class SyncEngine
             {
                 MergeState.Ensure(db);
                 held = MergeState.LoadHeld(db, store);
-                var admission = MergeAdmission.Run(db, store, items, deviceKey, exchange!.Native, held);
+                var admission = MergeAdmission.Run(db, store, items, deviceKey, exchange!.Native, forceFull, held);
                 items = admission.Items;
                 extra = [.. admission.Writes];
                 returned = admission.Returns;
@@ -208,8 +213,18 @@ internal sealed class SyncEngine
             }
 
             store.UpsertDevice(db, deviceKey, deviceName, seq, 2, SqliteLibraryStore.NowMs());
+            if (reqFull || incoming.BackupCategories.Count > 0)
+            {
+                db.ExecuteNonQuery("""
+                    INSERT OR IGNORE INTO device_categories(device)
+                    SELECT $d WHERE EXISTS(SELECT 1 FROM device WHERE id = $d)
+                    AND EXISTS(SELECT 1 FROM category WHERE deleted = 0)
+                    """, ("$d", deviceKey));
+            }
+            var authoritative = !reqFull && !fullRequestedByAdmission && store.CategoryActivitySince(db, isFull ? 0 : c)
+                && db.Scalar<long>("SELECT EXISTS(SELECT 1 FROM device_categories WHERE device = $d)", ("$d", deviceKey)) != 0;
             if (on) MergeState.Meet(db, deviceKey, exchange!.Native);
-            return (seq, isFull, c, reqFull || fullRequestedByAdmission, mergeOutcome, touchedManga, touchedHandoffs);
+            return (seq, isFull, c, reqFull || fullRequestedByAdmission, mergeOutcome, touchedManga, touchedHandoffs, authoritative, items.Count);
         });
         var form = on ? (exchange!.Native ? MergeSync.NativeForm : MergeSync.LegacyForm) : null;
 
@@ -262,17 +277,18 @@ internal sealed class SyncEngine
             sent = SentCount(backup);
         }
 
-        if (on && requestId is not null && wire is not null)
+        if (on && requestId is not null)
         {
+            wire ??= backup.ToByteArray();
             var (keptCursor, keptChanged, keptFull, keptBody) = (appliedNewSeq, changed, fullRequested, wire);
             await _db.WriteAsync(db =>
             {
                 MergeState.Ensure(db);
-                MergeState.KeepAnswer(db, requestId!, deviceKey, keptCursor, keptChanged, keptFull, keptBody);
+                MergeState.KeepAnswer(db, requestId!, deviceKey, keptCursor, keptChanged, keptFull, categories, keptBody, bodyHash);
                 return 0;
             }).ConfigureAwait(false);
         }
-        return new EngineResult(backup, appliedNewSeq, changed, fullRequested, items.Count, mangaIds, handoffs, sent, wire, wireGzip);
+        return new EngineResult(backup, appliedNewSeq, changed, fullRequested, received, mangaIds, handoffs, sent, wire, wireGzip, Categories: categories);
     }
 
     internal static (byte[] Raw, byte[] Gzip, int Sent) Encode(BackupMessage backup)
@@ -395,16 +411,16 @@ internal sealed class SyncEngine
 
     private async Task<Backup.RestoreResult> RestoreCore(BackupMessage incoming, ReadOnlyMemory<byte>? rawIncoming)
     {
-        var items = Split(incoming, rawIncoming);
         var changed = false;
         var result = await _db.WriteAsync(db =>
         {
+            var items = Split(incoming, rawIncoming, db);
             var store = new ItemStore(_db);
             store.EnsureState(db);
             var startSeq = _db.GetSeq(db);
             var view = store.LoadView(db, items);
             // A backup says how often something was edited, not when it was read: what is further here stays.
-            var outcome = SyncMerge.Merge(view, new MergeRequest(items, Array.Empty<string>(), (_, _) => true));
+            var outcome = SyncMerge.Merge(view, new MergeRequest(items, Array.Empty<string>(), (_, _) => true, FileRestore: true));
             if (outcome.Writes.Count > 0 || outcome.Tombstones.Count > 0)
             {
                 var newSeq = startSeq + 1;

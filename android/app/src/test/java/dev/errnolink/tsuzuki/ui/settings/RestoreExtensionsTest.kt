@@ -6,11 +6,29 @@ import eu.kanade.tachiyomi.data.backup.models.Backup
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.models.BackupSource
 import eu.kanade.tachiyomi.extension.model.Extension
+import eu.kanade.tachiyomi.extension.model.InstallStep
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
 class RestoreExtensionsTest {
+
+    @Test
+    fun `a failed installation releases its installer before the retry starts`() = runTest {
+        val finished = mutableListOf<InstallStep>()
+        val result = withTimeoutOrNull(9_000) {
+            retrying(listOf(2_000L, 6_000L), { it == InstallStep.Error }) {
+                val step = if (finished.isEmpty()) InstallStep.Error else InstallStep.Installed
+                MutableStateFlow(step).onCompletion { finished += step }.installResult { }
+            }
+        }
+        assertEquals(InstallStep.Installed, result)
+        assertEquals(listOf(InstallStep.Error, InstallStep.Installed), finished)
+    }
 
     private fun ext(pkg: String, vararg sources: Extension.Available.Source) = Extension.Available(
         name = pkg, pkgName = pkg, versionName = "1", versionCode = 1, libVersion = 1.5, lang = sources.first().lang,

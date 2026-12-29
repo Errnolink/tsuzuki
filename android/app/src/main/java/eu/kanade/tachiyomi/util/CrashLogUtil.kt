@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.util.system.WebViewUtil
 import eu.kanade.tachiyomi.util.system.createFileInCacheDir
 import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.toast
+import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withNonCancellableContext
 import tachiyomi.core.common.util.lang.withUIContext
 import uy.kohesive.injekt.Injekt
@@ -23,17 +24,17 @@ class CrashLogUtil(
 
     suspend fun dumpLogs(exception: Throwable? = null) = withNonCancellableContext {
         try {
-            val file = context.createFileInCacheDir("komikku_crash_logs.txt")
+            val uri = withIOContext {
+                val file = context.createFileInCacheDir("tsuzuki_crash_logs.txt")
+                file.appendText(getDebugInfo() + "\n\n")
+                getExtensionsInfo()?.let { file.appendText("$it\n\n") }
+                dev.errnolink.tsuzuki.system.ExitHistory(context, Injekt.get()).report()?.let { file.appendText("$it\n\n") }
+                exception?.let { file.appendText("$it\n\n") }
 
-            file.appendText(getDebugInfo() + "\n\n")
-            getExtensionsInfo()?.let { file.appendText("$it\n\n") }
-            dev.errnolink.tsuzuki.system.ExitHistory(context, Injekt.get()).report()?.let { file.appendText("$it\n\n") }
-            exception?.let { file.appendText("$it\n\n") }
-
-            Runtime.getRuntime().exec("logcat *:E -d -v year -v zone -f ${file.absolutePath}").waitFor()
-
-            val uri = file.getUriCompat(context)
-            context.startActivity(uri.toShareIntent(context, "text/plain"))
+                Runtime.getRuntime().exec("logcat *:E -d -v year -v zone -f ${file.absolutePath}").waitFor()
+                file.getUriCompat(context)
+            }
+            withUIContext { context.startActivity(uri.toShareIntent(context, "text/plain")) }
         } catch (e: Throwable) {
             withUIContext { context.toast("Failed to get logs") }
         }

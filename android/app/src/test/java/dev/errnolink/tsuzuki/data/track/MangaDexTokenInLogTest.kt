@@ -68,7 +68,8 @@ class MangaDexTokenInLogTest {
     @Test
     fun `an unreadable sign-in answer is logged without its text`() {
         val helper = MangaDexLoginHelper(client(), Headers.headersOf(), preferences, mdList, mockk(relaxed = true))
-        assertFalse(runBlocking { helper.login("SECRET-code") })
+        assertFalse(runBlocking { helper.login("SECRET-code", "SECRET-verifier") })
+        io.mockk.verify(exactly = 0) { mdList.logout() }
         assertTrue("$lines", lines.any { "Error logging in" in it })
         assertTrue("$lines", lines.none { "SECRET" in it })
     }

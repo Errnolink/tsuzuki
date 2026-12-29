@@ -30,6 +30,8 @@ public sealed partial class DevicesPage : TzPage, ITzPage
     private readonly Border pair;
     private bool shown;
     private bool keyShown;
+    private PairingInfo? pairing;
+    private int pairingRevision;
     private bool sample;
 
     public DevicesPage()
@@ -66,10 +68,13 @@ public sealed partial class DevicesPage : TzPage, ITzPage
     public void OnHidden()
     {
         shown = false;
+        pairingRevision++;
+        pairing = null;
         ShowKey(false);
         if (Services.Engine is { } engine)
         {
             engine.Hub.DeviceSynced -= OnSynced;
+            engine.Hub.StatusChanged -= OnStatusChanged;
             _ = Log.Guard("devices-closed", () => AppHost.FollowPhoneAsync(pairing: false));
         }
     }
@@ -97,9 +102,24 @@ public sealed partial class DevicesPage : TzPage, ITzPage
         engine.Hub.DeviceSynced -= OnSynced;
         engine.Hub.DeviceSynced += OnSynced;
         await AppHost.FollowPhoneAsync(pairing: true);
-        await ShowPairingAsync(engine.Hub.GetPairing());
+        if (!shown) return;
+        engine.Hub.StatusChanged -= OnStatusChanged;
+        engine.Hub.StatusChanged += OnStatusChanged;
+        await RefreshPairingAsync();
         ShowCards(await engine.Hub.GetDevicesAsync());
-        await CheckNetworkAsync(new Uri(engine.Hub.GetPairing().PrimaryUrl).Host);
+    }
+
+    private void OnStatusChanged(object? sender, EventArgs e) =>
+        Ui.Enqueue(DispatcherQueue, RefreshPairingAsync, "devices-pairing");
+
+    private async Task RefreshPairingAsync()
+    {
+        if (!shown || sample || Services.Engine is not { } engine) return;
+        var revision = ++pairingRevision;
+        var current = await Task.Run(engine.Hub.GetPairing);
+        if (revision != pairingRevision) return;
+        await ShowPairingAsync(current);
+        if (revision == pairingRevision) await CheckNetworkAsync(new Uri(current.PrimaryUrl).Host);
     }
 
     private void OnSynced(object? sender, DeviceSyncedEventArgs e) => Ui.Enqueue(DispatcherQueue, RefreshDevicesAsync, "devices-render");
@@ -114,8 +134,9 @@ public sealed partial class DevicesPage : TzPage, ITzPage
 
     private async Task CheckNetworkAsync(string host)
     {
+        var revision = pairingRevision;
         var name = await Task.Run(() => NetworkCheck.PublicNetworkNameAsync(host));
-        if (sample)
+        if (sample || revision != pairingRevision)
         {
             return;
         }
@@ -130,11 +151,13 @@ public sealed partial class DevicesPage : TzPage, ITzPage
         {
             return;
         }
+        var revision = pairingRevision;
         var picture = await QrAsync(pairing.DeepLink);
-        if (sample)
+        if (sample || revision != pairingRevision)
         {
             return;
         }
+        this.pairing = pairing;
         code.Source = picture;
         address.Text = new Uri(pairing.PrimaryUrl).Authority;
         var hub = engine.Hub.Status;
@@ -146,7 +169,7 @@ public sealed partial class DevicesPage : TzPage, ITzPage
     private void ShowKey(bool on)
     {
         keyShown = on;
-        keyText.Text = on && Services.Engine is { } engine ? engine.Hub.GetPairing().ApiKey : KeyHint;
+        keyText.Text = on && pairing is not null ? pairing.ApiKey : KeyHint;
         keyText.IsTextSelectionEnabled = on;
         ((FontIcon)showKey.Content).Glyph = on ? Icons.EyeOff : Icons.Eye;
         var label = on ? "Hide key" : "Show key";
@@ -225,6 +248,7 @@ public sealed partial class DevicesPage : TzPage, ITzPage
             if (Services.Engine is { } engine
                 && await Dialogs.ConfirmAsync("Make a new key?", "Phones paired with the old key stop syncing until you pair them again.", "Make new key"))
             {
+                pairingRevision++;
                 await ShowPairingAsync(await engine.Hub.RegenerateKeyAsync());
             }
         });

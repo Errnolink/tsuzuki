@@ -39,8 +39,8 @@ public sealed class SyncHub : ISyncHub, IDisposable
     private readonly LibraryDatabase _db;
     private readonly SqliteLibraryStore _store;
     private readonly long _maxBodyBytes;
-    private readonly Dictionary<string, (int Count, DateTimeOffset Start)> _authFailures = new();
-    private readonly object _authGate = new();
+    private readonly AttemptWindow _authFailures = new(10);
+    private readonly AttemptWindow _challenges = new(30);
     private readonly JsonSerializerOptions _eventJson = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
 
     private WebApplication? _app;
@@ -125,6 +125,7 @@ public sealed class SyncHub : ISyncHub, IDisposable
     public int PreferredPort { get; }
 
     public HubStatus Status => _status;
+    internal Func<int, IReadOnlyList<string>> Addresses { get; init; } = port => LanAddresses(port);
 
     public event EventHandler<DeviceSyncedEventArgs>? DeviceSynced;
 
@@ -156,7 +157,11 @@ public sealed class SyncHub : ISyncHub, IDisposable
 
     private async Task StartCoreAsync(CancellationToken ct)
     {
-        if (_app != null) return;
+        if (_app != null)
+        {
+            RefreshAddresses();
+            return;
+        }
         EnsureApiKey();
         PcName();
         _hubId = await _db.WriteAsync(db =>
@@ -181,8 +186,9 @@ public sealed class SyncHub : ISyncHub, IDisposable
                 await app.StartAsync(ct).ConfigureAwait(false);
                 var boundPort = ActualPort(app, port);
                 _app = app;
-                _status = new HubStatus(true, boundPort, LanAddresses(boundPort), null);
+                _status = new HubStatus(true, boundPort, Addresses(boundPort), null);
                 _store.Changed += OnLibraryChanged;
+                if (!_thisPcOnly) NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
                 _discovery = _thisPcOnly ? null : new HubDiscovery(_hubId, boundPort, () =>
                 {
                     using var db = _db.Open();
@@ -201,6 +207,20 @@ public sealed class SyncHub : ISyncHub, IDisposable
         _status = new HubStatus(false, 0, Array.Empty<string>(), failure?.Message ?? "no free port");
         StatusChanged?.Invoke(this, EventArgs.Empty);
         throw new InvalidOperationException("could not bind the sync hub", failure);
+    }
+
+    private void OnNetworkAddressChanged(object? sender, EventArgs e) => RefreshAddresses();
+
+    private void RefreshAddresses()
+    {
+        var before = Volatile.Read(ref _status);
+        if (!before.Running) return;
+        var addresses = Addresses(before.Port);
+        if (before.Addresses.SequenceEqual(addresses)) return;
+        var after = before with { Addresses = addresses };
+        if (!ReferenceEquals(Interlocked.CompareExchange(ref _status, after, before), before)) return;
+        _discovery?.Schedule();
+        StatusChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void ScheduleWarmSnapshot()
@@ -224,6 +244,7 @@ public sealed class SyncHub : ISyncHub, IDisposable
         var app = _app;
         _app = null;
         _store.Changed -= OnLibraryChanged;
+        if (!_thisPcOnly) NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
         Interlocked.Exchange(ref _discovery, null)?.Dispose();
         SignalSeq();
         Interlocked.Exchange(ref _warmTimer, null)?.Dispose();
@@ -240,8 +261,10 @@ public sealed class SyncHub : ISyncHub, IDisposable
     {
         var key = EnsureApiKey();
         var name = PcName();
-        var urls = _status.Running && _status.Port != 0 ? _status.Addresses : LanAddresses(PreferredPort);
-        var primary = urls.Count > 0 ? urls[0] : $"http://127.0.0.1:{PreferredPort}";
+        var status = Volatile.Read(ref _status);
+        var port = status.Running ? status.Port : PreferredPort;
+        var urls = status.Running ? status.Addresses : Addresses(port);
+        var primary = urls.Count > 0 ? urls[0] : $"http://127.0.0.1:{port}";
         var link = "tsuzuki://pair?host=" + Uri.EscapeDataString(primary)
             + "&key=" + Uri.EscapeDataString(key)
             + "&name=" + Uri.EscapeDataString(name);
@@ -316,11 +339,10 @@ public sealed class SyncHub : ISyncHub, IDisposable
     private static string NewApiKey()
     {
         const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-        var bytes = RandomNumberGenerator.GetBytes(12);
-        var groups = new string[3];
-        for (var group = 0; group < 3; group++)
+        var groups = new string[7];
+        for (var group = 0; group < groups.Length; group++)
         {
-            groups[group] = new string(Enumerable.Range(0, 4).Select(i => alphabet[bytes[group * 4 + i] % alphabet.Length]).ToArray());
+            groups[group] = RandomNumberGenerator.GetString(alphabet, 4);
         }
         return string.Join('-', groups);
     }
@@ -359,6 +381,11 @@ public sealed class SyncHub : ISyncHub, IDisposable
         // Binding to the accepted socket prevents relaying a challenge to another IP.
         app.MapGet("/.well-known/tsuzuki", async ctx =>
         {
+            if (!_challenges.Allow(ctx.Connection.RemoteIpAddress))
+            {
+                ctx.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                return;
+            }
             var nonce = ctx.Request.Query["nonce"].ToString();
             if (nonce.Length != 32 || !nonce.All(Uri.IsHexDigit))
             {
@@ -475,6 +502,7 @@ public sealed class SyncHub : ISyncHub, IDisposable
             var data = result.Wire ?? result.Backup.ToByteArray();
             ctx.Response.Headers[HeaderCursor] = result.Cursor.ToString();
             ctx.Response.Headers[HeaderChanged] = result.Changed ? "true" : "false";
+            if (result.Categories) ctx.Response.Headers["X-Sync-Categories"] = "true";
             if (result.FullRequested) ctx.Response.Headers[HeaderFullRequested] = "true";
             ctx.Response.Headers.ETag = "seq=" + result.Cursor;
             if (_merge)
@@ -544,70 +572,85 @@ public sealed class SyncHub : ISyncHub, IDisposable
 
     private async Task InvokeAuth(HttpContext ctx, Func<Task> next)
     {
-        if (!ctx.Request.Path.StartsWithSegments("/api"))
+        var host = ctx.Request.Host.Host;
+        var origin = ctx.Request.Headers.Origin;
+        var localHost = IPAddress.TryParse(host.Trim('[', ']'), out var ip)
+            ? ip.Equals(ctx.Connection.LocalIpAddress)
+            : host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+                || host.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase)
+                || host.Equals(Environment.MachineName + ".local", StringComparison.OrdinalIgnoreCase);
+        var api = ctx.Request.Path.StartsWithSegments("/api");
+        var foreignOrigin = origin.Count > 0 && !string.Equals(origin.ToString(), $"{ctx.Request.Scheme}://{ctx.Request.Host}", StringComparison.OrdinalIgnoreCase);
+        if (foreignOrigin || (!api && !localHost))
+        {
+            ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+        if (!api)
         {
             await next().ConfigureAwait(false);
             return;
         }
-        var remote = ctx.Connection.RemoteIpAddress?.ToString() ?? "";
-        var key = Header(ctx, "X-API-Token");
-        var expected = EnsureApiKey();
-        if (!FixedTimeEquals(key, expected))
+        var status = _authFailures.Authenticate(ctx.Connection.RemoteIpAddress, Header(ctx, "X-API-Token"), EnsureApiKey());
+        if (status != StatusCodes.Status200OK)
         {
-            if (Throttled(remote))
-            {
-                ctx.Response.StatusCode = 429;
-                ctx.Response.ContentType = "text/plain";
-                await ctx.Response.WriteAsync("too many failed attempts").ConfigureAwait(false);
-                return;
-            }
-            RecordFailure(remote);
-            AuthRejected?.Invoke(this, EventArgs.Empty);
-            ctx.Response.StatusCode = 401;
+            if (status == StatusCodes.Status401Unauthorized) AuthRejected?.Invoke(this, EventArgs.Empty);
+            ctx.Response.StatusCode = status;
             ctx.Response.ContentType = "text/plain";
-            await ctx.Response.WriteAsync("Unauthorized").ConfigureAwait(false);
+            await ctx.Response.WriteAsync(status == 401 ? "Unauthorized" : "too many failed attempts").ConfigureAwait(false);
             return;
         }
-        lock (_authGate) _authFailures.Remove(remote);
         ctx.Response.Headers["X-Tsuzuki-Hub"] = _hubId;
         await next().ConfigureAwait(false);
     }
 
-    private bool Throttled(string remote)
+    private sealed class AttemptWindow(int limit)
     {
-        lock (_authGate)
-        {
-            if (!_authFailures.TryGetValue(remote, out var entry)) return false;
-            if (DateTimeOffset.UtcNow - entry.Start > TimeSpan.FromSeconds(60))
-            {
-                _authFailures.Remove(remote);
-                return false;
-            }
-            return entry.Count >= 10;
-        }
-    }
+        private readonly Dictionary<IPAddress, (int Count, long Start)> entries = [];
+        private const int WindowMs = 60_000;
+        private long sweepAt;
 
-    private void RecordFailure(string remote)
-    {
-        lock (_authGate)
+        public bool Allow(IPAddress? address) => Authenticate(address, "", null) == StatusCodes.Status200OK;
+
+        public int Authenticate(IPAddress? address, string provided, string? expected)
         {
-            var now = DateTimeOffset.UtcNow;
-            if (_authFailures.TryGetValue(remote, out var entry) && now - entry.Start <= TimeSpan.FromSeconds(60))
+            var remote = address ?? IPAddress.None;
+            lock (entries)
             {
-                _authFailures[remote] = (entry.Count + 1, entry.Start);
-            }
-            else
-            {
-                _authFailures[remote] = (1, now);
+                var now = Environment.TickCount64;
+                if (now >= sweepAt)
+                {
+                    foreach (var pair in entries)
+                    {
+                        if (now - pair.Value.Start >= WindowMs) entries.Remove(pair.Key);
+                    }
+                    sweepAt = now + WindowMs;
+                }
+                if (!entries.TryGetValue(remote, out var window))
+                {
+                    if (entries.Count >= 1024) return StatusCodes.Status429TooManyRequests;
+                    window = (0, now);
+                }
+                if (now - window.Start >= WindowMs) window = (0, now);
+                if (window.Count >= limit) return StatusCodes.Status429TooManyRequests;
+                if (expected is not null && FixedTimeEquals(provided, expected))
+                {
+                    entries.Remove(remote);
+                    return StatusCodes.Status200OK;
+                }
+                entries[remote] = (window.Count + 1, window.Start);
+                return expected is null ? StatusCodes.Status200OK : StatusCodes.Status401Unauthorized;
             }
         }
     }
 
     private static bool FixedTimeEquals(string provided, string expected)
     {
-        var a = Encoding.UTF8.GetBytes(provided);
-        var b = Encoding.UTF8.GetBytes(expected);
-        return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
+        Span<byte> a = stackalloc byte[SHA256.HashSizeInBytes];
+        Span<byte> b = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(System.Runtime.InteropServices.MemoryMarshal.AsBytes(provided.AsSpan()), a);
+        SHA256.HashData(System.Runtime.InteropServices.MemoryMarshal.AsBytes(expected.AsSpan()), b);
+        return CryptographicOperations.FixedTimeEquals(a, b);
     }
 
     private void OnMerged(string deviceId, string deviceName, EngineResult result)

@@ -1,17 +1,19 @@
-// On-device wiring for the Kotatsu converter: content detection, source
-// identities, and the MangaDex chapter resolver (local database first, then
-// one MangaDex fetch). Format: docs/kotatsu-backup.md.
 package dev.errnolink.tsuzuki.backup.kotatsu
 
 import android.content.Context
 import android.net.Uri
 import dev.errnolink.tsuzuki.mangadex.backup.NekoBackupMapper.SourceIdentity
-import eu.kanade.tachiyomi.source.model.SManga
+import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.source.online.all.MangaDex
 import exh.md.utils.MdUtil
 import exh.source.getMainSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
+import mihon.domain.source.interactor.UpdateMangaFromRemote
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.service.ChapterRecognition
 import tachiyomi.domain.manga.interactor.GetMangaByUrlAndSourceId
@@ -28,7 +30,7 @@ object KotatsuRestoreSupport {
 
     /**
      * Converts a Kotatsu backup uri into the app's [eu.kanade.tachiyomi.data.backup.models.Backup]
-     * model. `resolveProgress = false` skips the MangaDex chapter fetches (the
+     * model without network requests. `resolveProgress = false` skips local chapter lookups (the
      * restore screen only needs sources and counts); `requireSources = false`
      * answers before the source manager finished loading (validation only —
      * installed sources seen then are matched, the rest count as unmatched).
@@ -44,7 +46,7 @@ object KotatsuRestoreSupport {
 
         val sourceManager: SourceManager = Injekt.get()
         if (requireSources) sourceManager.isInitialized.first { it }
-        val sources = (sourceManager.getAll() + sourceManager.getStubSources())
+        val sources = sourceManager.getAll()
             .distinctBy { it.id }
             .map { SourceIdentity(it.id, it.name, it.lang, (it as? HttpSource)?.baseUrl) }
 
@@ -54,14 +56,12 @@ object KotatsuRestoreSupport {
             sources = sources,
             mangaDex = mangaDex,
             resolveChapters = if (resolveProgress) {
-                { manga -> resolveMangaDexChapters(manga, mangaDex) }
+                ::storedChapters
             } else {
-                { emptyList() }
+                { _, _, _ -> emptyList() }
             },
         )
-        return runCatching { converter.convert(backup) }
-            .onFailure { throw IllegalStateException("Kotatsu backup is not valid: ${it.message}", it) }
-            .getOrThrow()
+        return converter.convert(backup)
     }
 
     /** The app's own MangaDex source identity, resolved at runtime — never a literal id. */
@@ -75,22 +75,12 @@ object KotatsuRestoreSupport {
         return mangaDex?.let { SourceIdentity(it.id, it.name, it.lang, it.baseUrl) }
     }
 
-    /**
-     * Chapters of one MangaDex title in the app's url form, newest first (the source's own order,
-     * `sourceOrder` 0 = newest) with recognised chapter numbers: the read sweep compares numbers,
-     * and the MangaDex feed leaves many at -1. Known titles are answered from the database; new
-     * titles cost one MangaDex chapter-list fetch through the source's own rate-limited client.
-     */
-    private suspend fun resolveMangaDexChapters(
+    private suspend fun storedChapters(
         manga: KotatsuManga,
-        mangaDex: SourceIdentity?,
-    ): List<KotatsuChapter> {
-        val source = mangaDex ?: return emptyList()
-        val uuid = MdUtil.getMangaId(manga.url.ifBlank { manga.publicUrl })
-        if (uuid.isBlank()) return emptyList()
-        val url = MdUtil.buildMangaUrl(uuid)
-
-        val existing = Injekt.get<GetMangaByUrlAndSourceId>().await(url, source.id)
+        sourceId: Long,
+        url: String,
+    ): List<KotatsuChapter>? {
+        val existing = Injekt.get<GetMangaByUrlAndSourceId>().await(url, sourceId)
         if (existing != null) {
             val chapters = Injekt.get<GetChaptersByMangaId>().await(existing.id)
             if (chapters.isNotEmpty()) {
@@ -106,26 +96,32 @@ object KotatsuRestoreSupport {
             }
         }
 
-        val mdSource: MangaDex = MdUtil.getEnabledMangaDex(sourceManager = Injekt.get())
-            ?: return emptyList()
-        val request = SManga.create()
-        request.url = url
-        val fetched = runCatching {
-            mdSource.getMangaUpdate(
-                request,
-                chapters = emptyList(),
-                fetchDetails = false,
-                fetchChapters = true,
-            ).chapters
-        }.getOrDefault(emptyList())
-        return fetched.map {
-            KotatsuChapter(
-                url = it.url,
-                name = it.name,
-                chapterNumber = ChapterRecognition.parseChapterNumber(manga.title, it.name, it.chapter_number.toDouble()),
-                scanlator = it.scanlator,
-                dateUpload = it.date_upload,
-            )
+        return null
+    }
+
+    /** Each title already has a durable pending memo. A failed or stopped refresh leaves it for next time. */
+    internal suspend fun fetchChapters(titles: List<BackupManga>, onUnavailable: (String) -> Unit) {
+        if (titles.isEmpty()) return
+        val getTitle = Injekt.get<GetMangaByUrlAndSourceId>()
+        val update = Injekt.get<UpdateMangaFromRemote>()
+        val sources = Injekt.get<SourceManager>()
+        for (record in titles) {
+            currentCoroutineContext().ensureActive()
+            val title = getTitle.await(record.url, record.source) ?: continue
+            if (KotatsuProgress.read(title.memo[KotatsuProgress.KEY])?.pending != true) continue
+            val fetched = try {
+                withTimeoutOrNull(15_000) {
+                    val source = sources.get(record.source) ?: return@withTimeoutOrNull false
+                    update(source, title, fetchChapters = true).getOrThrow()
+                    true
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // An extension may fail with a linkage error as well as a network exception.
+                false
+            }
+            if (fetched != true) onUnavailable("${record.title}: chapter list unavailable. Refresh the title to recover its history.")
         }
     }
 }

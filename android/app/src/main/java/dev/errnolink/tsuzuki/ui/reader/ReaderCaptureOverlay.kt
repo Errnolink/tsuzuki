@@ -37,7 +37,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,6 +60,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -74,6 +74,8 @@ import dev.errnolink.tsuzuki.designsystem.TsuzukiCorners
 import dev.errnolink.tsuzuki.designsystem.TsuzukiIcons
 import dev.errnolink.tsuzuki.designsystem.TsuzukiText
 import dev.errnolink.tsuzuki.designsystem.TsuzukiTheme
+import dev.errnolink.tsuzuki.reader.engine.GlLimits
+import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import java.io.ByteArrayOutputStream
@@ -86,7 +88,7 @@ import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 
 /** One loaded page of the capture document: its source size and an on-screen preview. */
-private class CapturePage(
+internal class CapturePage(
     val page: ReaderPage,
     val nativeWidth: Int,
     val nativeHeight: Int,
@@ -99,6 +101,7 @@ private class CapturePage(
 private const val CaptureWebtoonPagesBefore = 2
 private const val CaptureWebtoonPagesAfter = 3
 private const val CapturePreviewMinWidthPx = 540
+private const val CapturePreviewMaxHeightPx = 8192
 private const val CaptureMaxOutputWidthPx = 1440
 
 /**
@@ -127,14 +130,10 @@ internal fun ReaderCaptureOverlay(
 
     val scope = rememberCoroutineScope()
     val currentIndex = (currentPage - 1).coerceIn(0, (totalPages - 1).coerceAtLeast(0))
-    val progress = webtoonProgressFlow?.collectAsState()?.value
+    val context = LocalContext.current
     val inPageFraction = remember {
-        if (isWebtoon && progress != null) {
-            resolveWebtoonMinimapPosition(currentPage, totalPages, progress.progress)
-                .takeIf { it.centerPageIndex == currentIndex }?.inPageFraction ?: 0f
-        } else {
-            0f
-        }
+        val progress = webtoonProgressFlow?.value
+        if (isWebtoon && progress != null) capturePageFraction(currentIndex, progress) else 0f
     }
 
     var pages by remember { mutableStateOf<List<CapturePage>?>(null) }
@@ -244,10 +243,12 @@ internal fun ReaderCaptureOverlay(
                             val bytes = withContext(Dispatchers.Default) { renderCapture(d, t, sel) }
                             exporting = false
                             val target = d.getOrNull(captureSlices(sel, t).firstOrNull()?.pageIndex ?: 0)?.page
-                            if (bytes != null && target != null) {
+                            if (bytes == null || target == null) {
+                                context.toast(MR.strings.error_saving_picture)
+                            } else {
                                 if (share) onSharePng(target, bytes) else onSavePng(target, bytes)
+                                onDismiss()
                             }
-                            onDismiss()
                         }
                     },
                 )
@@ -255,6 +256,9 @@ internal fun ReaderCaptureOverlay(
         }
     }
 }
+
+internal fun capturePageFraction(currentIndex: Int, progress: WebtoonProgressState): Float =
+    if (progress.pageIndex == currentIndex) progress.inPageFraction.coerceIn(0f, 1f) else 0f
 
 /** Height of the stage in document units (the stage is one document unit wide). */
 private fun viewDocOf(stageWidthPx: Float, stageHeightPx: Float): Float = stageHeightPx / stageWidthPx.coerceAtLeast(1f)
@@ -535,14 +539,16 @@ private fun preferredCaptureWidth(doc: List<CapturePage>, tops: List<Float>, sel
 }
 
 /** Reads a ready page's size and decodes a screen-width preview; null when the page is not loaded. */
-private suspend fun loadCapturePage(page: ReaderPage): CapturePage? {
+internal suspend fun loadCapturePage(page: ReaderPage): CapturePage? {
     if (page.statusFlow.value !is Page.State.Ready) return null
     val stream = page.stream ?: return null
+    val maxHeight = minOf(GlLimits.maxTextureSize, CapturePreviewMaxHeightPx)
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     runCatching { stream().use { BitmapFactory.decodeStream(it, null, bounds) } }
     if (bounds.outWidth > 0 && bounds.outHeight > 0) {
         var sample = 1
         while (bounds.outWidth / (sample * 2) >= CapturePreviewMinWidthPx) sample *= 2
+        while (bounds.outHeight > maxHeight * sample.toLong()) sample *= 2
         val options = BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.RGB_565
@@ -550,22 +556,26 @@ private suspend fun loadCapturePage(page: ReaderPage): CapturePage? {
         val preview = runCatching { stream().use { BitmapFactory.decodeStream(it, null, options) } }.getOrNull()
         if (preview != null) return CapturePage(page, bounds.outWidth, bounds.outHeight, preview.asImageBitmap())
     }
-    val decoded = decodePageSoftwareBitmap(page, targetMaxPx = 1080) ?: return null
+    val decoded = decodePageSoftwareBitmap(page, targetMaxPx = CapturePreviewMinWidthPx, maxHeightPx = maxHeight) ?: return null
     return CapturePage(page, decoded.width, decoded.height, decoded.asImageBitmap())
 }
 
 /** Stitches the selected rows of each covered page, decoded at source resolution, into a PNG. */
-private suspend fun renderCapture(doc: List<CapturePage>, tops: List<Float>, sel: CaptureSelection): ByteArray? {
+internal suspend fun renderCapture(doc: List<CapturePage>, tops: List<Float>, sel: CaptureSelection): ByteArray? {
     val slices = captureSlices(sel, tops)
     if (slices.isEmpty()) return null
     val (outW, outH) = captureOutputSize(sel, preferredCaptureWidth(doc, tops, sel))
     if (outW <= 0 || outH <= 0) return null
-    val out = runCatching { Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888) }.getOrNull() ?: return null
-    val canvas = AndroidCanvas(out)
-    val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-    val pxPerDoc = outW / sel.width
-    var y = 0f
+    val out = try {
+        Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+    } catch (_: OutOfMemoryError) {
+        return null
+    }
     try {
+        val canvas = AndroidCanvas(out)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        val pxPerDoc = outH / sel.height
+        var y = 0f
         for (slice in slices) {
             val cp = doc[slice.pageIndex]
             val region = AndroidRect(
@@ -575,26 +585,28 @@ private suspend fun renderCapture(doc: List<CapturePage>, tops: List<Float>, sel
                 (slice.toFraction * cp.nativeHeight).roundToInt().coerceAtLeast((slice.fromFraction * cp.nativeHeight).roundToInt() + 1),
             )
             val dstH = slice.docHeight * pxPerDoc
-            val piece = decodeRegion(cp, region, (outW).coerceAtLeast(1))
-            if (piece != null) {
+            val piece = decodeRegion(cp, region, outW, dstH.roundToInt().coerceAtLeast(1)) ?: return null
+            try {
                 canvas.drawBitmap(piece, null, RectF(0f, y, outW.toFloat(), y + dstH), paint)
+            } finally {
                 piece.recycle()
             }
             y += dstH
         }
         return ByteArrayOutputStream().use { stream ->
-            out.compress(Bitmap.CompressFormat.PNG, 100, stream)
-            stream.toByteArray()
+            if (out.compress(Bitmap.CompressFormat.PNG, 100, stream)) stream.toByteArray() else null
         }
+    } catch (_: OutOfMemoryError) {
+        return null
     } finally {
         out.recycle()
     }
 }
 
 /** Decodes [region] of a page in source pixels, sampled down to roughly [targetWidth]. */
-private suspend fun decodeRegion(cp: CapturePage, region: AndroidRect, targetWidth: Int): Bitmap? {
+private suspend fun decodeRegion(cp: CapturePage, region: AndroidRect, targetWidth: Int, targetHeight: Int): Bitmap? {
     var sample = 1
-    while (region.width() / (sample * 2) >= targetWidth) sample *= 2
+    while (region.width() / (sample * 2) >= targetWidth || region.height() / (sample * 2) >= targetHeight) sample *= 2
     val options = BitmapFactory.Options().apply {
         inSampleSize = sample
         inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -618,7 +630,7 @@ private suspend fun decodeRegion(cp: CapturePage, region: AndroidRect, targetWid
         }.getOrNull()
     }
     if (viaRegion != null) return viaRegion
-    val full = decodePageSoftwareBitmap(cp.page, targetMaxPx = CaptureMaxOutputWidthPx) ?: return null
+    val full = decodePageSoftwareBitmap(cp.page, targetMaxPx = CaptureMaxOutputWidthPx, maxHeightPx = 16_384) ?: return null
     val sx = full.width.toFloat() / cp.nativeWidth
     val sy = full.height.toFloat() / cp.nativeHeight
     val x = (region.left * sx).roundToInt().coerceIn(0, full.width - 1)

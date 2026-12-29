@@ -1,5 +1,7 @@
 package dev.errnolink.tsuzuki.data.backup
 
+import dev.errnolink.tsuzuki.backup.kotatsu.KotatsuProgress
+import kotlinx.serialization.json.JsonObject
 import tachiyomi.domain.manga.model.Manga
 
 object RestoredMangaMerge {
@@ -25,37 +27,32 @@ object RestoredMangaMerge {
                 incoming.dateAdded.takeIf { it != 0L },
             ).minOrNull() ?: incoming.dateAdded
         }
-        return if (backupWins) {
-            Result(
-                local.copyFrom(incoming).copy(
-                    id = local.id,
-                    favorite = if (isSync) incoming.favorite else local.favorite || incoming.favorite,
-                    dateAdded = dateAdded,
-                ),
-                true,
-            )
-        } else {
-            Result(
-                incoming.copyFrom(local).copy(
-                    id = local.id,
-                    dateAdded = dateAdded,
-                ),
-                false,
-            )
-        }
-    }
-
-    private fun Manga.copyFrom(newer: Manga): Manga {
-        return this.copy(
-            favorite = this.favorite || newer.favorite,
-            ogAuthor = newer.author,
-            ogArtist = newer.artist,
-            ogDescription = newer.description,
-            ogGenre = newer.genre,
-            ogThumbnailUrl = newer.thumbnailUrl,
-            ogStatus = newer.status,
-            initialized = this.initialized || newer.initialized,
-            version = newer.version,
+        val winner = if (backupWins) incoming else local
+        val other = if (backupWins) local else incoming
+        val favorite = if (isSync) winner.favorite else local.favorite || incoming.favorite
+        val pending = other.memo[KotatsuProgress.KEY]
+        return Result(
+            winner.copy(
+                id = local.id,
+                favorite = favorite,
+                dateAdded = dateAdded,
+                initialized = local.initialized || incoming.initialized,
+                memo = if (pending != null && KotatsuProgress.KEY !in winner.memo) {
+                    JsonObject(winner.memo + (KotatsuProgress.KEY to pending))
+                } else {
+                    winner.memo
+                },
+                ogAuthor = winner.ogAuthor ?: other.ogAuthor,
+                ogArtist = winner.ogArtist ?: other.ogArtist,
+                ogDescription = winner.ogDescription ?: other.ogDescription,
+                ogGenre = winner.ogGenre ?: other.ogGenre,
+                ogThumbnailUrl = winner.ogThumbnailUrl ?: other.ogThumbnailUrl,
+                lastUpdate = maxOf(local.lastUpdate, incoming.lastUpdate),
+                nextUpdate = local.nextUpdate,
+                fetchInterval = local.fetchInterval,
+                coverLastModified = maxOf(local.coverLastModified, incoming.coverLastModified),
+            ),
+            backupWins,
         )
     }
 }

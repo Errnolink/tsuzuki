@@ -88,6 +88,62 @@ class ExitHistoryTest {
         assertTrue("Backup and sync leave app state out", Preference.isAppState(Preference.appStateKey("exit_history")))
     }
 
+    @Test fun `sharing a freeze includes only main stack frames and never saves the trace`() {
+        val dump = """
+            Cmd line: secret@example.org
+            "main" prio=5 tid=1 Waiting
+              | group="main" sCount=1
+              native: #00 pc 0x00001234 /data/user/0/private/file
+              at java.lang.Object.wait(Native method)
+              - waiting on <0x123> (a java.lang.Object)
+              at dev.example.Library.load(Library.kt:42)
+              at dev.example.Library.bad(/storage/private/file:22)
+              at dev.example.Library.run(SourceFile:5) https://private.invalid/
+              "worker" prio=5 tid=7
+              at dev.example.Secondary.read(Secondary.kt:3)
+        """.trimIndent()
+        val info = ApplicationExitInfoBuilder.newBuilder().setProcessName(app.packageName)
+            .setReason(ApplicationExitInfo.REASON_ANR).setTimestamp(1234)
+            .setTraceInputStream(dump.byteInputStream()).build()
+        shadowOf(app.getSystemService(ActivityManager::class.java)).addApplicationExitInfo(info)
+        history.record()
+        val shared = history.report()!!
+        assertTrue(shared, "at java.lang.Object.wait(Native method)" in shared)
+        assertTrue(shared, "at dev.example.Library.load(Library.kt:42)" in shared)
+        listOf("secret", "private", "waiting on", "Secondary", "worker", "Library.bad").forEach { assertFalse(it, it in shared) }
+        assertFalse("Library.load" in store.getString(Preference.appStateKey("exit_history"), "").get())
+    }
+
+    @Test fun `a multi-process dump keeps only this process even without a final newline`() {
+        val dump = """
+            ----- pid 1 at 12:00 -----
+            "main" prio=5 tid=1
+              at other.Process.run(SourceFile:1)
+            ----- pid 2 at 12:00 -----
+            "main" prio=5 tid=1
+              at dev.example.Library.load(SourceFile:2)
+        """.trimIndent()
+        assertEquals("at dev.example.Library.load(SourceFile:2)", mainThreadStack(dump.byteInputStream(), 2))
+    }
+
+    @Test fun `a missing trace or another process cannot replace this apps main thread`() {
+        end(5, ApplicationExitInfo.REASON_ANR)
+        val manager = shadowOf(app.getSystemService(ActivityManager::class.java))
+        listOf(app.packageName to ApplicationExitInfo.REASON_CRASH, "${app.packageName}:other" to ApplicationExitInfo.REASON_ANR)
+            .forEachIndexed { index, (process, reason) ->
+                manager.addApplicationExitInfo(
+                    ApplicationExitInfoBuilder.newBuilder().setProcessName(process).setReason(reason)
+                        .setTimestamp(6L + index)
+                        .setTraceInputStream("\"main\" prio=5 tid=1\n  at other.Process.method(SourceFile:6)".byteInputStream())
+                        .build(),
+                )
+            }
+        history.record()
+        val shared = history.report()!!
+        assertTrue("frozen" in shared)
+        assertFalse("other.Process" in shared)
+    }
+
     @Test fun `every start records once, and what the system has forgotten stays`() {
         end(1000, ApplicationExitInfo.REASON_CRASH)
         repeat(3) { history.record() }

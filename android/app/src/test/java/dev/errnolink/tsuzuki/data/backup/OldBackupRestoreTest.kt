@@ -60,6 +60,63 @@ class OldBackupRestoreTest {
         assertEquals(chapters.first().id, history.chapterId)
         assertEquals(1_600_000_500_000L, history.readAt!!.time)
         assertEquals(listOf("Old shelf"), Injekt.get<GetCategories>().await(manga.id).map { it.name })
+        assertEquals(0L, manga.version)
+    }
+
+    @Test
+    fun `Mihon and Komikku wire records keep flags notes progress and shelves on a repeated import`() = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        val file = File(app.cacheDir, "donor.tachibk")
+        val bytes = message {
+            for (donor in listOf("mihon", "komikku")) {
+                part(1) {
+                    number(1, SOURCE)
+                    text(2, "/$donor")
+                    text(3, donor)
+                    number(13, 1_700_000_000_000)
+                    part(16) {
+                        text(1, "/$donor/c")
+                        text(2, "One")
+                        number(5, 1)
+                        number(6, 9)
+                        float(9, 1f)
+                    }
+                    number(17, 1)
+                    number(100, 1)
+                    number(101, 9)
+                    number(103, 4)
+                    part(104) { text(1, "/$donor/c"); number(2, 1_700_000_004_000); number(3, 40) }
+                    text(110, "my $donor notes")
+                    number(111, 1)
+                    if (donor == "komikku") {
+                        number(106, 1_700_000_004)
+                        number(109, 4)
+                        text(800, "My Komikku title")
+                    } else {
+                        text(114, "Alternate title")
+                    }
+                }
+            }
+            part(2) { text(1, "Shelf"); number(2, 1) }
+            part(101) { text(1, "Site"); number(2, SOURCE) }
+        }
+        file.sink().gzip().buffer().use { it.write(bytes.readByteArray()) }
+        repeat(2) {
+            val errors = BackupRestorer(app, null, false).restore(Uri.fromFile(file), RestoreOptions())
+            assertEquals(emptyList<Any>(), errors)
+        }
+        for (donor in listOf("mihon", "komikku")) {
+            val manga = Injekt.get<GetMangaByUrlAndSourceId>().await("/$donor", SOURCE)!!
+            assertEquals("my $donor notes", manga.notes)
+            assertEquals(9L, manga.chapterFlags)
+            assertEquals(4L, manga.viewerFlags)
+            assertEquals(if (donor == "komikku") 4L else 0L, manga.version)
+            assertEquals(listOf("Shelf"), Injekt.get<GetCategories>().await(manga.id).map { it.name })
+            val chapter = Injekt.get<GetChaptersByMangaId>().await(manga.id).single()
+            assertEquals(9L, chapter.lastPageRead)
+            assertTrue(chapter.bookmark)
+            assertEquals(1_700_000_004_000L, Injekt.get<GetHistory>().await(manga.id).single().readAt!!.time)
+        }
     }
 
     private fun oldBackup() = message {

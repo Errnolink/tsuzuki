@@ -125,24 +125,27 @@ object ReaderTransition {
         }
         val snapshot = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
         val handler = Handler(Looper.getMainLooper())
-        var launched = false
-        fun launch(ok: Boolean) {
-            if (launched) return
-            launched = true
-            if (ok) {
-                pending = Entry(snapshot, origin, decor.width, decor.height)
-                intent.putExtra(EXTRA_TRANSITION, true)
-                activity.startActivity(intent, ActivityOptions.makeCustomAnimation(activity, 0, 0).toBundle())
-            } else {
+        var timedOut = false
+        val timeout = Runnable {
+            timedOut = true
+            activity.startActivity(intent)
+        }
+        handler.postDelayed(timeout, SnapshotTimeoutMillis)
+        fun finish(ok: Boolean) {
+            handler.removeCallbacks(timeout)
+            if (!ok || timedOut) {
                 snapshot.recycle()
-                activity.startActivity(intent)
+                if (!timedOut) activity.startActivity(intent)
+                return
             }
+            pending = Entry(snapshot, origin, snapshot.width, snapshot.height)
+            intent.putExtra(EXTRA_TRANSITION, true)
+            activity.startActivity(intent, ActivityOptions.makeCustomAnimation(activity, 0, 0).toBundle())
         }
         try {
-            PixelCopy.request(activity.window, snapshot, { result -> launch(result == PixelCopy.SUCCESS) }, handler)
-            handler.postDelayed({ launch(false) }, SnapshotTimeoutMillis)
-        } catch (e: IllegalArgumentException) {
-            launch(false)
+            PixelCopy.request(activity.window, snapshot, { result -> finish(result == PixelCopy.SUCCESS) }, handler)
+        } catch (_: IllegalArgumentException) {
+            finish(false)
         }
     }
 

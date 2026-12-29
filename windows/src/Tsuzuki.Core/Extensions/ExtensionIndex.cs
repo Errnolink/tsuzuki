@@ -28,15 +28,19 @@ public sealed record StoreExtension(
     public string Language => Sources.Select(s => s.Language).Distinct().Count() > 1 ? "all" : Sources.FirstOrDefault()?.Language ?? "all";
 }
 
-public sealed record StoreIndex(string Name, string? BadgeLabel, string? SigningKey, IReadOnlyList<StoreExtension> Extensions);
+public sealed record StoreIndex(string Name, string? BadgeLabel, string? SigningKey, IReadOnlyList<StoreExtension> Extensions)
+{
+    internal string? ListUrl { get; init; }
+    internal string? StoreUrl { get; init; }
+}
 
 public static class ExtensionIndex
 {
-    public static StoreIndex Parse(byte[] data, Uri indexUrl)
+    public static StoreIndex Parse(byte[] data, Uri indexUrl, bool isList = false)
     {
         var bytes = data.Length > 2 && data[0] == 0x1f && data[1] == 0x8b ? Gunzip(data) : data;
         var first = bytes.SkipWhile(b => b is (byte)' ' or (byte)'\n' or (byte)'\r' or (byte)'\t' or 0xEF or 0xBB or 0xBF).FirstOrDefault();
-        return first is (byte)'[' or (byte)'{' ? ParseJson(bytes, indexUrl) : ParseProto(bytes);
+        return first is (byte)'[' or (byte)'{' ? ParseJson(bytes, indexUrl, isList) : isList ? ParseProtoList(bytes) : ParseProto(bytes);
     }
 
     private static byte[] Gunzip(byte[] data)
@@ -75,12 +79,30 @@ public static class ExtensionIndex
                         }
                     }
                     break;
-                case 102:
-                    throw new InvalidDataException("This store publishes its extension list at a separate URL, which isn't supported yet.");
+                case 102: return new StoreIndex(name, badge.Length > 0 ? badge : null, key.Length > 0 ? key : null, extensions) { ListUrl = input.ReadString() };
                 default: input.SkipLastField(); break;
             }
         }
         return new StoreIndex(name, badge.Length > 0 ? badge : null, key.Length > 0 ? key : null, extensions);
+    }
+
+    private static StoreIndex ParseProtoList(byte[] bytes)
+    {
+        var extensions = new List<StoreExtension>();
+        var input = new CodedInputStream(bytes);
+        uint tag;
+        while ((tag = input.ReadTag()) != 0)
+        {
+            if (WireFormat.GetTagFieldNumber(tag) == 1)
+            {
+                extensions.Add(ReadExtension(input.ReadBytes().ToByteArray()));
+            }
+            else
+            {
+                input.SkipLastField();
+            }
+        }
+        return new StoreIndex(string.Empty, null, null, extensions);
     }
 
     private static StoreExtension ReadExtension(byte[] bytes)
@@ -143,15 +165,49 @@ public static class ExtensionIndex
         return new StoreSource(id, name, language, home);
     }
 
-    private static StoreIndex ParseJson(byte[] bytes, Uri indexUrl)
+    private static StoreIndex ParseJson(byte[] bytes, Uri indexUrl, bool isList)
     {
         using var document = JsonDocument.Parse(bytes);
+        var root = document.RootElement;
+        var entries = root;
+        var name = indexUrl.Host;
+        string? key = null, badge = null;
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            if (!isList && root.TryGetProperty("meta", out var meta) && meta.ValueKind == JsonValueKind.Object && Text(meta, "name") is { Length: > 0 } legacyName)
+            {
+                var legacy = new StoreIndex(legacyName, Optional(meta, "shortName"), Optional(meta, "signingKeyFingerprint"), []);
+                return (Optional(root, "index_v2") ?? Optional(meta, "index_v2")) is { } store ? legacy with { StoreUrl = store } : legacy with { ListUrl = "index.min.json" };
+            }
+            if (isList)
+            {
+                if (!root.TryGetProperty("extensions", out entries)) throw new InvalidDataException("The store's index doesn't contain an extension list.");
+            }
+            else
+            {
+            name = Optional(root, "name") ?? name;
+            key = Optional(root, "signingKey");
+            badge = Optional(root, "badgeLabel");
+            if (Optional(root, "extensionListUrl") is { } pointer)
+            {
+                return new StoreIndex(name, badge, key, []) { ListUrl = pointer };
+            }
+            var listRoot = root.TryGetProperty("extensionList", out var nested) ? nested : root;
+            if (listRoot.ValueKind != JsonValueKind.Object || !listRoot.TryGetProperty("extensions", out entries))
+            {
+                throw new InvalidDataException("The store's index doesn't contain an extension list.");
+            }
+            }
+        }
+        if (entries.ValueKind != JsonValueKind.Array) throw new InvalidDataException("Invalid extension list.");
         var baseUrl = new Uri(indexUrl, ".");
         var extensions = new List<StoreExtension>();
-        foreach (var entry in document.RootElement.ValueKind == JsonValueKind.Array ? document.RootElement.EnumerateArray() : Enumerable.Empty<JsonElement>())
+        foreach (var entry in entries.EnumerateArray())
         {
-            var package = Text(entry, "pkg");
-            var apk = Text(entry, "apk");
+            if (entry.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid extension entry.");
+            var v2 = entry.TryGetProperty("resources", out var resources) && resources.ValueKind == JsonValueKind.Object;
+            var package = Text(entry, v2 ? "packageName" : "pkg");
+            var apk = v2 ? Text(resources, "apkUrl") : Text(entry, "apk");
             if (package.Length == 0 || apk.Length == 0)
             {
                 continue;
@@ -162,24 +218,40 @@ public static class ExtensionIndex
                 foreach (var source in list.EnumerateArray())
                 {
                     var id = source.TryGetProperty("id", out var raw) ? raw.ValueKind == JsonValueKind.Number ? raw.GetInt64() : long.TryParse(raw.GetString(), out var parsed) ? parsed : 0 : 0;
-                    sources.Add(new StoreSource(id, Text(source, "name"), Text(source, "lang"), Text(source, "baseUrl")));
+                    sources.Add(new StoreSource(id, Text(source, "name"), Text(source, v2 ? "language" : "lang"), Text(source, v2 ? "homeUrl" : "baseUrl")));
                 }
             }
             var nsfw = entry.TryGetProperty("nsfw", out var flag) && flag.ValueKind == JsonValueKind.Number && flag.GetInt32() == 1;
-            var version = Text(entry, "version");
+            var warning = nsfw ? ContentWarning.Nsfw : ContentWarning.Safe;
+            if (v2 && entry.TryGetProperty("contentWarning", out var rawWarning))
+            {
+                warning = rawWarning.ValueKind == JsonValueKind.Number ? (ContentWarning)rawWarning.GetInt32() : rawWarning.GetString() switch
+                {
+                    "CONTENT_WARNING_NSFW" or "NSFW" => ContentWarning.Nsfw,
+                    "CONTENT_WARNING_MIXED" or "MIXED" => ContentWarning.Mixed,
+                    "CONTENT_WARNING_SAFE" or "SAFE" => ContentWarning.Safe,
+                    _ => ContentWarning.Unspecified,
+                };
+            }
+            var version = Text(entry, v2 ? "versionName" : "version");
+            var icon = v2 ? Optional(resources, "iconUrl") : "icon/" + package + ".png";
             extensions.Add(new StoreExtension(
                 Text(entry, "name").Replace("Tachiyomi: ", string.Empty),
                 package,
-                new Uri(baseUrl, "apk/" + apk).ToString(),
-                new Uri(baseUrl, "icon/" + package + ".png").ToString(),
-                version.Split('.').Take(2) is var parts ? string.Join('.', parts) : string.Empty,
-                entry.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.Number ? code.GetInt64() : 0,
+                new Uri(baseUrl, v2 ? apk : "apk/" + apk).ToString(),
+                icon is null ? null : new Uri(baseUrl, icon).ToString(),
+                v2 ? Text(entry, "extensionLib") : string.Join('.', version.Split('.').Take(2)),
+                entry.TryGetProperty(v2 ? "versionCode" : "code", out var code) && code.ValueKind == JsonValueKind.Number ? code.GetInt64() : 0,
                 version,
-                nsfw ? ContentWarning.Nsfw : ContentWarning.Safe,
+                warning,
                 sources));
         }
-        return new StoreIndex(indexUrl.Host, null, null, extensions);
+        if (entries.GetArrayLength() > 0 && extensions.Count == 0) throw new InvalidDataException("Invalid extension list.");
+        return new StoreIndex(name, badge, key, extensions);
     }
+
+    private static string? Optional(JsonElement element, string name) =>
+        Text(element, name) is { Length: > 0 } value ? value : null;
 
     private static string Text(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : string.Empty;

@@ -109,12 +109,29 @@ public class MergeStoreReadingTests : IDisposable
     }
 
     [Fact]
+    public async Task A_refused_extension_does_not_stop_the_other_sources_of_a_merged_title()
+    {
+        var (title, _, _) = await Merged();
+        sources[Alpha].Failure = new InvalidDataException("Asura isn't signed by its store, so it wasn't installed.");
+        sources[Beta].Chapters = [.. sources[Beta].Chapters, Chapter("/4", 4)];
+
+        Assert.Equal(1, (await Refresher.RefreshAsync(title, false))!.Added);
+        Assert.Equal(4, (await Row(title, Beta, "/4")).ChapterNumber);
+    }
+
+    [Fact]
     public async Task An_empty_answer_from_one_source_is_a_fault_only_for_its_own_chapters()
     {
         var (title, _, _) = await Merged();
+        sources[Alpha].Chapters = [];
+        sources[Beta].Chapters = [.. sources[Beta].Chapters, Chapter("/4", 4)];
+        Assert.Equal(1, (await Refresher.RefreshAsync(title, false))!.Added);
+        Assert.Equal(7, (await rig.Store.GetChaptersAsync(title)).Count);
+        Assert.Equal(4, (await Row(title, Beta, "/4")).ChapterNumber);
+
         sources[Beta].Chapters = [];
         await Assert.ThrowsAsync<InvalidOperationException>(() => Refresher.RefreshAsync(title, false));
-        Assert.Equal(6, (await rig.Store.GetChaptersAsync(title)).Count);
+        Assert.Equal(7, (await rig.Store.GetChaptersAsync(title)).Count);
     }
 
     [Theory]
@@ -358,6 +375,7 @@ public class MergeStoreReadingTests : IDisposable
     {
         public IReadOnlyList<SChapter> Chapters { get; set; } = [];
         public SManga? Details { get; set; }
+        public Exception? Failure { get; set; }
         public long Id => id;
         public string Name => name;
         public string Lang => "en";
@@ -367,7 +385,7 @@ public class MergeStoreReadingTests : IDisposable
         public Task<MangasPage> GetLatestAsync(int page, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<MangasPage> SearchAsync(SearchQuery query, int page, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<SManga> GetMangaDetailsAsync(string mangaUrl, CancellationToken ct = default) => Task.FromResult(Details ?? new SManga(mangaUrl, name + " title"));
-        public Task<IReadOnlyList<SChapter>> GetChapterListAsync(string mangaUrl, CancellationToken ct = default) => Task.FromResult(Chapters);
+        public Task<IReadOnlyList<SChapter>> GetChapterListAsync(string mangaUrl, CancellationToken ct = default) => Failure is { } failure ? Task.FromException<IReadOnlyList<SChapter>>(failure) : Task.FromResult(Chapters);
         public Task<IReadOnlyList<PageRef>> GetPageListAsync(string chapterUrl, bool refresh = false, CancellationToken ct = default) => throw new NotSupportedException();
         public HttpRequestMessage CreateImageRequest(Uri url) => new(HttpMethod.Get, url);
         public Uri WebUrl(string mangaUrl) => new("https://books.test" + mangaUrl);

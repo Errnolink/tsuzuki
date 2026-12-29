@@ -141,6 +141,8 @@ public class HttpSyncTests : IDisposable
         }
 
         var waiting = Wait(20);
+        // Exercise an already waiting phone, not a request racing the first write.
+        await Task.Delay(500, TestContext.Current.CancellationToken);
         var lastPageAt = TimeSpan.Zero;
         for (var page = 1; page <= 6; page++)
         {
@@ -477,7 +479,25 @@ public class HttpSyncTests : IDisposable
     }
 
     [Fact]
-    public async Task ThrottleBlocksWrongKeysUntilACorrectKeyResetsIt()
+    public async Task An_existing_short_key_survives_restart_until_explicitly_replaced()
+    {
+        var (db, store) = TestLib.NewLibrary();
+        using var owned = db;
+        const string old = "AAAA-BBBB-CCCC";
+        await db.SetMetaAsync("api_key", old);
+        using var hub = new SyncHub(db, store, preferredPort: 0, thisPcOnly: true);
+        await hub.StartAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(old, hub.GetPairing().ApiKey);
+        var replacement = await hub.RegenerateKeyAsync(TestContext.Current.CancellationToken);
+        Assert.True(replacement.ApiKey.Replace("-", "").Length * 5 >= 128);
+        Assert.Contains("&key=" + replacement.ApiKey + "&", replacement.DeepLink);
+        await hub.StopAsync();
+        await hub.StartAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(replacement.ApiKey, hub.GetPairing().ApiKey);
+    }
+
+    [Fact]
+    public async Task A_locked_out_address_cannot_test_even_the_correct_key()
     {
         for (var attempt = 0; attempt < 10; attempt++)
         {
@@ -490,11 +510,129 @@ public class HttpSyncTests : IDisposable
         }
         using (var correct = await _client.SendAsync(Merge(new BackupMessage(), "T", 0)))
         {
-            Assert.Equal(HttpStatusCode.OK, correct.StatusCode);
+            Assert.Equal(HttpStatusCode.TooManyRequests, correct.StatusCode);
+            Assert.False(correct.Headers.Contains("X-Tsuzuki-Hub"));
         }
-        using (var after = await _client.SendAsync(Merge(new BackupMessage(), "T", 0, token: "wrong-after-reset")))
+    }
+
+    [Fact]
+    public async Task Browser_requests_from_other_origins_are_refused_even_with_the_key()
+    {
+        using var request = Merge(new BackupMessage(), "T", 0);
+        request.Headers.Add("Origin", "https://foreign.example");
+        using var result = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Forbidden, result.StatusCode);
+        Assert.Empty(await _hub.GetDevicesAsync());
+    }
+
+    [Theory]
+    [InlineData("my-pc.tailnet.ts.net")]
+    [InlineData("my-pc.fritz.box")]
+    [InlineData("averyveryverylongcomputer")]
+    public async Task A_phone_that_reaches_the_pc_by_a_name_is_judged_by_its_key_not_its_address(string name)
+    {
+        using (var wrong = Merge(new BackupMessage(), "T", 0, token: "wrong"))
         {
-            Assert.Equal(HttpStatusCode.Unauthorized, after.StatusCode);
+            wrong.Headers.Host = name + ":7351";
+            using var refused = await _client.SendAsync(wrong);
+            Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
         }
+        using (var right = Merge(new BackupMessage(), "T", 0))
+        {
+            right.Headers.Host = name + ":7351";
+            using var accepted = await _client.SendAsync(right);
+            Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        }
+        using (var page = new HttpRequestMessage(HttpMethod.Get, "/.well-known/tsuzuki?nonce=" + Guid.NewGuid().ToString("N")))
+        {
+            page.Headers.Host = name + ":7351";
+            using var refusedPage = await _client.SendAsync(page);
+            Assert.Equal(HttpStatusCode.Forbidden, refusedPage.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task A_phone_that_keeps_both_MangaDex_addresses_cannot_remove_the_pc_library_copy()
+    {
+        const string url = "/manga/48b64d05-2337-4a16-b6e8-c5ef0dce2526";
+        var category = TestLib.Category("Reading", 3, 0);
+        var plain = TestLib.Manga(MdSource, url, "Title", 1, 10).WithCategories(0);
+        plain.Favorite = true;
+        using (var seed = await _client.SendAsync(Merge(TestLib.Backup(plain).WithCategories(category), "B", 0, full: true)))
+        {
+            seed.EnsureSuccessStatusCode();
+        }
+        var removed = TestLib.Manga(MdSource, url + "/", "Title", 5, 50);
+        removed.Favorite = false;
+        using (var upload = await _client.SendAsync(Merge(TestLib.Backup(removed, plain).WithCategories(category), "A", 0, full: true)))
+        {
+            upload.EnsureSuccessStatusCode();
+        }
+
+        var entry = Assert.Single(await _library.Store.GetLibraryAsync());
+        Assert.Equal(url, entry.Url);
+        Assert.Equal([3L], entry.CategoryUids);
+        var old = await _library.Store.FindMangaIdAsync(MdSource, url + "/");
+        Assert.NotNull(old);
+        Assert.False((await _library.Store.GetMangaAsync(old.Value))!.Favorite);
+    }
+
+    private const string RepairedUrl = "/manga/48b64d05-2337-4a16-b6e8-c5ef0dce2526";
+
+    private async Task<long> RemoveOldCopyAsync()
+    {
+        var plain = TestLib.Manga(MdSource, RepairedUrl, "Kept", 1, 10).WithCategories(0);
+        plain.Favorite = true;
+        var backup = TestLib.Backup(plain).WithCategories(TestLib.Category("Reading", 3, 0));
+        using var seed = await _client.SendAsync(Merge(backup, "phone", 0, full: true));
+        seed.EnsureSuccessStatusCode();
+        var cursor = long.Parse(seed.Headers.GetValues("X-Sync-Cursor").Single());
+
+        var old = TestLib.Manga(MdSource, RepairedUrl + "/", "Old", 3, 30);
+        old.Favorite = false;
+        using var removed = await _client.SendAsync(Merge(TestLib.Backup(old), "phone", cursor));
+        removed.EnsureSuccessStatusCode();
+        return long.Parse(removed.Headers.GetValues("X-Sync-Cursor").Single());
+    }
+
+    [Fact]
+    public async Task Removing_only_the_slash_copy_keeps_the_plain_title_and_its_category()
+    {
+        await RemoveOldCopyAsync();
+
+        var kept = Assert.Single(await _library.Store.GetLibraryAsync());
+        Assert.Equal(RepairedUrl, kept.Url);
+        Assert.Equal([3L], kept.CategoryUids);
+    }
+
+    [Fact]
+    public async Task Removing_the_plain_title_after_the_slash_copy_updates_the_right_record()
+    {
+        var cursor = await RemoveOldCopyAsync();
+        var kept = Assert.Single(await _library.Store.GetLibraryAsync());
+        Assert.Equal(RepairedUrl, kept.Url);
+        var plain = TestLib.Manga(MdSource, RepairedUrl, "Kept", 2, 40);
+        plain.Favorite = false;
+        using var removed = await _client.SendAsync(Merge(TestLib.Backup(plain), "phone", cursor));
+        removed.EnsureSuccessStatusCode();
+
+        Assert.Empty(await _library.Store.GetLibraryAsync());
+        var title = await _library.Store.GetMangaAsync(kept.MangaId);
+        Assert.NotNull(title);
+        Assert.False(title.Favorite);
+    }
+
+    [Fact]
+    public async Task Discovery_is_rate_limited_separately_from_an_authenticated_sync()
+    {
+        var status = HttpStatusCode.OK;
+        for (var i = 0; i < 40 && status == HttpStatusCode.OK; i++)
+        {
+            using var challenge = await _client.GetAsync("/.well-known/tsuzuki?nonce=" + Guid.NewGuid().ToString("N"));
+            status = challenge.StatusCode;
+        }
+        Assert.Equal(HttpStatusCode.TooManyRequests, status);
+        using var sync = await _client.SendAsync(Merge(new BackupMessage(), "T", 0));
+        Assert.Equal(HttpStatusCode.OK, sync.StatusCode);
     }
 }

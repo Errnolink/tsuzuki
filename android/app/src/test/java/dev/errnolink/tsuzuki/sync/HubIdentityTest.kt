@@ -81,7 +81,8 @@ class HubIdentityTest {
         assertEquals(other, reopened.clientHost().get())
         assertEquals(42L, reopened.syncCursor().get())
         val backup = PreferenceBackupCreator(mockk(), store).createApp(includePrivatePreferences = true)
-        assertEquals(listOf("sync_service"), backup.map { it.key })
+        // Which service syncs, and with what, belongs to this device.
+        assertEquals(emptyList<String>(), backup.map { it.key })
         reopened.rememberHub("b".repeat(32), other)
         assertEquals(0L, reopened.syncCursor().get())
         assertTrue(reopened.fullSyncRequested().get())

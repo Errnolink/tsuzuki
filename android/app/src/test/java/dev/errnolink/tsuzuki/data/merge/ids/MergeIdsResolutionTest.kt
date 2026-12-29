@@ -323,6 +323,7 @@ class MergeIdsResolutionTest {
     private fun createReaderViewModel(
         downloadManager: DownloadManager = mockk(relaxed = true),
         trackChapter: TrackChapter = mockk(relaxed = true),
+        readSync: tachiyomi.domain.chapter.service.ChapterReadSync = mockk(relaxed = true),
     ): ReaderViewModel {
         val trackPrefs = TrackPreferences(prefStore)
         trackPrefs.autoUpdateTrack().set(true)
@@ -342,7 +343,7 @@ class MergeIdsResolutionTest {
             getChaptersByMangaId = getChaptersByMangaId,
             getNextChapters = getNextChapters,
             upsertHistory = UpsertHistory(historyRepo),
-            updateChapter = UpdateChapter(chapterRepo, mockk(relaxed = true)),
+            updateChapter = UpdateChapter(chapterRepo, readSync),
             setMangaViewerFlags = mockk(relaxed = true),
             getIncognitoState = mockk(relaxed = true),
             libraryPreferences = LibraryPreferences(prefStore),
@@ -375,7 +376,8 @@ class MergeIdsResolutionTest {
         MergeUseSwitch.withEnabled(true) {
             val seeded = seedLegacyMerge()
             val trackChapter = mockk<TrackChapter>(relaxed = true)
-            val vm = createReaderViewModel(trackChapter = trackChapter)
+            val writes = mutableListOf<tachiyomi.domain.chapter.model.ChapterUpdate>()
+            val vm = createReaderViewModel(trackChapter = trackChapter, readSync = { writes += it })
 
             // Simulate reader opened on legacy 6969 parent before conversion runs in background.
             val oldParent = getManga.await(seeded.parentId)!!
@@ -409,22 +411,16 @@ class MergeIdsResolutionTest {
             // Now conversion runs while the reader stays open.
             val ownerId = convert(seeded.parentId)
 
-            // Reader completes the chapter and saves history.
-            val updateProgress = ReaderViewModel::class.java.getDeclaredMethod(
-                "updateChapterProgress",
-                ReaderChapter::class.java,
-                eu.kanade.tachiyomi.source.model.Page::class.java,
-                Boolean::class.javaPrimitiveType,
-                kotlin.coroutines.Continuation::class.java,
-            ).apply { isAccessible = true }
-            kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Any?> { cont ->
-                updateProgress.invoke(vm, rc, rc.pages!!.last(), false, cont)
-            }
-            vm.updateHistory()
+            vm.onPageSelected(rc.pages!!.last(), "2/2", hasExtraPage = false)
+            vm.flushReaderState(dev.errnolink.tsuzuki.reader.ReaderSyncEvent.Exit).join()
 
             assertEquals(ownerId, vm.manga?.id, "Open reader should move its manga state to the converted owner")
             assertNotNull(vm.state.value.convertedMerge, "Open reader should load convertedMerge after moving")
-            assertTrue(getChapter.await(seeded.betaCh2Id)!!.read, "Chapter read mark must be saved on moved title")
+            val stored = getChapter.await(seeded.betaCh2Id)!!
+            assertEquals(ownerId, stored.mangaId)
+            assertEquals(1L, stored.lastPageRead)
+            assertTrue(stored.read, "Chapter read mark must be saved on moved title")
+            assertEquals(listOf(seeded.betaCh2Id to 1L), writes.map { it.id to it.lastPageRead })
             assertTrue(historyRepo.getHistoryByMangaId(ownerId).any { it.chapterId == seeded.betaCh2Id }, "History must belong to moved title")
             coVerify(timeout = 2_000) { trackChapter.await(any(), ownerId, 2.0) }
         }

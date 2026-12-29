@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.core.net.toUri
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
+import coil3.imageLoader
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegate
 import eu.kanade.tachiyomi.ui.main.MainActivity
@@ -150,6 +151,27 @@ class LinkCardTest : RenderScenes() {
     }
 
     private fun idOf(dex: String) = number("SELECT _id FROM mangas WHERE url = '/manga/$dex' LIMIT 1")
+
+    @Test
+    fun `the opened page keeps the cards cover while the larger image is unavailable`() {
+        CoverEye.paint()
+        SampleDex.cover = app.art.cover(EyeTitle, SampleTitles[EyeTitle].title)
+        val fresh = "0a1b2c3d-1111-4a4a-8b8b-000000000057"
+        SampleDex.known += fresh
+        val card = card(link("title/$fresh")).apply { sees("24 chapters"); settle(24) }
+        assertNotNull("cover on the link card", CoverEye(card).frame())
+        SampleDex.waits = "/covers/"
+        assertTrue(card.tap(NewTitle))
+        card.settle(40)
+        val sent = card.started().single()
+        card.leave()
+        app.imageLoader.memoryCache?.clear()
+        app.imageLoader.diskCache?.clear()
+        val main = Window.open(MainActivity::class.java, sent)
+        main.await("the title page") { main.navigator().lastItem is MangaScreen }
+        main.settle(8)
+        assertNotNull("cover after handoff without another download", CoverEye(main).frame())
+    }
 
     @Test
     fun `the cover and the title open the page too`() {

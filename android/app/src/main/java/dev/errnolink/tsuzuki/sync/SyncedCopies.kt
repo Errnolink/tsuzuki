@@ -9,6 +9,8 @@ import tachiyomi.core.common.util.system.logcat
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * What this phone and the other side agreed on at the last sync, as fingerprints. A copy that is still the agreed one
@@ -62,7 +64,7 @@ class SyncedCopies(private val file: File) {
                 output.writeInt(prints.size)
                 prints.forEach(output::writeLong)
             }
-            check(new.renameTo(file))
+            Files.move(new.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } catch (e: Exception) {
             // The older file stays. What changed since then counts as changed on both sides, which loses nothing.
             logcat(LogPriority.WARN, e) { "The copies of this sync can't be kept" }

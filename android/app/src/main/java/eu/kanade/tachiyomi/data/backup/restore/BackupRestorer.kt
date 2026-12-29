@@ -105,7 +105,22 @@ class BackupRestorer(
         if (dev.errnolink.tsuzuki.backup.kotatsu.KotatsuRestoreSupport.isKotatsuBackup(context, uri)) {
             val conversion = dev.errnolink.tsuzuki.backup.kotatsu.KotatsuRestoreSupport.convert(context, uri)
             errors.addAll(conversion.warnings.map { Date() to it })
-            return restoreWith(options) {
+            return restoreWith(options, afterSave = {
+                if (options.libraryEntries) {
+                    dev.errnolink.tsuzuki.backup.kotatsu.KotatsuRestoreSupport.fetchChapters(conversion.awaitingChapters) {
+                        errors += Date() to it
+                    }
+                }
+            }) {
+                if (options.libraryEntries && conversion.missingSources.isNotEmpty()) {
+                    handler.await(inTransaction = true) {
+                        conversion.missingSources.forEach { source ->
+                            if (source.name.isNotBlank() && sourcesQueries.findOne(source.id).executeAsOneOrNull() == null) {
+                                sourcesQueries.upsert(source.id, source.lang, source.name)
+                            }
+                        }
+                    }
+                }
                 restoreBackup(conversion.backup, conversion.backup.backupManga.size, null, options)
             }
         }
@@ -117,7 +132,11 @@ class BackupRestorer(
     suspend fun restore(backup: Backup, options: RestoreOptions): List<Pair<Date, String>> =
         restoreWith(options) { restoreBackup(backup, backup.backupManga.size, null, options) }
 
-    private suspend fun restoreWith(options: RestoreOptions, body: suspend () -> Unit): List<Pair<Date, String>> {
+    private suspend fun restoreWith(
+        options: RestoreOptions,
+        afterSave: suspend () -> Unit = {},
+        body: suspend () -> Unit,
+    ): List<Pair<Date, String>> {
         val startTime = System.currentTimeMillis()
 
         // KMK -->
@@ -132,11 +151,14 @@ class BackupRestorer(
                         mangasQueries.resetIsSyncing()
                         chaptersQueries.resetIsSyncing()
                     }
+                    // Restored titles may predate the last upload, including on an interrupted import.
+                    syncPreferences.fullSyncRequested().set(true)
                 }
             }
         }
         // KMK <--
 
+        afterSave()
         val time = System.currentTimeMillis() - startTime
 
         if (options.libraryEntries) {

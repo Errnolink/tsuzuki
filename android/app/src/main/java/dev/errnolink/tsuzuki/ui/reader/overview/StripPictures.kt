@@ -80,7 +80,7 @@ internal suspend fun decodeStripBand(page: ReaderPage, file: StripFile, reader: 
             val whole = wholeTurned(page, reader, target) ?: return@withContext null
             val from = (band * StripBand.SHAPE * whole.width).roundToInt()
             val until = ((band + 1) * StripBand.SHAPE * whole.width).roundToInt().coerceAtMost(whole.height)
-            if (until <= from) null else Bitmap.createBitmap(whole, 0, from, whole.width, until - from)
+            whole.takeRegion(0, from, whole.width, until - from)
         } else {
             val left = (shape.left * file.width).roundToInt()
             val right = (shape.right * file.width).roundToInt()
@@ -155,7 +155,16 @@ private fun ReaderPage.region(part: Rect, target: Int): Bitmap? {
     }
     // Neither can read a part of this format, a GIF for one. Such a page is small.
     val whole = open().use { BitmapFactory.decodeStream(it) } ?: return null
-    return Bitmap.createBitmap(whole, part.left, part.top, part.width(), part.height())
+    return whole.takeRegion(part.left, part.top, part.width(), part.height())
+}
+
+private fun Bitmap.takeRegion(x: Int, y: Int, width: Int, height: Int): Bitmap? {
+    if (x == 0 && y == 0 && width == this.width && height == this.height) return this
+    return try {
+        if (height <= 0) null else Bitmap.createBitmap(this, x, y, width, height)
+    } finally {
+        recycle()
+    }
 }
 
 /** Wide enough to find the edge of a margin. */

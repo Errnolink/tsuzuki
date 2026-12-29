@@ -4569,36 +4569,6 @@
             "lastModifiedAt": 2100
           }
         ]
-      },
-      "knownDifferences": {
-        "phoneAfterFile": {
-          "losesProgress": false,
-          "gives": {
-            "manga": [
-              {
-                "source": "5",
-                "url": "/manga/one",
-                "title": "One",
-                "notes": "old",
-                "chapters": [{"url": "/chapter/1", "name": "Chapter 1", "chapterNumber": 1, "sourceOrder": 1}]
-              }
-            ]
-          }
-        },
-        "phoneAfterPc": {
-          "losesProgress": false,
-          "gives": {
-            "manga": [
-              {
-                "source": "5",
-                "url": "/manga/one",
-                "title": "One",
-                "notes": "old",
-                "chapters": [{"url": "/chapter/1", "name": "Chapter 1", "chapterNumber": 1, "sourceOrder": 1}]
-              }
-            ]
-          }
-        }
       }
     },
     {
@@ -5346,38 +5316,6 @@
                 "title": "One: New name",
                 "chapters": [
                   {"url": "/chapter/1", "name": "Chapter 1", "chapterNumber": 1, "sourceOrder": 1},
-                  {"url": "/chapter/2", "name": "Chapter 2", "chapterNumber": 2, "sourceOrder": 2, "read": true}
-                ]
-              }
-            ]
-          }
-        },
-        "phoneAfterFile": {
-          "losesProgress": false,
-          "gives": {
-            "manga": [
-              {
-                "source": "5",
-                "url": "/manga/one",
-                "title": "One",
-                "chapters": [
-                  {"url": "/chapter/1", "name": "Chapter 1", "chapterNumber": 1, "sourceOrder": 1, "read": true},
-                  {"url": "/chapter/2", "name": "Chapter 2", "chapterNumber": 2, "sourceOrder": 2, "read": true}
-                ]
-              }
-            ]
-          }
-        },
-        "phoneAfterPc": {
-          "losesProgress": false,
-          "gives": {
-            "manga": [
-              {
-                "source": "5",
-                "url": "/manga/one",
-                "title": "One",
-                "chapters": [
-                  {"url": "/chapter/1", "name": "Chapter 1", "chapterNumber": 1, "sourceOrder": 1, "read": true},
                   {"url": "/chapter/2", "name": "Chapter 2", "chapterNumber": 2, "sourceOrder": 2, "read": true}
                 ]
               }

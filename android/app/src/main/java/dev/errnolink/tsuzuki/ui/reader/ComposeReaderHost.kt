@@ -391,6 +391,7 @@ class ComposeReaderHost(
             val engine = bridge.current
             val mode = ReadingMode.fromPreference(activity.viewModel.getMangaReadingMode())
             val resolvedKind = resolveComposeReaderKind(mode)
+            if (resolvedKind is ComposeReaderKind.Pager && engine.currChapter.pages.isNullOrEmpty()) return
             kind = resolvedKind
             readingMode = mode
             ComposeReaderState.activeKind = resolvedKind
@@ -480,28 +481,18 @@ class ComposeReaderHost(
 
     // region Programmatic navigation
 
-    /** Moves to the Komikku page at [index] of the current chapter as an animated transition (chapter changes). */
-    fun moveToPageIndex(index: Int) {
-        val page = activity.viewModel.state.value.currentChapter?.pages?.getOrNull(index) ?: return
-        moveToPage(page)
-    }
 
     /**
      * Jumps to the Komikku page at [index] of the current chapter (scrubber, go-to page, overview).
      * A Webtoon jump lands at once: animating it scrolls through every page between.
      */
     fun jumpToPageIndex(index: Int) {
-        if (!isWebtoon) {
-            moveToPageIndex(index)
-            return
-        }
         val page = activity.viewModel.state.value.currentChapter?.pages?.getOrNull(index) ?: return
         val enginePage = bridge.enginePageOf(page) ?: return
+        val chapterId = enginePage.chapter.chapter.id
         sendNavCommand(
-            ReaderNavCommand.SnapToPage(
-                pageIndex = enginePage.index,
-                chapterId = enginePage.chapter.chapter.id,
-            ),
+            if (isWebtoon) ReaderNavCommand.SnapToPage(enginePage.index, chapterId)
+            else ReaderNavCommand.ScrollToPage(enginePage.index, chapterId = chapterId),
         )
     }
 
@@ -537,16 +528,6 @@ class ComposeReaderHost(
         )
     }
 
-    /** Sends a nav command moving to the engine mirror of the given Komikku page. */
-    fun moveToPage(page: KomikkuReaderPage) {
-        val enginePage = bridge.enginePageOf(page) ?: return
-        sendNavCommand(
-            ReaderNavCommand.ScrollToPage(
-                pageIndex = enginePage.index,
-                chapterId = enginePage.chapter.chapter.id,
-            ),
-        )
-    }
 
     private fun step(forward: Boolean) {
         sendNavCommand(ReaderNavCommand.StepPage(forward))
@@ -716,6 +697,10 @@ class ComposeReaderHost(
 
     private fun onActiveItemChanged(index: Int) {
         activeIndex = index
+        if (!isWebtoon && lastSelectedKomikkuPage == null) {
+            val chapter = lastKomikkuChapters?.currChapter
+            lastSelectedKomikkuPage = chapter?.pages?.getOrNull(chapter.requestedPage)
+        }
         preloadController.onPositionChanged(
             currentIndex = index,
             items = itemsFlow.value,
@@ -1067,6 +1052,7 @@ class ComposeReaderHost(
         return WebtoonViewerConfigUiModel(
             initialIndex = resolveInitialIndex(itemsFlow.value),
             activeChapterId = bridge.current.currChapter.chapter.id,
+            openedByHand = activity.viewModel.state.value.openedByHand,
             backgroundColor = readerCanvasColor(readerTheme, systemDark()),
             colorFilter = ReaderColorFilter.getColorFilter(
                 preferences.grayscale().get(),

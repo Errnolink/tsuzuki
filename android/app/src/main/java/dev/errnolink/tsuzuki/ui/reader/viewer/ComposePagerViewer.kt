@@ -22,6 +22,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -32,7 +34,6 @@ import dev.errnolink.tsuzuki.reader.engine.model.ChapterTransitionUiModel
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderNavCommand
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderPage
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderUiItem
-import dev.errnolink.tsuzuki.reader.engine.model.isEquivalentTo
 import dev.errnolink.tsuzuki.reader.engine.viewer.ViewerNavigation
 import dev.errnolink.tsuzuki.reader.engine.viewer.pager.PagerPanDelegate
 import dev.errnolink.tsuzuki.reader.engine.viewer.pager.PagerScrollAnchorResolver
@@ -50,12 +51,106 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 
-private class PagerLayoutSyncAnchor(
-    var lastProcessedItems: List<ReaderUiItem>,
-    var lastProcessedChapterId: Long?,
-    var lastActiveItem: ReaderUiItem?,
-    var preMeasureHandled: Boolean = false,
-)
+internal class PagerLayoutSyncAnchor(
+    items: List<ReaderUiItem>,
+    chapterId: Long?,
+    index: Int,
+) {
+    var items = items
+        private set
+    var chapterId = chapterId
+        private set
+    var index = index
+        private set
+    private var active = items.getOrNull(index)
+    private var silent = false
+
+    /** [movingTo] is the place in the old list a page turn or jump still under way ends at. */
+    fun replace(
+        next: List<ReaderUiItem>,
+        config: PagerViewerConfigUiModel,
+        pendingTarget: Int?,
+        movingTo: Int? = null,
+    ): Int {
+        if (movingTo != null && movingTo != index && movingTo in items.indices) {
+            index = movingTo
+            active = items[movingTo]
+        }
+        val chapterChanged = config.activeChapterId != chapterId
+        val target = when {
+            pendingTarget != null -> pendingTarget
+            chapterChanged -> config.initialIndex.takeIf { it in next.indices }
+                ?: PagerScrollAnchorResolver.resolveChapterBoundaryIndex(
+                    next, config.activeChapterId, config.isRtl && !config.isVertical,
+                ) ?: 0
+            else -> PagerScrollAnchorResolver.resolveReanchorTarget(
+                items = next,
+                lastActiveItem = active,
+                currentVisibleIndex = index,
+                previousItems = items,
+                isRtl = config.isRtl && !config.isVertical,
+                activeChapterId = active?.chapterId ?: chapterId,
+            )?.index ?: index.coerceIn(next.indices)
+        }
+        items = next
+        chapterId = config.activeChapterId
+        index = target
+        silent = !chapterChanged && pendingTarget == null
+        val shown = next[target]
+        val kept = active
+        active = if (silent && kept is ReaderUiItem.Page && shown is ReaderUiItem.Page &&
+            shown.extraPage?.isFromSamePage(kept.page) == true
+        ) {
+            ReaderUiItem.Page(shown.extraPage)
+        } else {
+            shown
+        }
+        return target
+    }
+
+    /** After a rebuild the page kept from before stays the anchor, also when it is the second of a pair. */
+    fun select(visibleIndex: Int) {
+        if (!silent || visibleIndex != index) {
+            index = visibleIndex
+            active = items[visibleIndex]
+        }
+        silent = false
+    }
+
+    companion object {
+        fun saver(items: List<ReaderUiItem>, chapterId: Long?) = listSaver<PagerLayoutSyncAnchor, Any>(
+            save = {
+                val item = it.active
+                when (item) {
+                    is ReaderUiItem.Transition -> listOf(item.transition.from.chapter.id, item.transition is ChapterTransition.Next)
+                    is ReaderUiItem.Page -> listOf(item.page.chapter.chapter.id, item.pageIndex, item.page.firstHalf == false)
+                    else -> emptyList()
+                }
+            },
+            restore = { saved ->
+                if (chapterId != saved[0]) return@listSaver null
+                val place = saved[1]
+                val target = items.indexOfFirst { item ->
+                    when (place) {
+                        is Boolean -> item is ReaderUiItem.Transition && (item.transition is ChapterTransition.Next) == place
+                        is Int -> item is ReaderUiItem.Page && item.chapterId == chapterId &&
+                            (item.extraPage?.index == place || item.pageIndex == place &&
+                                (item.page.firstHalf == null || (item.page.firstHalf == false) == saved[2]))
+                        else -> false
+                    }
+                }
+                if (target < 0) return@listSaver null
+                PagerLayoutSyncAnchor(items, chapterId, target).apply {
+                    val shown = items[target]
+                    if (shown is ReaderUiItem.Page && place is Int) {
+                        shown.extraPage?.takeIf { it.index == place }?.let { active = ReaderUiItem.Page(it) }
+                    }
+                    silent = true
+                }
+            },
+        )
+    }
+}
 
 /**
  * Pure stateless Jetpack Compose viewer for paginated reading (horizontal LTR/RTL or vertical).
@@ -72,19 +167,13 @@ fun ComposePagerViewer(
     navCommands: Flow<ReaderNavCommand>? = null,
     isNavigating: Boolean = false,
 ) {
-    val initialPage = config.initialIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
-    // Not saved with the window: after a turn the same place can have another number, because pages
-    // become pairs or pairs pages. The host knows the page and says where it stands now.
-    val pageCount by rememberUpdatedState(items.size)
-    val pagerState = remember { PagerState(currentPage = initialPage) { pageCount } }
-
-    val layoutAnchor = remember {
-        PagerLayoutSyncAnchor(
-            lastProcessedItems = items,
-            lastProcessedChapterId = config.activeChapterId,
-            lastActiveItem = items.getOrNull(initialPage),
-        )
+    if (items.isEmpty()) return
+    val saver = remember(items, config.activeChapterId) { PagerLayoutSyncAnchor.saver(items, config.activeChapterId) }
+    val layoutAnchor = rememberSaveable(saver = saver) {
+        PagerLayoutSyncAnchor(items, config.activeChapterId, config.initialIndex.coerceIn(items.indices))
     }
+    val pageCount by rememberUpdatedState(items.size)
+    val pagerState = remember { PagerState(currentPage = layoutAnchor.index) { pageCount } }
     var pendingNavCommand by remember { mutableStateOf<ReaderNavCommand?>(null) }
 
     val currentItems by rememberUpdatedState(items)
@@ -117,8 +206,7 @@ fun ComposePagerViewer(
     }
 
     // 1. Immediate pre-measure re-anchor during composition to eliminate 1-frame flashes
-    val chapterChanged = config.activeChapterId != layoutAnchor.lastProcessedChapterId
-    if (items !== layoutAnchor.lastProcessedItems || chapterChanged) {
+    if (items !== layoutAnchor.items || config.activeChapterId != layoutAnchor.chapterId) {
         val pending = pendingNavCommand
         val pendingTarget =
             when (pending) {
@@ -138,86 +226,20 @@ fun ComposePagerViewer(
                 else -> null
             }
 
-        layoutAnchor.lastProcessedItems = items
-        layoutAnchor.lastProcessedChapterId = config.activeChapterId
-
-        if (pendingTarget != null) {
-            pendingNavCommand = null
-            layoutAnchor.preMeasureHandled = true
-            pagerState.requestScrollToPage(pendingTarget)
-            items.getOrNull(pendingTarget)?.let { layoutAnchor.lastActiveItem = it }
-        } else if (chapterChanged) {
-            layoutAnchor.preMeasureHandled = true
-            val chapterInitialIndex =
-                config.initialIndex.takeIf { it in items.indices }
-                    ?: resolveItemIndexForPage(items, config.activeChapterId, 0)
-                    ?: PagerScrollAnchorResolver.resolveChapterBoundaryIndex(
-                        items = items,
-                        chapterId = config.activeChapterId,
-                        isRtl = config.isRtl && !config.isVertical,
-                        boundary = PagerScrollAnchorResolver.ChapterBoundary.START,
-                    )
-                    ?: 0
-            pagerState.requestScrollToPage(chapterInitialIndex)
-            items.getOrNull(chapterInitialIndex)?.let { layoutAnchor.lastActiveItem = it }
-        } else {
-            val target =
-                PagerScrollAnchorResolver.resolveReanchorTarget(
-                    items = items,
-                    lastActiveItem = layoutAnchor.lastActiveItem,
-                    currentVisibleIndex = pagerState.currentPage,
-                    previousItems = layoutAnchor.lastProcessedItems,
-                    isRtl = config.isRtl && !config.isVertical,
-                    activeChapterId = config.activeChapterId,
-                )
-            if (target != null && target.index != pagerState.currentPage) {
-                layoutAnchor.preMeasureHandled = true
-                pagerState.requestScrollToPage(target.index)
-                layoutAnchor.lastActiveItem = target.item
-            } else {
-                layoutAnchor.preMeasureHandled = false
-            }
-        }
+        if (pendingTarget != null) pendingNavCommand = null
+        // The pager cuts its goal to the new page count, so a goal past the end of a shorter list is unknown.
+        val goal = pagerState.targetPage
+            .takeUnless { items.size < layoutAnchor.items.size && it == items.lastIndex }
+            ?: pagerState.currentPage
+        val movingTo = goal.takeIf { pagerState.isScrollInProgress }
+        val target = layoutAnchor.replace(items, config, pendingTarget, movingTo)
+        // A move that already ends at the right place goes on.
+        if (target != (movingTo ?: pagerState.currentPage)) pagerState.requestScrollToPage(target)
     }
 
-    // 2. Fallback post-composition anchor sync
     LaunchedEffect(items, config.activeChapterId) {
-        val pending = pendingNavCommand
-        if (pending != null) {
-            if (executeNavCommand(pending)) {
-                pendingNavCommand = null
-            }
-        } else {
-            val wasPreMeasureHandled = layoutAnchor.preMeasureHandled
-            layoutAnchor.preMeasureHandled = false
-            if (!wasPreMeasureHandled) {
-                val currentItem = items.getOrNull(pagerState.currentPage)
-                val activeItem = layoutAnchor.lastActiveItem
-                if (
-                    currentItem != null &&
-                        activeItem != null &&
-                        !currentItem.isEquivalentTo(activeItem)
-                ) {
-                    val target =
-                        PagerScrollAnchorResolver.resolveReanchorTarget(
-                            items = items,
-                            lastActiveItem = activeItem,
-                            currentVisibleIndex = pagerState.currentPage,
-                            previousItems = layoutAnchor.lastProcessedItems,
-                            isRtl = config.isRtl && !config.isVertical,
-                            activeChapterId = config.activeChapterId,
-                        )
-                    if (target != null && target.index != pagerState.currentPage) {
-                        try {
-                            pagerState.scrollToPage(target.index)
-                            layoutAnchor.lastActiveItem = target.item
-                        } catch (_: CancellationException) {
-                            // Re-anchor interrupted by user gesture
-                        }
-                    }
-                }
-            }
-        }
+        val pending = pendingNavCommand ?: return@LaunchedEffect
+        if (executeNavCommand(pending)) pendingNavCommand = null
     }
 
     // 3. Consume unidirectional programmatic navigation commands
@@ -260,12 +282,13 @@ fun ComposePagerViewer(
     }
 
     // 6. Track active page changes, dispatch selections, and trigger threshold preloads
-    LaunchedEffect(pagerState, items) {
+    LaunchedEffect(pagerState, items, config.activeChapterId) {
         snapshotFlow { pagerState.currentPage }
             .distinctUntilChanged()
             .collect { pageIndex ->
-                val item = currentItems.getOrNull(pageIndex) ?: return@collect
-                layoutAnchor.lastActiveItem = item
+                if (items !== layoutAnchor.items) return@collect
+                val item = items.getOrNull(pageIndex) ?: return@collect
+                layoutAnchor.select(pageIndex)
                 onActiveItemChanged(pageIndex)
 
                 when (item) {

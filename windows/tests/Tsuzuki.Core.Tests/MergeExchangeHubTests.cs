@@ -244,6 +244,28 @@ public sealed class MergeExchangeHubTests : IDisposable
         Assert.Contains("chapter-delta", caps);
     }
 
+    [Fact]
+    public async Task ARemovedMergeWithNoPartsDoesNotAskForEverythingForever()
+    {
+        Open(true);
+        // What an undone merge can leave on the phone: its title, out of the library, with no parts.
+        var emptied = Legacy(Group);
+        foreach (var part in emptied.BackupManga.Where(m => m.Source != Merged).ToList()) emptied.BackupManga.Remove(part);
+        var leftover = Assert.Single(emptied.BackupManga);
+        leftover.Favorite = false;
+        leftover.MergedMangaReferences.Clear();
+        var first = await Push("new", 0, TestLib.Backup(TestLib.Manga(1001, "/plain", "Plain")), full: true, native: true, requestId: "new:1");
+
+        // A small upload can miss the parts. A full one has nothing left to send.
+        var small = await Push("new", first.Cursor, emptied, native: true, requestId: "new:2");
+        Assert.Equal(HttpStatusCode.OK, small.Status);
+        Assert.True(small.FullRequested);
+        var full = await Push("new", small.Cursor, emptied, full: true, native: true, requestId: "new:3");
+        Assert.Equal(HttpStatusCode.OK, full.Status);
+        Assert.False(full.FullRequested);
+        Assert.Equal(1, await Count("sync_stage"));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -407,6 +429,35 @@ public sealed class MergeExchangeHubTests : IDisposable
         var stored = await Stored();
         ProgressIs(stored, 1, "/a", 4, false, 500, 60);
         ProgressIs(stored, 2, "/b", 2, true, 0, 0);
+    }
+
+    [Fact]
+    public async Task Retrying_a_delta_after_restart_returns_the_original_answer_without_notifying_twice()
+    {
+        Open(true);
+        var joined = await Push("phone", 0, TestLib.Backup(TestLib.Manga(1, "/a", version: 1)), full: true, native: true);
+        await Push("other", 0, TestLib.Backup(TestLib.Manga(2, "/b", version: 1)));
+        var delta = await Push("phone", joined.Cursor, TestLib.Backup(), native: true, requestId: "phone:7");
+        Assert.True(delta.HasManga(2, "/b"));
+        await Push("other", 0, TestLib.Backup(TestLib.Manga(3, "/c", version: 1)));
+        var notifications = _synced;
+        Restart(true);
+        var again = await Push("phone", joined.Cursor, TestLib.Backup(), native: true, requestId: "phone:7");
+
+        Assert.Equal(delta.Body, again.Body);
+        Assert.Equal(delta.Cursor, again.Cursor);
+        Assert.Equal(notifications, _synced);
+    }
+
+    [Fact]
+    public async Task A_repeated_request_id_with_a_different_body_is_not_answered_from_memory()
+    {
+        Open(true);
+        var first = await Push("phone", 0, TestLib.Backup(), full: true, native: true, requestId: "phone:7");
+        var second = await Push("phone", first.Cursor, TestLib.Backup(TestLib.Manga(1, "/a", "Alpha", version: 1)), native: true, requestId: "phone:7");
+
+        Assert.True(TestLib.HasManga(await Stored(), 1, "/a"));
+        Assert.True(second.Cursor > first.Cursor);
     }
 
     [Fact]

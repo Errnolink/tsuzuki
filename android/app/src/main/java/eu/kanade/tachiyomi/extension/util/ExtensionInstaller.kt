@@ -21,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
 import logcat.LogPriority
@@ -66,6 +67,8 @@ internal class ExtensionInstaller(
     fun downloadAndInstall(url: String, extension: Extension): Flow<InstallStep> {
         // KMK -->
         val pkgName = extension.identityKey
+        val apkExtension = extension.withApkPackageName()
+        if (!ExtensionApkVerifier.canStage(apkExtension.pkgName, pkgName)) return flowOf(InstallStep.Error)
         val downloadId = pkgName.toDownloadId()
         // KMK <--
         cancelInstall(pkgName)
@@ -97,8 +100,6 @@ internal class ExtensionInstaller(
 
                 val installer = extensionInstaller.get()
                 val approvedStores = getApprovedStores()
-                // The row's own name only keys the download; the APK is checked and stored under its real one.
-                val apkExtension = extension.withApkPackageName()
                 val verification = ExtensionApkVerifier.verify(
                     context = context,
                     apkFile = tmpFile,

@@ -30,6 +30,13 @@ internal object ExtensionApkVerifier {
     const val EXTENSION_FEATURE = "tachiyomi.extension"
     const val PRIVATE_EXTENSION_EXTENSION = "ext"
 
+    // A store supplies both the package and signing-key parts of the cache name. The manual
+    // list also appends a numeric source ID to a package when one APK offers several sources.
+    private val packageName = Regex("""[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+""")
+    private val cacheKey = Regex("""[A-Za-z0-9_.-]+""")
+
+    fun canStage(pkg: String, key: String): Boolean = packageName.matches(pkg) && cacheKey.matches(key)
+
     @Suppress("DEPRECATION")
     val PACKAGE_FLAGS: Int = PackageManager.GET_CONFIGURATIONS or
         PackageManager.GET_META_DATA or
@@ -92,7 +99,7 @@ internal object ExtensionApkVerifier {
         approvedStores: List<ExtensionStore>,
         enforceNonDowngrade: Boolean,
     ): VerificationResult {
-        if (expectedPkgName.isBlank() || !isValidExtensionSigningKey(expectedSigningKey)) {
+        if (!packageName.matches(expectedPkgName) || !isValidExtensionSigningKey(expectedSigningKey)) {
             return VerificationResult.Rejected(
                 RejectionReason.INVALID_EXPECTED_METADATA,
                 "Missing expected package name or valid signing key",

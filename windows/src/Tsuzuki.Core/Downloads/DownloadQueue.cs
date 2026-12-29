@@ -238,6 +238,7 @@ public sealed class DownloadQueue
             ORDER BY ch.manga_id, ch.chapter_number, ch.source_order DESC
             """, ("$ids", ids))).ConfigureAwait(false);
         List<Entry> fresh;
+        List<long>? failed = null;
         lock (gate)
         {
             fresh = rows
@@ -252,13 +253,17 @@ public sealed class DownloadQueue
                     ChapterName = r.Text("name"),
                     ChapterNumber = r.Double("chapter_number"),
                 })
-                .Where(e => !index.ContainsKey(e.Key) && !queued.ContainsKey(e.Key))
+                .Where(e =>
+                {
+                    if (index.ContainsKey(e.Key)) return false;
+                    if (!queued.TryGetValue(e.Key, out var existing)) return true;
+                    if (existing.State == DownloadState.Failed) (failed ??= []).Add(existing.Id);
+                    return false;
+                })
                 .ToList();
         }
-        if (fresh.Count == 0)
-        {
-            return 0;
-        }
+        if (failed is not null) await RetryAsync(failed).ConfigureAwait(false);
+        if (fresh.Count == 0) return failed?.Count ?? 0;
         var now = ChapterDownloader.NowMs();
         await db.WriteAsync(conn =>
         {
@@ -286,16 +291,18 @@ public sealed class DownloadQueue
             }
         }
         Kick();
-        return fresh.Count;
+        return fresh.Count + (failed?.Count ?? 0);
     }
 
     public async Task CancelAsync(IReadOnlyList<long> itemIds)
     {
         var removed = new List<Entry>();
+        var canceled = new List<long>();
         lock (gate)
         {
-            foreach (var entry in queue.Where(e => itemIds.Contains(e.Id)).ToList())
+            foreach (var entry in queue.Where(e => !e.Publishing && itemIds.Contains(e.Id)).ToList())
             {
+                canceled.Add(entry.Id);
                 queue.Remove(entry);
                 queued.Remove(entry.Key);
                 entry.Removed = true;
@@ -309,8 +316,9 @@ public sealed class DownloadQueue
                 }
             }
         }
+        if (canceled.Count == 0) return;
         await db.WriteAsync(conn => conn.ExecuteNonQuery("DELETE FROM download_queue WHERE id IN (SELECT value FROM json_each($ids))",
-            ("$ids", JsonSerializer.Serialize(itemIds)))).ConfigureAwait(false);
+            ("$ids", JsonSerializer.Serialize(canceled)))).ConfigureAwait(false);
         foreach (var entry in removed)
         {
             await DeleteStagingAsync(entry).ConfigureAwait(false);
@@ -507,6 +515,11 @@ public sealed class DownloadQueue
 
     public async Task MoveRootAsync(string newRoot, IProgress<double>? progress = null, CancellationToken ct = default)
     {
+        // The messages here are shown as they are, so they name no parameter.
+        if (string.IsNullOrWhiteSpace(newRoot))
+        {
+            throw new ArgumentException("This folder has no path on this PC. Choose another one.");
+        }
         var oldRoot = Path.GetFullPath(options.Root);
         var target = Path.GetFullPath(newRoot);
         if (string.Equals(oldRoot.TrimEnd('\\', '/'), target.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
@@ -515,7 +528,7 @@ public sealed class DownloadQueue
         }
         if (target.StartsWith(oldRoot.TrimEnd('\\', '/') + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
         {
-            throw new ArgumentException("The new folder can't be inside the current downloads folder.", nameof(newRoot));
+            throw new ArgumentException("The new folder can't be inside the current downloads folder.");
         }
         lock (gate)
         {
@@ -685,13 +698,29 @@ public sealed class DownloadQueue
             Raise();
             try
             {
-                var result = await DownloadEntryAsync(entry, root, cts.Token).ConfigureAwait(false);
-                await db.WriteAsync(conn =>
+                var (result, archive) = await DownloadEntryAsync(entry, root, cts.Token).ConfigureAwait(false);
+                var final = Path.Combine(root, result.Path);
+                try
                 {
-                    conn.ExecuteNonQuery("DELETE FROM download_queue WHERE id = $id", ("$id", entry.Id));
-                    Insert(conn, result);
-                    return 0;
-                }).ConfigureAwait(false);
+                    await db.WriteAsync(conn =>
+                    {
+                        conn.ExecuteNonQuery("DELETE FROM download_queue WHERE id = $id", ("$id", entry.Id));
+                        Insert(conn, result);
+                        lock (gate)
+                        {
+                            cts.Token.ThrowIfCancellationRequested();
+                            entry.Publishing = true;
+                        }
+                        if (archive is not null) File.Move(archive, final);
+                        return 0;
+                    }).ConfigureAwait(false);
+                }
+                catch
+                {
+                    if (archive is not null) File.Delete(archive);
+                    throw;
+                }
+                if (archive is not null) ChapterDownloader.DeleteDirectory(final[..^4] + DownloadNames.TempSuffix);
                 lock (gate)
                 {
                     queue.Remove(entry);
@@ -736,6 +765,7 @@ public sealed class DownloadQueue
                 lock (gate)
                 {
                     entry.Cts = null;
+                    entry.Publishing = false;
                 }
                 cts.Dispose();
             }
@@ -743,7 +773,7 @@ public sealed class DownloadQueue
         }
     }
 
-    private async Task<DownloadedChapter> DownloadEntryAsync(Entry entry, string root, CancellationToken ct)
+    private async Task<(DownloadedChapter Chapter, string? Archive)> DownloadEntryAsync(Entry entry, string root, CancellationToken ct)
     {
         var source = sources.Get(entry.Source)
             ?? throw new InvalidOperationException($"{sources.DisplayName(entry.Source)} isn't available on Windows.");
@@ -1110,6 +1140,7 @@ public sealed class DownloadQueue
         public int PagesTotal { get; set; }
         public CancellationTokenSource? Cts { get; set; }
         public bool Removed { get; set; }
+        public bool Publishing { get; set; }
 
         public (long, string) Key => (MangaId, ChapterUrl);
 

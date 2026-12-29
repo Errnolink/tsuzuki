@@ -54,33 +54,39 @@ class TrackRepositoryImpl(
         }
     }
 
-    override suspend fun insert(track: Track) {
-        insertValues(track)
+    override suspend fun insert(track: Track, userEdit: Boolean) {
+        handler.await(inTransaction = true) {
+            if (userEdit) {
+                manga_syncQueries.markEdited(
+                    track.mangaId, track.trackerId, track.remoteId, track.lastChapterRead,
+                    track.status, track.score, track.startDate, track.finishDate, track.private,
+                )
+            }
+            save(track)
+        }
     }
 
     override suspend fun insertAll(tracks: List<Track>) {
-        insertValues(*tracks.toTypedArray())
+        handler.await(inTransaction = true) {
+            tracks.forEach { save(it) }
+        }
     }
 
-    private suspend fun insertValues(vararg tracks: Track) {
-        handler.await(inTransaction = true) {
-            tracks.forEach { mangaTrack ->
-                manga_syncQueries.insert(
-                    mangaId = mangaTrack.mangaId,
-                    syncId = mangaTrack.trackerId,
-                    remoteId = mangaTrack.remoteId,
-                    libraryId = mangaTrack.libraryId,
-                    title = mangaTrack.title,
-                    lastChapterRead = mangaTrack.lastChapterRead,
-                    totalChapters = mangaTrack.totalChapters,
-                    status = mangaTrack.status,
-                    score = mangaTrack.score,
-                    remoteUrl = mangaTrack.remoteUrl,
-                    startDate = mangaTrack.startDate,
-                    finishDate = mangaTrack.finishDate,
-                    private = mangaTrack.private,
-                )
-            }
-        }
+    private fun tachiyomi.data.Database.save(track: Track) {
+        manga_syncQueries.insert(
+            mangaId = track.mangaId,
+            syncId = track.trackerId,
+            remoteId = track.remoteId,
+            libraryId = track.libraryId,
+            title = track.title,
+            lastChapterRead = track.lastChapterRead,
+            totalChapters = track.totalChapters,
+            status = track.status,
+            score = track.score,
+            remoteUrl = track.remoteUrl,
+            startDate = track.startDate,
+            finishDate = track.finishDate,
+            private = track.private,
+        )
     }
 }

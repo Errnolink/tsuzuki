@@ -802,6 +802,7 @@
     <string name="update_check_notification_download_in_progress">Downloading…</string>
     <string name="update_check_notification_download_complete">Tap to install update</string>
     <string name="update_check_notification_download_error">Download error</string>
+    <string name="update_check_invalid_package">This download is not a valid update for the installed app.</string>
 
     <!-- Information Text -->
     <string name="information_no_recent">No recent updates</string>

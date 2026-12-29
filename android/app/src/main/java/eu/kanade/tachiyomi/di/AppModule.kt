@@ -41,6 +41,7 @@ import tachiyomi.data.AndroidDatabaseHandler
 import tachiyomi.data.Chapters
 import tachiyomi.data.Database
 import tachiyomi.data.DatabaseHandler
+import tachiyomi.data.DatabaseReady
 import tachiyomi.data.DateColumnAdapter
 import tachiyomi.data.History
 import tachiyomi.data.Mangas
@@ -127,7 +128,8 @@ class AppModule(val app: Application) : InjektModule {
                 ),
             )
         }
-        addSingletonFactory<DatabaseHandler> { AndroidDatabaseHandler(get(), get()) }
+        addSingletonFactory { DatabaseReady() }
+        addSingletonFactory<DatabaseHandler> { AndroidDatabaseHandler(get(), get(), repaired = get<DatabaseReady>()) }
 
         addSingletonFactory {
             Json {

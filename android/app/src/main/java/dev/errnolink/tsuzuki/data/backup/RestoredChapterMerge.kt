@@ -8,6 +8,7 @@ object RestoredChapterMerge {
         val base = (if (isSync) incoming else incoming.copyFrom(local)).copy(
             id = local.id,
             bookmark = incoming.bookmark || local.bookmark,
+            memo = if (incoming.memo.isEmpty()) local.memo else incoming.memo,
             sourceOrder = maxOf(incoming.sourceOrder, local.sourceOrder),
             dateUpload = minOf(incoming.dateUpload, local.dateUpload),
         )
@@ -15,7 +16,11 @@ object RestoredChapterMerge {
             val localNewer = local.version > incoming.version
             return base.copy(
                 // The merge kept the bookmarks of both sides. A newer copy without one had it removed.
-                bookmark = incoming.bookmark || local.bookmark && local.version >= incoming.version,
+                bookmark = when {
+                    localNewer -> local.bookmark
+                    local.version == incoming.version -> base.bookmark
+                    else -> incoming.bookmark
+                },
                 read = if (localNewer) local.read else incoming.read,
                 lastPageRead = if (localNewer) local.lastPageRead else incoming.lastPageRead,
                 version = maxOf(incoming.version, local.version),
@@ -24,6 +29,8 @@ object RestoredChapterMerge {
         return base.copy(
             read = base.read || local.read,
             lastPageRead = maxOf(base.lastPageRead, local.lastPageRead),
+            // File restores are local writes. The chapter trigger adds one iff progress changes.
+            version = maxOf(local.version, incoming.version),
         )
     }
 }

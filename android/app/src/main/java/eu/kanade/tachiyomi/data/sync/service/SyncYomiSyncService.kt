@@ -224,6 +224,7 @@ class SyncYomiSyncService(
             var responseCursor: Long? = null
             var changed = false
             var fullRequested = false
+            var categoriesComplete = false
 
             var attempt = 0
             while (true) {
@@ -259,6 +260,7 @@ class SyncYomiSyncService(
                         ?: throw SyncYomiException("Missing X-Sync-Cursor in merge response")
                     changed = response.headers["X-Sync-Changed"]?.equals("true", ignoreCase = true) == true
                     fullRequested = response.headers["X-Sync-Full-Requested"]?.equals("true", ignoreCase = true) == true
+                    categoriesComplete = response.headers.values("X-Sync-Categories").singleOrNull() == "true"
 
                     // Tsuzuki: EXCHANGE.md 2.2. An answer to another request, or built on another cursor, is dropped whole.
                     val namedForm = response.header(NekoMergeExchange.HEADER_FORM)
@@ -317,9 +319,10 @@ class SyncYomiSyncService(
 
             return SyncResult(
                 backup = responseBackup ?: Backup(),
-                changed = changed,
+                changed = changed || categoriesComplete,
                 // KMK -->
                 chapterDelta = chapterDelta,
+                categoriesComplete = categoriesComplete,
                 // KMK <--
                 acknowledgement = SyncAcknowledgement(
                     cursor = responseCursor ?: throw SyncYomiException("Missing cursor in merge response"),

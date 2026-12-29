@@ -57,6 +57,7 @@ public sealed class TrackingFlyout
     private sealed class Session(long mangaId, Func<string> title, Func<double> highestRead, Action<int>? tracksChanged)
     {
         private readonly Fade fade = new();
+        private readonly Microsoft.UI.Dispatching.DispatcherQueue queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
         private TrackingViewModel? vm;
         private string? shown;
         private Grid? body;
@@ -192,7 +193,7 @@ public sealed class TrackingFlyout
             }
             body!.Tag = flyout;
             var links = new CoreTrackService(engine.Tracking);
-            vm = new TrackingViewModel(mangaId, links, links, new DispatcherUi(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread()))
+            vm = new TrackingViewModel(mangaId, links, links, new DispatcherUi(queue))
             {
                 HighestRead = highestRead(),
             };
@@ -225,32 +226,23 @@ public sealed class TrackingFlyout
 
         private void OnAutoBound(object? sender, (long MangaId, ITracker Tracker) bound)
         {
-            if (bound.MangaId != mangaId || vm is null)
+            if (bound.MangaId != mangaId) return;
+            Ui.Enqueue(queue, async () =>
             {
-                return;
-            }
-            var trackerId = bound.Tracker.Id;
-            Toasts.Show(
-                "Linked to " + bound.Tracker.Name,
-                title(),
-                Icons.Check,
-                actionLabel: "Undo",
-                action: lead => _ = Log.Guard("autotrack-undo", async () =>
-                {
-                    await Services.AutoTrack!.UndoAsync(mangaId, trackerId);
-                    if (vm is not null)
+                if (body?.Tag is not Flyout { IsOpen: true } || vm is null) return;
+                Toasts.Show(
+                    "Linked to " + bound.Tracker.Name,
+                    title(),
+                    Icons.Check,
+                    actionLabel: "Undo",
+                    action: lead => _ = Log.Guard("autotrack-undo", async () =>
                     {
+                        await Services.AutoTrack!.UndoAsync(mangaId, bound.Tracker.Id);
                         await vm.LoadAsync(title());
-                    }
-                }),
-                seconds: 6);
-            _ = Log.Guard("autotrack-refresh", async () =>
-            {
-                if (vm is not null)
-                {
-                    await vm.LoadAsync(title());
-                }
-            });
+                    }),
+                    seconds: 6);
+                await vm.LoadAsync(title());
+            }, "autotrack-refresh");
         }
 
         // A press shows at once: the rows hold the new value long before the site has answered.

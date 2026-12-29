@@ -157,12 +157,6 @@ class MainActivity : BaseActivity() {
             window.isNavigationBarContrastEnforced = false
         }
 
-        if (isLaunch) {
-            dev.errnolink.tsuzuki.perf.PerfTimelineTracer.measureStage("Migrator.awaitAndRelease (main thread)") {
-                Migrator.awaitAndRelease()
-            }
-        }
-
         // Do not let the launcher create a new activity http://stackoverflow.com/questions/16283079
         when (TaskPlace.of(isTaskRoot, intent)) {
             TaskPlace.Stay -> Unit
@@ -180,7 +174,18 @@ class MainActivity : BaseActivity() {
         waitingIntents.open(savedInstanceState)
         dev.errnolink.tsuzuki.perf.PerfTimelineTracer.attachToWindow(this)
 
+        // Keep the upgrade barrier across recreation, without blocking input or lifecycle callbacks.
+        var ready = false
+        splashScreen?.setKeepOnScreenCondition { !ready }
+        setSplashScreenExitAnimation(splashScreen)
+        lifecycleScope.launch {
+            Migrator.awaitAndRelease()
+            showHome(isLaunch)
+            ready = true
+        }
+    }
 
+    private fun showHome(isLaunch: Boolean) {
         // SY -->
         @Suppress("KotlinConstantConditions")
         val hasDebugOverlay = (isDebugBuildType || BuildConfig.BUILD_TYPE == "releaseTest")
@@ -338,12 +343,7 @@ class MainActivity : BaseActivity() {
         }
         dev.errnolink.tsuzuki.perf.PerfTimelineTracer.markStage("MainActivity.setContent end")
 
-
-        // Splash is released at the first frame; the library shell renders its own
-        // loading state while data arrives. No artificial hold, no data gate.
         dev.errnolink.tsuzuki.perf.PerfTimelineTracer.markStage("Splash releases at first frame")
-
-        setSplashScreenExitAnimation(splashScreen)
 
         if (isLaunch && libraryPreferences.autoClearChapterCache().get()) {
             lifecycleScope.launchIO {

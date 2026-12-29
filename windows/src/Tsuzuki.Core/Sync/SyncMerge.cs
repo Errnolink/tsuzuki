@@ -10,7 +10,8 @@ namespace Tsuzuki.Core.Sync;
 /// <param name="RemovedHere">The tracker links taken off or replaced on the PC, by title. Without a
 /// remote ID it is not known which entry was taken off, and every link to that tracker counts.</param>
 internal sealed record MergeRequest(IReadOnlyList<SyncItem> Items, IReadOnlyList<string> DeletedCategories,
-    Func<SyncItem, SyncItem, bool>? BothChanged = null, ILookup<string, (long SyncId, long? RemoteId)>? RemovedHere = null);
+    Func<SyncItem, SyncItem, bool>? BothChanged = null, ILookup<string, (long SyncId, long? RemoteId)>? RemovedHere = null,
+    bool FileRestore = false);
 
 internal sealed class MergeOutcome
 {
@@ -100,7 +101,7 @@ internal static class SyncMerge
             {
                 var current = view.Get(item.Kind, item.Key);
                 if (item.Kind == SyncKind.Manga && request.RemovedHere is { } removed && removed.Contains(item.Key)) item = WithoutRemovedLinks(item, current, removed[item.Key]);
-                if (current != null && request.BothChanged?.Invoke(item, current) == true && Combine(item, current) is { } combined)
+                if (current != null && request.BothChanged?.Invoke(item, current) == true && Combine(item, current, request.FileRestore) is { } combined)
                 {
                     outcome.Writes.Add(combined);
                     outcome.ReturnItem(combined);
@@ -138,17 +139,22 @@ internal static class SyncMerge
     private static bool SameLink(BackupTracking a, BackupTracking b) =>
         a.SyncId == b.SyncId && TrackerIds.RemoteId(a) == TrackerIds.RemoteId(b);
 
-    private static SyncItem? Combine(SyncItem item, SyncItem current)
+    private static SyncItem? Combine(SyncItem item, SyncItem current, bool fileRestore)
     {
         var itemWins = item.Version > current.Version
             || (item.Version == current.Version && item.ModifiedAt > current.ModifiedAt);
         var (winner, other) = itemWins ? (item, current) : (current, item);
         var version = winner.Version + 1;
         var modified = Math.Max(item.ModifiedAt, current.ModifiedAt);
+        var refs = winner.Refs;
+        if (fileRestore && item.Kind == SyncKind.Manga && other.Refs.Count > 0)
+        {
+            refs = winner.Refs.Union(other.Refs).ToList();
+        }
         var payload = item.Kind == SyncKind.Chapter
             ? CombineChapter(winner, other, version, modified)
-            : CombineManga(winner, other, item, version, modified);
-        return payload == null ? null : winner with { Version = version, ModifiedAt = modified, Payload = payload };
+            : CombineManga(winner, other, item, version, modified, fileRestore, refs.Count != winner.Refs.Count);
+        return payload == null ? null : winner with { Version = version, ModifiedAt = modified, Payload = payload, Refs = refs };
     }
 
     private static byte[]? CombineChapter(SyncItem winner, SyncItem other, long version, long modified)
@@ -164,13 +170,20 @@ internal static class SyncMerge
         return chapter.ToByteArray();
     }
 
-    private static byte[]? CombineManga(SyncItem winner, SyncItem other, SyncItem incoming, long version, long modified)
+    private static byte[]? CombineManga(SyncItem winner, SyncItem other, SyncItem incoming, long version, long modified, bool fileRestore, bool refsChanged)
     {
         var manga = BackupManga.Parser.ParseFrom(winner.Payload);
         var known = new Dictionary<string, BackupHistory>();
         foreach (var entry in manga.History) known[entry.Url] = entry;
         var behind = BackupManga.Parser.ParseFrom(other.Payload);
-        var changed = CombineTracking(manga, behind, ReferenceEquals(incoming, other));
+        var changed = CombineTracking(manga, behind, ReferenceEquals(incoming, other)) || refsChanged;
+        if (fileRestore && manga.HasFavorite && !manga.Favorite && (!behind.HasFavorite || behind.Favorite))
+        {
+            manga.Favorite = true;
+            if (behind.HasFavoriteModifiedAt) manga.FavoriteModifiedAt = behind.FavoriteModifiedAt;
+            else manga.ClearFavoriteModifiedAt();
+            changed = true;
+        }
         foreach (var entry in behind.History)
         {
             if (!known.TryGetValue(entry.Url, out var kept))

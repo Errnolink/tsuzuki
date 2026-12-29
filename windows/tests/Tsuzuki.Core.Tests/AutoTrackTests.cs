@@ -746,6 +746,23 @@ public sealed class AutoTrackTests : IDisposable
     }
 
     [Fact]
+    public async Task A_failed_notification_does_not_undo_the_bind_or_skip_the_next_tracker()
+    {
+        var id = await AddMangaAsync(Uuid);
+        await StoreLinksAsync(Uuid, "safe", ("mu", "8kzzzqx"), ("al", "30013"));
+        var linker = Linker(new FakeTracker(), new FakeTracker { Id = TrackerIds.AniList });
+        linker.Bound += (_, _) => throw new System.Runtime.InteropServices.COMException("Window closed");
+        var messages = 0;
+        linker.Bound += (_, _) => messages++;
+
+        await linker.LinkTitleAsync(id);
+
+        Assert.Equal(2, messages);
+        Assert.NotNull(SingleTrack(await library.Store.GetTrackingAsync(id), TrackerIds.AniList));
+        Assert.NotNull(SingleTrack(await library.Store.GetTrackingAsync(id), TrackerIds.MangaUpdates));
+    }
+
+    [Fact]
     public async Task Two_requests_for_one_title_look_it_up_and_bind_it_once()
     {
         var id = await AddMangaAsync(Uuid);

@@ -4,6 +4,7 @@ package exh.md.utils
 
 import android.util.Base64
 import androidx.core.net.toUri
+import dev.errnolink.tsuzuki.data.track.TrackerOAuth
 import java.security.MessageDigest
 import kotlin.time.Duration.Companion.minutes
 
@@ -23,7 +24,8 @@ object MdConstants {
     val mdAtHomeTokenLifespan = 5.minutes.inWholeMilliseconds
 
     object Login {
-        const val redirectUri = "tachiyomisy://mangadex-auth"
+        const val host = "mangadex-auth"
+        const val redirectUri = "tachiyomisy://$host"
         const val clientId = "tachiyomisy"
         const val authorizationCode = "authorization_code"
         const val refreshToken = "refresh_token"
@@ -40,6 +42,7 @@ object MdConstants {
                 .appendQueryParameter("client_id", clientId)
                 .appendQueryParameter("response_type", "code")
                 .appendQueryParameter("redirect_uri", redirectUri)
+                .appendQueryParameter("state", TrackerOAuth.instance.begin(host, codeVerifier).state)
                 .appendQueryParameter("code_challenge", codeChallenge)
                 .appendQueryParameter("code_challenge_method", "S256")
                 .build().toString()

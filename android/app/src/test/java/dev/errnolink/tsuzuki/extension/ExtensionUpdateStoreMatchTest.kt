@@ -104,6 +104,16 @@ class ExtensionUpdateStoreMatchTest {
     }
 
     @Test
+    fun `the daily check reads the packages loaded at the start and none again`() = runBlocking {
+        offer(available(KEY_A, versionCode = 6))
+        verify(exactly = 1) { ExtensionLoader.loadExtensions(any()) }
+
+        assertEquals(listOf(installed), ExtensionApi().checkForUpdates(app))
+
+        verify(exactly = 1) { ExtensionLoader.loadExtensions(any()) }
+    }
+
+    @Test
     fun `the daily check does not offer another store's update`() = runBlocking {
         offer(available(KEY_B, versionCode = 900))
 
@@ -146,12 +156,52 @@ class ExtensionUpdateStoreMatchTest {
     }
 
     @Test
-    fun `another store's version alone leaves no update behind`() = runBlocking {
-        offer(available(KEY_B, versionCode = 900))
+    fun `checking offline without a warning callback keeps an installed update available`() = runBlocking {
+        val update = available(KEY_A, versionCode = 8)
+        offer(update)
+        manager.findAvailableExtensions(force = true)
+        val shown = withTimeout(5_000) { manager.installedExtensionsFlow.first { it.singleOrNull()?.hasUpdate == true } }.single()
+        coEvery { repository.fetchExtensions(any(), any()) } answers {
+            secondArg<(Throwable) -> Unit>()(java.io.IOException("offline"))
+            emptyList()
+        }
+        manager.findAvailableExtensions(force = true)
+        manager.updateExtension(shown).collect {}
+        verify(exactly = 1) { anyConstructed<ExtensionInstaller>().downloadAndInstall(update.apkUrl, update) }
+    }
+
+    @Test
+    fun `another store alone cannot offer an update or declare the package obsolete`() = runBlocking {
+        val other = available(KEY_B, versionCode = 900)
+        coEvery { repository.getAll() } returns listOf(other.store)
+        offer(other)
         manager.findAvailableExtensions(force = true)
 
-        val shown = withTimeout(5_000) { manager.installedExtensionsFlow.first { it.singleOrNull()?.isObsolete == true } }
-        assertFalse(shown.single().hasUpdate)
+        val shown = withTimeout(5_000) { manager.installedExtensionsFlow.first { it.isNotEmpty() } }.single()
+        assertFalse(shown.isObsolete)
+        assertFalse(shown.hasUpdate)
+    }
+
+    @Test
+    fun `only an answer from the original store can retire its last update`() = runBlocking {
+        val own = available(KEY_A, versionCode = 8)
+        val other = available(KEY_B, versionCode = 900)
+        coEvery { repository.getAll() } returns listOf(own.store, other.store)
+        offer(own)
+        manager.findAvailableExtensions(force = true)
+        val shown = withTimeout(5_000) { manager.installedExtensionsFlow.first { it.singleOrNull()?.hasUpdate == true } }.single()
+        coEvery { repository.fetchExtensions(any(), any()) } answers {
+            secondArg<(Throwable) -> Unit>()(mihon.domain.extension.repository.ExtensionIndexFailure(own.store, java.io.IOException()))
+            listOf(other)
+        }
+        manager.findAvailableExtensions(force = true)
+        manager.updateExtension(shown).collect {}
+        verify(exactly = 1) { anyConstructed<ExtensionInstaller>().downloadAndInstall(own.apkUrl, own) }
+
+        offer(other)
+        manager.findAvailableExtensions(force = true)
+        val retired = withTimeout(5_000) { manager.installedExtensionsFlow.first { it.singleOrNull()?.isObsolete == true } }
+        assertFalse(retired.single().hasUpdate)
     }
 
     /** 0.4.0 checked the APK against the row's name, so no source could be added. */

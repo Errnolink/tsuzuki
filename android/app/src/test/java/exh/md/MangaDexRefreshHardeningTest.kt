@@ -122,11 +122,9 @@ class MangaDexRefreshHardeningTest {
         assertTrue(!tokenDeleted, "session must survive transient exhaustion")
         assertEquals("stale-access", storedToken?.let { Regex(""""access_token":"([^"]+)"""").find(it)!!.groupValues[1] })
 
-        apiResponses.add { request -> respond(request, 200, "{}") }
-        apiCall()
-
-        assertEquals(4, refreshRequests.size, "the 15 minute throttle must block another refresh attempt")
-        assertEquals("Bearer stale-access", apiRequests.last().header("Authorization"))
+        assertThrows(IOException::class.java) { apiCall() }
+        assertTrue(apiRequests.isEmpty(), "a known expired token is never attached")
+        assertEquals(4, refreshRequests.size)
     }
 
     @Test

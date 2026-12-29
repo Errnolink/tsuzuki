@@ -25,7 +25,7 @@ internal sealed class ChapterDownloader(IImageCache pages, IImageCache covers, D
     public const int PageParallelism = 4;
     private const int PageAttempts = 3;
 
-    public async Task<DownloadedChapter> DownloadAsync(ChapterJob job, string root, IProgress<(int Done, int Total)> progress, CancellationToken ct)
+    public async Task<(DownloadedChapter Chapter, string? Archive)> DownloadAsync(ChapterJob job, string root, IProgress<(int Done, int Total)> progress, CancellationToken ct)
     {
         var final = Path.Combine(root, job.RelativePath);
         var mangaDir = Path.GetDirectoryName(final)!;
@@ -34,7 +34,7 @@ internal sealed class ChapterDownloader(IImageCache pages, IImageCache covers, D
         if (File.Exists(final) || Directory.Exists(folder))
         {
             DeleteDirectory(staging);
-            return DownloadScanner.Describe(job.Chapter.OwnerMangaId, job.Chapter.Url, root, File.Exists(final) ? final : folder, NowMs());
+            return (DownloadScanner.Describe(job.Chapter.OwnerMangaId, job.Chapter.Url, root, File.Exists(final) ? final : folder, NowMs()), null);
         }
         EnsureSpace(root);
         Directory.CreateDirectory(staging);
@@ -90,10 +90,19 @@ internal sealed class ChapterDownloader(IImageCache pages, IImageCache covers, D
             throw new IOException("Some pages are missing after the download.");
         }
         WriteComicInfo(Path.Combine(staging, DownloadNames.ComicInfoFile), job);
-        Archive(staging, final, files!);
-        DeleteDirectory(staging);
         await WriteCoverAsync(job, mangaDir, ct).ConfigureAwait(false);
-        return new DownloadedChapter(job.Chapter.OwnerMangaId, job.Chapter.Url, job.RelativePath, total, new FileInfo(final).Length, NowMs());
+        ct.ThrowIfCancellationRequested();
+        var temp = final + DownloadNames.TempSuffix;
+        try
+        {
+            var size = Archive(staging, temp, files!, ct);
+            return (new DownloadedChapter(job.Chapter.OwnerMangaId, job.Chapter.Url, job.RelativePath, total, size, NowMs()), temp);
+        }
+        catch
+        {
+            File.Delete(temp);
+            throw;
+        }
     }
 
     private async Task FetchPageAsync(ISource source, IReadOnlyList<PageRef> list, Lazy<Task<IReadOnlyList<PageRef>>> refreshed,
@@ -180,15 +189,15 @@ internal sealed class ChapterDownloader(IImageCache pages, IImageCache covers, D
         return ".jpg";
     }
 
-    private static void Archive(string staging, string final, IReadOnlyList<string> pageFiles)
+    private static long Archive(string staging, string temp, IReadOnlyList<string> pageFiles, CancellationToken ct)
     {
-        var temp = final + DownloadNames.TempSuffix;
         using (var stream = new FileStream(temp, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
         {
             using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true, Encoding.UTF8))
             {
                 foreach (var file in pageFiles.Append(Path.Combine(staging, DownloadNames.ComicInfoFile)))
                 {
+                    ct.ThrowIfCancellationRequested();
                     var entry = zip.CreateEntry(Path.GetFileName(file), CompressionLevel.NoCompression);
                     entry.LastWriteTime = File.GetLastWriteTime(file);
                     using var input = File.OpenRead(file);
@@ -196,9 +205,10 @@ internal sealed class ChapterDownloader(IImageCache pages, IImageCache covers, D
                     input.CopyTo(output);
                 }
             }
+            ct.ThrowIfCancellationRequested();
             stream.Flush(flushToDisk: true);
+            return stream.Length;
         }
-        File.Move(temp, final, overwrite: false);
     }
 
     private async Task WriteCoverAsync(ChapterJob job, string mangaDir, CancellationToken ct)

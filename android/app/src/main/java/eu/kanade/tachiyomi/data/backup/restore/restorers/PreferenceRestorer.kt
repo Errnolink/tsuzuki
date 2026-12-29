@@ -2,7 +2,8 @@ package eu.kanade.tachiyomi.data.backup.restore.restorers
 
 import android.content.Context
 import eu.kanade.domain.source.service.SourcePreferences
-import eu.kanade.domain.sync.SyncPreferences
+import dev.errnolink.tsuzuki.data.backup.BackupPreferencePolicy
+import dev.errnolink.tsuzuki.data.track.isTrackerLogin
 import eu.kanade.tachiyomi.data.backup.create.BackupCreateJob
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
@@ -49,6 +50,7 @@ class PreferenceRestorer(
 
     suspend fun restoreSource(preferences: List<BackupSourcePreferences>) {
         preferences.forEach {
+            if (!it.sourceKey.startsWith("source_") || it.sourceKey.removePrefix("source_").toLongOrNull() == null) return@forEach
             val sourcePrefs = AndroidPreferenceStore(context, sourcePreferences(it.sourceKey))
             restorePreferences(it.prefs, sourcePrefs)
         }
@@ -64,7 +66,10 @@ class PreferenceRestorer(
         val backupCategoriesById = backupCategories?.associateBy { it.id.toString() }.orEmpty()
         val prefs = preferenceStore.getAll()
         toRestore.forEach { (key, value) ->
-            if (Preference.isAppState(key) || key in SyncPreferences.LOCAL_ONLY_PREF_KEYS) {
+            // BackupRestorer strips logins on sync. Only a manual app-settings import can carry them.
+            if (BackupPreferencePolicy.localOnly(key) ||
+                Preference.isPrivate(key) && (preferenceStore !== this.preferenceStore || !isTrackerLogin(key))
+            ) {
                 return@forEach
             }
             try {

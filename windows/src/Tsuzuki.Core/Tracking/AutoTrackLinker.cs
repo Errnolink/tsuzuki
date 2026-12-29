@@ -431,7 +431,17 @@ public sealed class AutoTrackLinker(
             }
             await links.ClearMissAsync(uuid, service).ConfigureAwait(false);
             bound = true;
-            Bound?.Invoke(this, (mangaId, tracker));
+            foreach (var notify in Delegate.EnumerateInvocationList(Bound))
+            {
+                try
+                {
+                    notify(this, (mangaId, tracker));
+                }
+                catch (Exception e) when (e is System.Runtime.InteropServices.COMException or InvalidOperationException)
+                {
+                    System.Diagnostics.Trace.TraceError("Auto-link notification: {0}", e);
+                }
+            }
         }
         return new Outcome(bound, missed, failure);
     }

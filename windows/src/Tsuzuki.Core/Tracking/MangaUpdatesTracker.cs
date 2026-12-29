@@ -56,7 +56,7 @@ public sealed class MangaUpdatesTracker(HttpClient client, ITrackerCredentials c
     {
         var body = new JsonObject { ["search"] = query, ["filter_types"] = new JsonArray("drama cd", "novel") };
         using var response = await http.SendAsync(() => new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/series/search") { Content = JsonContent.Create(body) }, ct).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
+        Check(response);
         var json = await response.Content.ReadFromJsonAsync<JsonObject>(ct).ConfigureAwait(false);
         var results = new List<TrackSearchResult>();
         foreach (var node in json?["results"]?.AsArray() ?? [])
@@ -92,7 +92,7 @@ public sealed class MangaUpdatesTracker(HttpClient client, ITrackerCredentials c
         {
             return null;
         }
-        response.EnsureSuccessStatusCode();
+        Check(response);
         var json = await response.Content.ReadFromJsonAsync<JsonObject>(ct).ConfigureAwait(false);
         var seriesId = json?["series_id"]?.GetValue<long>();
         if (seriesId is null or 0)
@@ -117,7 +117,7 @@ public sealed class MangaUpdatesTracker(HttpClient client, ITrackerCredentials c
         }
         var body = new JsonArray(new JsonObject { ["series"] = new JsonObject { ["id"] = result.RemoteId }, ["list_id"] = Wish });
         using var response = await http.SendAsync(() => Authorized(HttpMethod.Post, "/lists/series", body), ct).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
+        Check(response);
         return track;
     }
 
@@ -128,7 +128,7 @@ public sealed class MangaUpdatesTracker(HttpClient client, ITrackerCredentials c
         {
             return null;
         }
-        response.EnsureSuccessStatusCode();
+        Check(response);
         var json = await response.Content.ReadFromJsonAsync<JsonObject>(ct).ConfigureAwait(false);
         var copy = track.Clone();
         copy.Status = json?["list_id"]?.GetValue<int>() ?? copy.Status;
@@ -150,12 +150,18 @@ public sealed class MangaUpdatesTracker(HttpClient client, ITrackerCredentials c
             ["status"] = new JsonObject { ["chapter"] = (int)track.LastChapterRead },
         });
         using var response = await http.SendAsync(() => Authorized(HttpMethod.Post, "/lists/series/update", body), ct).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
+        Check(response);
         if (track.Score > 0)
         {
             using var rated = await http.SendAsync(() => Authorized(HttpMethod.Put, $"/series/{TrackerIds.RemoteId(track)}/rating", new JsonObject { ["rating"] = track.Score }), ct).ConfigureAwait(false);
-            rated.EnsureSuccessStatusCode();
+            Check(rated);
         }
+    }
+
+    private static void Check(HttpResponseMessage response)
+    {
+        if (response.StatusCode == HttpStatusCode.Unauthorized) throw new TrackerSignInException("Sign in to MangaUpdates first.");
+        response.EnsureSuccessStatusCode();
     }
 
     private HttpRequestMessage Authorized(HttpMethod method, string path, JsonNode? body)

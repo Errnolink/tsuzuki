@@ -105,31 +105,40 @@ class MangaRestorer(
                 backupWins = wins
                 updated
             }
-            val nekoMemo = manga.memo.filterKeys { it.startsWith("neko") } - NekoBackupMapper.HIDDEN_CHILD
+            val nekoMemo = manga.memo.filterKeys { it.startsWith("neko") && (backupWins || it !in restoredManga.memo) } -
+                NekoBackupMapper.HIDDEN_CHILD
             if (nekoMemo.isNotEmpty() || NekoBackupMapper.HIDDEN_CHILD in restoredManga.memo) {
                 restoredManga = updateManga(
                     restoredManga.copy(memo = JsonObject(restoredManga.memo - NekoBackupMapper.HIDDEN_CHILD + nekoMemo)),
                 )
             }
 
-            // KMK -->
-            if (isSync && backupManga.source == MERGED_SOURCE_ID) {
-                mangasQueries.setSyncing(restoredManga.id)
+            if (backupWins) {
+                mangasQueries.adoptSyncState(
+                    restoredManga.lastModifiedAt,
+                    restoredManga.favoriteModifiedAt ?: dbManga?.favoriteModifiedAt,
+                    restoredManga.version,
+                    restoredManga.id,
+                )
             }
-            // KMK <--
 
             restoreMangaDetails(
                 manga = restoredManga,
                 chapters = backupManga.chapters,
-                categories = backupManga.categories,
+                categories = if (backupWins || !isSync && dbManga?.favorite == false && manga.favorite) {
+                    backupManga.categories
+                } else {
+                    emptyList()
+                },
                 backupCategories = backupCategories,
                 history = backupManga.history,
                 tracks = backupManga.tracking,
+                backupWins = backupWins,
                 excludedScanlators = NekoBackupMapper.excludedScanlators(backupManga),
                 // SY -->
                 mergedMangaReferences = backupManga.mergedMangaReferences,
                 flatMetadata = backupManga.flatMetadata,
-                customManga = backupManga.getCustomMangaInfo(),
+                customManga = if (backupWins) backupManga.getCustomMangaInfo() else null,
                 // SY <--
                 // KMK -->
                 replaceMergedReferences = backupWins || backupManga.source == MERGED_SOURCE_ID &&
@@ -241,9 +250,8 @@ class MangaRestorer(
 
                 when {
                     dbChapter == null -> chapter // New chapter
-                    // Same state; skip. A sync still takes the higher version, or the next change here would count as an old one.
-                    chapter.forComparison() == dbChapter.forComparison() &&
-                        !(isSync && chapter.version > dbChapter.version) -> null
+                    // Even identical progress must adopt a higher counter before the next local edit.
+                    chapter.version <= dbChapter.version && chapter.forComparison() == dbChapter.forComparison() -> null
                     else -> updateChapterBasedOnSyncState(chapter, dbChapter) // Update existed chapter
                 }
             }
@@ -310,7 +318,8 @@ class MangaRestorer(
                     // KMK <--
                     chapterId = chapter.id,
                     version = chapter.version,
-                    isSyncing = 1,
+                    // Only a peer's answer is already counted. A file import is this reader's edit.
+                    isSyncing = if (isSync) 1 else 0,
                     memo = chapter.memo.let(MemoColumnAdapter::encode),
                 )
             }
@@ -361,6 +370,7 @@ class MangaRestorer(
         backupCategories: List<BackupCategory>,
         history: List<BackupHistory>,
         tracks: List<BackupTracking>,
+        backupWins: Boolean,
         excludedScanlators: List<String>,
         // SY -->
         mergedMangaReferences: List<BackupMergedMangaReference>,
@@ -373,7 +383,7 @@ class MangaRestorer(
     ): Manga {
         restoreCategories(manga, categories, backupCategories)
         restoreChapters(manga, chapters)
-        restoreTracking(manga, tracks)
+        restoreTracking(manga, tracks, backupWins)
         restoreHistory(manga, history)
         restoreExcludedScanlators(manga, excludedScanlators)
         updateManga.awaitUpdateFetchInterval(manga, now, currentFetchWindow)
@@ -398,6 +408,7 @@ class MangaRestorer(
         categories: List<Long>,
         backupCategories: List<BackupCategory>,
     ) {
+        if (categories.isEmpty() || backupCategories.isEmpty()) return
         val dbCategories = getCategories.await()
         val dbCategoriesByName = dbCategories.associateBy { it.name }
 
@@ -455,7 +466,7 @@ class MangaRestorer(
         }
     }
 
-    private suspend fun restoreTracking(manga: Manga, backupTracks: List<BackupTracking>) {
+    private suspend fun restoreTracking(manga: Manga, backupTracks: List<BackupTracking>, backupWins: Boolean) {
         val dbTrackByTrackerId = getTracks.await(manga.id).associateBy { it.trackerId }
 
         val (existingTracks, newTracks) = backupTracks
@@ -473,19 +484,20 @@ class MangaRestorer(
                     return@mapNotNull null
                 }
 
-                // Update to an existing track
-                val updated = dbTrack.copy(
-                    remoteId = track.remoteId,
-                    libraryId = track.libraryId,
-                    lastChapterRead = max(dbTrack.lastChapterRead, track.lastChapterRead),
-                )
                 when {
-                    !isSync || track.remoteId != dbTrack.remoteId -> updated
+                    // Linked anew to another work: every field says which work it is now.
+                    track.remoteId != dbTrack.remoteId -> if (backupWins) {
+                        track.copy(id = dbTrack.id, mangaId = manga.id)
+                    } else {
+                        null
+                    }
+                    !isSync -> dbTrack.copy(lastChapterRead = max(dbTrack.lastChapterRead, track.lastChapterRead))
                     // Untouched on this phone since the last sync, so the other side alone changed it.
                     syncedLinks[SyncedCopies.linkKey(manga.source, manga.url, it.syncId)] == SyncedCopies.print(dbTrack.toBackup()) ->
-                        updated.copy(status = track.status, score = track.score, startDate = track.startDate, finishDate = track.finishDate)
+                        track.copy(id = dbTrack.id, mangaId = manga.id)
                     // Both sides may have changed it: the status goes with the further chapter, a rating given here stays.
-                    else -> updated.copy(
+                    else -> dbTrack.copy(
+                        lastChapterRead = max(dbTrack.lastChapterRead, track.lastChapterRead),
                         status = if (track.lastChapterRead > dbTrack.lastChapterRead) track.status else dbTrack.status,
                         score = if (dbTrack.score == 0.0) track.score else dbTrack.score,
                     )

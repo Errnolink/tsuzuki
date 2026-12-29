@@ -46,6 +46,15 @@ class ReaderStageState {
     /** The lower end of the top line in window pixels, measured by it. Zero until it was drawn once. */
     var topEdge by mutableFloatStateOf(0f)
 
+    // Where the controls stand over the page, in window pixels, written as they are placed. Empty while they are not there.
+    var topLineAt = Rect.Zero
+    var rowAt = Rect.Zero
+    var sliderAt = Rect.Zero
+    var noticeAt = Rect.Zero
+
+    /** Whether the controls show more than themselves over the page, such as a card or the small pages. Set by them. */
+    var covered: () -> Boolean by mutableStateOf({ false })
+
     /** How far a card that changes the page reaches up from the bottom, in window pixels. Set by the controls, read while drawing. */
     var cardHeight: () -> Float by mutableStateOf({ 0f })
 

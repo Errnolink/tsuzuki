@@ -134,6 +134,22 @@ public class DownloadTests : IDisposable
     }
 
     [Fact]
+    public async Task Requeueing_a_failed_chapter_retries_that_chapter_once()
+    {
+        _source.PageCount = 1;
+        var (mangaId, chapters) = await AddMangaAsync("Retry", Chapter("/chapter/1", "Ch. 1", 1));
+        var offline = true;
+        var queue = NewQueue(new FakeImages(_dir) { Fail = _ => offline });
+        await queue.StartAsync();
+        await queue.EnqueueAsync([chapters[0].ChapterId]);
+        await Until(() => queue.StatusOf(mangaId, "/chapter/1").State == ChapterDownloadState.Failed, "offline failure");
+        offline = false;
+        Assert.Equal(1, await queue.EnqueueAsync([chapters[0].ChapterId]));
+        await Until(() => queue.IsDownloaded(mangaId, "/chapter/1"), "retried chapter downloads");
+        Assert.Empty(queue.Items);
+    }
+
+    [Fact]
     public async Task FailedChapterNeverAppearsAsAHalfWrittenChapter()
     {
         _source.PageCount = 6;
@@ -151,6 +167,37 @@ public class DownloadTests : IDisposable
         Assert.False(queue.IsDownloaded(mangaId, "/chapter/1"));
         Assert.Null(await queue.OpenLocalAsync(mangaId, "/chapter/1"));
         Assert.Contains("4.jpg", queue.Items.Single().Error);
+    }
+
+    [Fact]
+    public async Task An_archive_that_cannot_be_published_leaves_no_temporary_zip()
+    {
+        _source.PageCount = 1;
+        var (mangaId, chapters) = await AddMangaAsync("Blocked", Chapter("/chapter/1", "Ch. 1", 1));
+        var final = Path.Combine(_root, "MangaDex (EN)", "Blocked", "Group_Ch. 1.cbz");
+        var queue = NewQueue(new FakeImages(_dir) { Fail = _ => { Directory.CreateDirectory(final); return false; } });
+        await queue.StartAsync();
+        await queue.EnqueueAsync([chapters[0].ChapterId]);
+        await Until(() => queue.StatusOf(mangaId, "/chapter/1").State == ChapterDownloadState.Failed, "archive conflict");
+        Assert.True(Directory.Exists(final));
+        Assert.False(File.Exists(final + DownloadNames.TempSuffix));
+    }
+
+    [Fact]
+    public async Task Cancellation_while_fetching_the_cover_never_publishes_the_chapter()
+    {
+        _source.PageCount = 1;
+        var (mangaId, chapters) = await AddMangaAsync("Slow cover", Chapter("/chapter/1", "Ch. 1", 1));
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var queue = NewQueue(new FakeImages(_dir) { Stall = url => url.Contains("covers.test") && started.TrySetResult() });
+        await queue.StartAsync();
+        await queue.EnqueueAsync([chapters[0].ChapterId]);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await queue.CancelAsync([Assert.Single(queue.Items).Id]);
+        await queue.StopAsync();
+        _queues.Remove(queue);
+        Assert.False(queue.IsDownloaded(mangaId, "/chapter/1"));
+        if (Directory.Exists(_root)) Assert.Empty(Directory.GetFiles(_root, "*.cbz*", SearchOption.AllDirectories));
     }
 
     [Fact]
@@ -316,6 +363,20 @@ public class DownloadTests : IDisposable
     {
         Assert.Equal(Path.Combine("MangaDex (EN)", expected, "Ch. 1.cbz"),
             DownloadQueue.ChapterPath("MangaDex", "en", title, "Ch. 1", null, "/chapter/1", []));
+    }
+
+    [Fact]
+    public async Task ARefusedDownloadFolderIsExplainedInOneSentence()
+    {
+        var queue = NewQueue(new FakeImages(_dir));
+
+        var nested = await Assert.ThrowsAsync<ArgumentException>(() => queue.MoveRootAsync(Path.Combine(_root, "inside")));
+        Assert.Equal("The new folder can't be inside the current downloads folder.", nested.Message);
+
+        // What the folder picker returns for a phone or a library.
+        var pathless = await Assert.ThrowsAsync<ArgumentException>(() => queue.MoveRootAsync(""));
+        Assert.Equal("This folder has no path on this PC. Choose another one.", pathless.Message);
+        Assert.Equal(_root, queue.Options.Root);
     }
 
     [Fact]

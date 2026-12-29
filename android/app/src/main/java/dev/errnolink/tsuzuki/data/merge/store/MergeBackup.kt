@@ -472,7 +472,7 @@ class MergeBackup private constructor(
     /**
      * Favourite, categories and settings of a title that is converted here already. A sync has decided whose state counts
      * (EXCHANGE.md 4.1), so it is written as it is, unless the title was changed here since. A file never takes a title out
-     * of the library, and like any other title it gets the categories the file names.
+     * of the library.
      */
     private fun Database.writeState(
         owner: Long,
@@ -505,13 +505,15 @@ class MergeBackup private constructor(
             version = maxOf(local.version, shown.version),
             id = owner,
         )
-        val named = categoryOrders(title).mapNotNull { order ->
-            val name = categories.firstOrNull { it.order == order }?.name
-            dbCategories.firstOrNull { it.name == name }?.id
-        }.distinct()
-        if (named.isNotEmpty()) {
-            q.deleteCategoryLinksOf(listOf(owner))
-            named.forEach { q.insertCategoryLink(owner, it) }
+        if (newer || !local.favorite && shown.favorite) {
+            val named = categoryOrders(title).mapNotNull { order ->
+                val name = categories.firstOrNull { it.order == order }?.name
+                dbCategories.firstOrNull { it.name == name }?.id
+            }.distinct()
+            if (named.isNotEmpty()) {
+                q.deleteCategoryLinksOf(listOf(owner))
+                named.forEach { q.insertCategoryLink(owner, it) }
+            }
         }
         val present = q.excludedScanlatorsRawOf(listOf(owner)) { _, scanlator -> scanlator }.executeAsList().toSet()
         title.state.texts("excludedScanlators").filter { it !in present }.distinct().forEach { q.insertExcludedScanlator(owner, it) }
@@ -534,11 +536,21 @@ class MergeBackup private constructor(
             q.lastRowId().executeAsOne()
         } else {
             val merged = RestoredChapterMerge.merge(incoming, localChapter(found._id, url, found), isSync)
+            // These writes deliberately silence the owner/version triggers. Count only an actual
+            // manual progress change, not another import of the same file or a sync answer.
+            val edited = !isSync && (merged.read != found.read || merged.bookmark != found.bookmark ||
+                merged.lastPageRead != found.last_page_read)
+            val modified = when {
+                edited -> System.currentTimeMillis() / 1000
+                found.version > incoming.version -> found.last_modified_at
+                found.version == incoming.version && !isSync -> maxOf(found.last_modified_at, incoming.lastModifiedAt)
+                else -> incoming.lastModifiedAt
+            }
             q.setChapterSyncing(isSyncing = 1L, chapterId = found._id)
             q.updateChapterRow(
                 owner, originId, merged.name, merged.scanlator, merged.read, merged.bookmark, merged.lastPageRead,
-                merged.chapterNumber, merged.sourceOrder, merged.dateFetch, merged.dateUpload, merged.lastModifiedAt,
-                merged.version, merged.memo, found._id,
+                merged.chapterNumber, merged.sourceOrder, merged.dateFetch, merged.dateUpload, modified,
+                if (edited) merged.version + 1 else merged.version, merged.memo, found._id,
             )
             found._id
         }

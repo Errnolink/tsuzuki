@@ -174,14 +174,11 @@ class MdUtil {
             }
         }
 
-        private var codeVerifier: String? = null
-
         fun refreshTokenRequest(oauth: MALOAuth): Request {
             val formBody = FormBody.Builder()
                 .add("client_id", MdConstants.Login.clientId)
                 .add("grant_type", MdConstants.Login.refreshToken)
                 .add("refresh_token", oauth.refreshToken)
-                .add("code_verifier", getPkceChallengeCode())
                 .add("redirect_uri", MdConstants.Login.redirectUri)
                 .build()
 
@@ -195,9 +192,7 @@ class MdUtil {
             return POST(MdApi.baseAuthUrl + MdApi.token, body = formBody, headers = headers)
         }
 
-        fun getPkceChallengeCode(): String {
-            return codeVerifier ?: PkceUtil.generateCodeVerifier().also { codeVerifier = it }
-        }
+        fun getPkceChallengeCode(): String = PkceUtil.generateCodeVerifier()
 
         fun getEnabledMangaDex(
             sourcePreferences: SourcePreferences = Injekt.get(),

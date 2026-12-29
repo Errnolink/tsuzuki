@@ -254,8 +254,10 @@ internal fun BoxScope.StageRow(
             // Folded away: too narrow for anything to be drawn.
             if (span.width < 1f) null else parts[index + 1].measure(Constraints.fixed(span.width.roundToInt(), height))
         }
+        val aboveTop = (top + 4.dp.toPx()).roundToInt() - above.height
+        stage.rowAt = Rect(start, minOf(top, aboveTop.toFloat()), start + width, top + height).translate(stage.origin)
         layout(room.maxWidth, room.maxHeight) {
-            above.place((start + (width - above.width) / 2f).roundToInt(), (top + 4.dp.toPx()).roundToInt() - above.height)
+            above.place((start + (width - above.width) / 2f).roundToInt(), aboveTop)
             row.forEachIndexed { index, part -> part?.place((start + spans[index].left).roundToInt(), top.roundToInt()) }
         }
     }

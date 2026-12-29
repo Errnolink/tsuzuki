@@ -23,6 +23,21 @@ CREATE TABLE manga_sync(
 -- KMK: index for mangas.sq: getDuplicateLibraryManga's track_dupes
 CREATE INDEX idx_manga_sync_sync_id_remote_id ON manga_sync(sync_id, remote_id, manga_id);
 
+CREATE TRIGGER delete_manga_sync_update_version AFTER DELETE ON manga_sync
+BEGIN
+    UPDATE mangas
+    SET version = version + 1
+    WHERE _id = old.manga_id AND (SELECT is_syncing FROM mangas WHERE _id = old.manga_id) = 0;
+END;
+
+markEdited:
+UPDATE mangas SET version = version + 1
+WHERE _id = :mangaId AND is_syncing = 0 AND NOT EXISTS (
+    SELECT 1 FROM manga_sync WHERE manga_id = :mangaId AND sync_id = :syncId AND remote_id = :remoteId
+    AND last_chapter_read = :lastChapterRead AND status = :status AND score = :score
+    AND start_date = :startDate AND finish_date = :finishDate AND private = :private
+);
+
 delete:
 DELETE FROM manga_sync
 WHERE manga_id = :mangaId AND sync_id = :syncId;

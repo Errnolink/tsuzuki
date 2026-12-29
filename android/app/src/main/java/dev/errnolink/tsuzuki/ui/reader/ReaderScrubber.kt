@@ -6,9 +6,9 @@ import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect as AndroidRect
 import android.os.Build
-import androidx.compose.foundation.layout.height
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import dev.errnolink.tsuzuki.reader.engine.GlLimits
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import kotlinx.coroutines.Dispatchers
@@ -31,7 +31,7 @@ internal suspend fun decodePageThumb(
 
 /** A whole page of a long strip, small enough to keep a few: the preview cuts its own screen out of it. */
 internal suspend fun decodeStripPage(readerPage: ReaderPage?): ImageBitmap? = withContext(Dispatchers.IO) {
-    decodePageSoftwareBitmap(readerPage, targetMaxPx = 480, maxHeightPx = 8000)?.asImageBitmap()
+    decodePageSoftwareBitmap(readerPage, targetMaxPx = 480, maxHeightPx = GlLimits.maxCanvasTextureSize)?.asImageBitmap()
 }
 
 /**
@@ -86,7 +86,12 @@ internal suspend fun decodePageSoftwareBitmap(
             } else {
                 null
             }
-            regionDecoded ?: streamFn().use { source -> BitmapFactory.decodeStream(source, null, options) }
+            regionDecoded ?: streamFn().use { source ->
+                if (region != null) {
+                    options.inSampleSize = computeThumbSampleSize(bounds.outWidth, bounds.outHeight, targetMaxPx, maxHeightPx)
+                }
+                BitmapFactory.decodeStream(source, null, options)
+            }
         } else {
             streamFn().use { source ->
                 val decoder = ImageDecoder.newInstance(source) ?: return@use null

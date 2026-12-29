@@ -24,64 +24,59 @@ public sealed class LibraryRefresher(ILibraryStore store, ISourceRegistry source
         {
             return await RefreshListingsAsync(listings, includeDetails, ct).ConfigureAwait(false);
         }
-        if (manga.Source == MergedSourceId)
+        if (manga.Source != MergedSourceId)
         {
-            var added = 0;
-            var updated = 0;
-            var removed = 0;
-            var any = false;
-            foreach (var child in manga.MergedRefs)
-            {
-                if (!sources.IsReadable(child.Source))
-                {
-                    continue;
-                }
-                var childId = await store.FindMangaIdAsync(child.Source, child.Url, ct).ConfigureAwait(false);
-                if (childId is null || await store.GetMangaAsync(childId.Value, ct).ConfigureAwait(false) is not { } childManga)
-                {
-                    continue;
-                }
-                var result = await RefreshSingleAsync(childManga, includeDetails && child.IsInfoManga, ct).ConfigureAwait(false);
-                if (result is not null)
-                {
-                    any = true;
-                    added += result.Added;
-                    updated += result.Updated;
-                    removed += result.Removed;
-                }
-            }
-            return any ? new ChapterSyncResult(added, updated, removed) : null;
+            return await RefreshSingleAsync(manga, includeDetails, ct).ConfigureAwait(false);
         }
-        return await RefreshSingleAsync(manga, includeDetails, ct).ConfigureAwait(false);
+        var children = new List<MergedListing>();
+        foreach (var child in manga.MergedRefs)
+        {
+            if (!sources.IsReadable(child.Source)) continue;
+            var id = await store.FindMangaIdAsync(child.Source, child.Url, ct).ConfigureAwait(false);
+            if (id is not null && await store.GetMangaAsync(id.Value, ct).ConfigureAwait(false) is { } details)
+            {
+                children.Add(new MergedListing(id, child.Source, child.Url, details.Title, child.IsInfoManga));
+            }
+        }
+        return await RefreshListingsAsync(children, includeDetails, ct).ConfigureAwait(false);
     }
 
     private async Task<ChapterSyncResult?> RefreshListingsAsync(IReadOnlyList<MergedListing> listings, bool includeDetails, CancellationToken ct)
     {
-        var sum = new ChapterSyncResult(0, 0, 0);
-        var any = false;
+        ChapterSyncResult? sum = null;
+        Exception? failure = null;
         foreach (var listing in listings)
         {
-            if (!sources.IsReadable(listing.Source) || sources.Get(listing.Source) is not { } source)
+            ct.ThrowIfCancellationRequested();
+            if (!sources.IsReadable(listing.Source) || sources.Get(listing.Source) is not { } source) continue;
+            var (id, title) = (listing.ListingId, listing.Title);
+            IReadOnlyList<SChapter> chapters;
+            try
             {
+                if (id is null || (includeDetails && listing.IsInfoManga))
+                {
+                    var details = await source.GetMangaDetailsAsync(listing.Url, ct).ConfigureAwait(false);
+                    id = await store.UpsertFromSourceAsync(listing.Source, details with { Url = listing.Url }, ct).ConfigureAwait(false);
+                    if (details.Title.Length > 0) title = details.Title;
+                }
+                chapters = await source.GetChapterListAsync(listing.Url, ct).ConfigureAwait(false);
+                if (chapters.Count == 0 && (await store.GetChaptersAsync(id.Value, ct).ConfigureAwait(false)).Any(c => c.OwnerMangaId == id))
+                {
+                    throw new InvalidOperationException($"{source.Name} returned no chapters for {title}; keeping the chapters already in the library.");
+                }
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested && e is HttpRequestException or IOException or InvalidDataException
+                or InvalidOperationException or Extensions.ExtensionHostException or System.Text.Json.JsonException
+                or TimeoutException or OperationCanceledException)
+            {
+                failure ??= e;
                 continue;
             }
-            var (id, title) = (listing.ListingId, listing.Title);
-            if (id is null || (includeDetails && listing.IsInfoManga))
-            {
-                var details = await source.GetMangaDetailsAsync(listing.Url, ct).ConfigureAwait(false);
-                id = await store.UpsertFromSourceAsync(listing.Source, details with { Url = listing.Url }, ct).ConfigureAwait(false);
-                if (details.Title.Length > 0) title = details.Title;
-            }
-            var chapters = await source.GetChapterListAsync(listing.Url, ct).ConfigureAwait(false);
-            if (chapters.Count == 0 && (await store.GetChaptersAsync(id.Value, ct).ConfigureAwait(false)).Any(c => c.OwnerMangaId == id))
-            {
-                throw new InvalidOperationException($"{source.Name} returned no chapters for {title}; keeping the chapters already in the library.");
-            }
             var result = await store.SyncChaptersFromSourceAsync(id.Value, ChapterRecognition.PrepareForSync(title, chapters), ct).ConfigureAwait(false);
-            any = true;
-            sum = new ChapterSyncResult(sum.Added + result.Added, sum.Updated + result.Updated, sum.Removed + result.Removed);
+            sum = sum is null ? result : new ChapterSyncResult(sum.Added + result.Added, sum.Updated + result.Updated, sum.Removed + result.Removed);
         }
-        return any ? sum : null;
+        if (sum is null && failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+        return sum;
     }
 
     private async Task<ChapterSyncResult?> RefreshSingleAsync(MangaDetails manga, bool includeDetails, CancellationToken ct)

@@ -122,7 +122,10 @@ class SyncBytesTest {
         client.getOutputStream().write(head.toByteArray() + bytes)
     }
 
-    private fun print(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    private fun print(bytes: ByteArray, size: Int = bytes.size) = MessageDigest.getInstance("SHA-256").run {
+        update(bytes, 0, size)
+        digest().joinToString("") { "%02x".format(it) }
+    }
 
     private fun library(case: File) = GZIPInputStream(File(case, "legacy.tachibk").inputStream()).use {
         ProtoBuf.decodeFromByteArray(Backup.serializer(), it.readBytes())
@@ -167,7 +170,7 @@ class SyncBytesTest {
     }
 
     @Test
-    fun `every request is what the app before the new shape sends`() {
+    fun `only the shared source records missing from the old file merge are added to its request bytes`() {
         val lines = docs.resolve("fixtures").listFiles()!!.filter { it.isDirectory }.sorted().flatMap { case ->
             fun entry(name: String, value: ByteArray) = "${case.name} $name ${print(value)}"
             fun request(name: String, value: Pair<List<String>, ByteArray>) =
@@ -176,8 +179,16 @@ class SyncBytesTest {
             val delta = request("hub-delta", hub(library(case), full = false))
             file = null
             val first = entry("webdav-first", webDav(library(case)))
-            file = ProtoBuf.encodeToByteArray(Backup.serializer(), further(library(case)))
-            val merged = entry("webdav-merged", webDav(library(case)))
+            val local = library(case)
+            file = ProtoBuf.encodeToByteArray(Backup.serializer(), further(local))
+            // The old merge dropped every source listed on both sides. In these files sources
+            // are the last section. Require their exact bytes, then check every preceding byte
+            // against the untouched 1226 fingerprint, including unknowns and field ordering.
+            val sources = ProtoBuf.encodeToByteArray(Backup.serializer(), Backup(backupSources = local.backupSources))
+            val written = webDav(local)
+            val prefix = written.size - sources.size
+            assertTrue("${case.name}: shared sources", prefix >= 0 && sources.indices.all { written[prefix + it] == sources[it] })
+            val merged = "${case.name} webdav-merged ${print(written, prefix)}"
             listOf(full, delta, first, merged)
         }
         compare("fixtures", lines)

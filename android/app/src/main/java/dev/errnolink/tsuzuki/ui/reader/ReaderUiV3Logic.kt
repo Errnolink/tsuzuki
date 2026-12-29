@@ -199,10 +199,10 @@ fun captureSlices(selection: CaptureSelection, tops: List<Float>): List<CaptureS
  * scaled down so the image is never taller than [maxHeightPx].
  */
 fun captureOutputSize(selection: CaptureSelection, preferredWidthPx: Int, maxHeightPx: Int = 16_384): Pair<Int, Int> {
-    if (selection.width <= 0f || selection.height <= 0f || preferredWidthPx <= 0) return 0 to 0
+    if (selection.width <= 0f || selection.height <= 0f || preferredWidthPx <= 0 || maxHeightPx <= 0) return 0 to 0
     val ratio = selection.height / selection.width
     val width = minOf(preferredWidthPx.toFloat(), maxHeightPx / ratio).coerceAtLeast(1f)
-    return width.roundToInt() to (width * ratio).roundToInt().coerceAtLeast(1)
+    return width.roundToInt() to (width * ratio).roundToInt().coerceIn(1, maxHeightPx)
 }
 
 /**
@@ -239,9 +239,10 @@ fun computeThumbSampleSize(
         maxOf(outWidth, outHeight) / targetWidthPx
     }
     val byHeightCap = if (maxHeightPx > 0 && outHeight > maxHeightPx) {
-        (outHeight + maxHeightPx - 1) / maxHeightPx
+        1 + (outHeight - 1) / maxHeightPx
     } else {
         1
     }
-    return maxOf(1, maxOf(byTarget, byHeightCap))
+    val minimum = maxOf(byTarget, byHeightCap)
+    return if (minimum <= 1) 1 else Integer.highestOneBit(minimum.coerceAtMost(1 shl 30) - 1) shl 1
 }

@@ -59,8 +59,8 @@ internal class RealHub(
 
     init {
         val program = program(build)
-        assumeTrue("no hub at $program", program.canExecute())
-        process = ProcessBuilder(listOfNotNull(program.path, folder.path, port.toString(), id))
+        assumeTrue("no hub at $program", if (windows) program.isFile else program.canExecute())
+        process = ProcessBuilder(listOfNotNull(if (windows) "dotnet" else null, program.path, folder.path, port.toString(), id))
             .redirectError(ProcessBuilder.Redirect.INHERIT).start()
         lines = process.inputStream.bufferedReader()
         info = answer()
@@ -103,7 +103,11 @@ internal class RealHub(
     }
 
     companion object {
-        fun program(build: String) = File(System.getenv("TSUZUKI_HUB_RIG") ?: "${System.getProperty("user.home")}/rig", "$build/Tsuzuki.HubRig")
+        private val windows = File.separatorChar == '\\'
+        fun program(build: String) = File(
+            System.getenv("TSUZUKI_HUB_RIG") ?: "${System.getProperty("user.home")}/rig",
+            if (windows) "$build/Tsuzuki.HubRig.dll" else "$build/Tsuzuki.HubRig",
+        )
     }
 }
 

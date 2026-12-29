@@ -56,6 +56,15 @@ public static class AppHost
             catch (Exception e)
             {
                 window.SetSyncState(SyncChipState.Off, "off, your library couldn't open", "Library couldn't open");
+                window.BringToFront();
+                if (window.ContentRoot is FrameworkElement { XamlRoot: null } root)
+                {
+                    var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    void OnLoaded(object sender, RoutedEventArgs args) => loaded.TrySetResult();
+                    root.Loaded += OnLoaded;
+                    await loaded.Task;
+                    root.Loaded -= OnLoaded;
+                }
                 if (!await Dialogs.ConfirmAsync("Your library couldn't open", $"{e.Message}", "Retry"))
                 {
                     await PrepareExitAsync();

@@ -62,7 +62,10 @@ internal fun BoxScope.StageTopLine(
             .absolutePadding(right = cardRoom.coerceAtLeast(0.dp))
             .widthIn(max = 640.dp)
             .fillMaxWidth()
-            .onGloballyPositioned { stage.topEdge = it.boundsInWindow().bottom }
+            .onGloballyPositioned {
+                stage.topLineAt = it.boundsInWindow()
+                stage.topEdge = stage.topLineAt.bottom
+            }
             .arriving(stage, -24f)
             .padding(horizontal = 14.dp, vertical = StageTopPadding),
         verticalAlignment = Alignment.CenterVertically,

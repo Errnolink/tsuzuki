@@ -57,8 +57,15 @@ class TrackChapter(
                                 insertTrack.await(refreshed)
                             } else {
                                 val updatedTrack = refreshed.copy(lastChapterRead = chapterNumber)
-                                service.update(updatedTrack.toDbTrack(), true)
-                                insertTrack.await(updatedTrack)
+                                val saved = service.update(updatedTrack.toDbTrack(), true)
+                                // Self-hosted trackers return a fresh search result with progress, but
+                                // without the local row, manga or binding IDs. Keep the existing link.
+                                val result = saved.toDomainTrack() ?: updatedTrack.copy(
+                                    lastChapterRead = saved.last_chapter_read,
+                                    totalChapters = saved.total_chapters,
+                                    status = saved.status,
+                                )
+                                insertTrack.await(result)
                             }
                             // Tsuzuki <--
                             delayedTrackingStore.remove(track.id)

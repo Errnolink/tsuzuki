@@ -231,12 +231,13 @@ public sealed partial class SitePaceTests : IAsyncLifetime
         await StepClock.WhileItStandsAsync(Task.WhenAll(Enumerable.Range(1, 5).Select(page => Browsing.GetPopularAsync(page, Ct))));
 
         var extension = engine.Sources.Get(FrenchMangaDex)!.GetPopularAsync(1, Ct);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => StepClock.WhileItStandsAsync(engine.Sources.Get(OtherSite)!.GetPopularAsync(1, Ct)));
+        // Neither has a file on disk, so each call ends with that error once its turn comes.
+        await Assert.ThrowsAsync<ExtensionHostException>(() => StepClock.WhileItStandsAsync(engine.Sources.Get(OtherSite)!.GetPopularAsync(1, Ct)));
         await clock.SettleAsync();
         Assert.False(extension.IsCompleted);
 
         clock.Advance(TimeSpan.FromSeconds(1));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => StepClock.WhileItStandsAsync(extension));
+        await Assert.ThrowsAsync<ExtensionHostException>(() => StepClock.WhileItStandsAsync(extension));
     }
 
     private static InstalledExtension Extension(string package, long source, string site) =>

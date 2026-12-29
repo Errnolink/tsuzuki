@@ -54,7 +54,10 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
+import tachiyomi.data.DatabaseHandler
 import tachiyomi.domain.history.interactor.GetHistory
+import tachiyomi.domain.merge.MergeUseSwitch
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -74,12 +77,15 @@ internal fun HomeShell(
     reselect: kotlinx.coroutines.flow.MutableSharedFlow<String>,
 ) {
     val scope = rememberCoroutineScope()
-    val glass = rememberGlassContext()
+    val glass = rememberGlassContext(enableTabLens = true)
     val seedFlow = remember {
-        Injekt.get<GetHistory>().subscribeRecent(9)
+        if (MergeUseSwitch.enabled) {
+            Injekt.get<DatabaseHandler>().subscribeToOneOrNull { merge_libraryQueries.recentLibraryMangaId() }
+        } else {
+            Injekt.get<GetHistory>().subscribeRecent(1).map { it.firstOrNull()?.mangaId }
+        }
     }
-    val seedRecent by seedFlow.collectAsStateWithLifecycle(initialValue = emptyList())
-    val seedMangaId = seedRecent.firstOrNull()?.mangaId
+    val seedMangaId by seedFlow.collectAsStateWithLifecycle(initialValue = null)
     LaunchedEffect(seedMangaId) { seedMangaId?.let(MangaHero::requestCardColor) }
     val themeColors = TsuzukiTheme.colors
     val arrivals = rememberCoverArrivalState()

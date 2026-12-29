@@ -1,6 +1,7 @@
 package mihon.data.extension.repository
 
 import eu.kanade.tachiyomi.extension.model.Extension
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
@@ -10,6 +11,7 @@ import mihon.data.extension.service.ExtensionStoreService
 import mihon.domain.extension.model.ExtensionStore
 import mihon.domain.extension.model.NO_SIGNING_KEY
 import mihon.domain.extension.model.isValidExtensionSigningKey
+import mihon.domain.extension.repository.ExtensionIndexFailure
 import mihon.domain.extension.repository.ExtensionStoreKeyChangedException
 import mihon.domain.extension.repository.ExtensionStoreRepository
 import tachiyomi.core.common.util.system.logcat
@@ -187,38 +189,22 @@ class ExtensionStoreRepositoryImpl(
     }
 
     override suspend fun fetchExtensions(
-        // KMK -->
         disabledRepos: Set<String>,
-        onNoAnswer: (Throwable) -> Unit,
-        // KMK <--
-    ): List<Extension.Available> {
-        return try {
-            supervisorScope {
-                handler.awaitList {
-                    extension_storeQueries.getAll(::extensionStoreMapper)
+        onFailure: (Throwable) -> Unit,
+    ): List<Extension.Available> = supervisorScope {
+        val stores = getAll().filter { it.isTrustedForExtensions && it.indexUrl !in disabledRepos }
+        val answers = stores.map { store -> async { service.getExtensions(store) } }.awaitAll()
+        // Deliver failures serially; callers also need the successful indexes from a partial refresh.
+        answers.flatMapIndexed { index, result ->
+            result.getOrElse { cause ->
+                if (cause is CancellationException) throw cause
+                val store = stores[index]
+                this@ExtensionStoreRepositoryImpl.logcat(LogPriority.ERROR, cause) {
+                    "Failed to fetch extensions for store '${store.name} (${store.indexUrl})'"
                 }
-                    .filter { it.isTrustedForExtensions }
-                    // KMK -->
-                    .filterNot { it.indexUrl in disabledRepos }
-                    // KMK <--
-                    .map { store ->
-                        async {
-                            service.getExtensions(store).onFailure {
-                                this@ExtensionStoreRepositoryImpl.logcat(LogPriority.ERROR, it) {
-                                    "Failed to fetch extensions for store '${store.name} (${store.indexUrl})'"
-                                }
-                            }
-                        }
-                    }
-                    .awaitAll()
-                    // KMK -->
-                    .also { answers -> if (answers.all { it.isFailure }) answers.firstOrNull()?.exceptionOrNull()?.let(onNoAnswer) }
-                    // KMK <--
-                    .flatMap { it.getOrDefault(emptyList()) }
+                onFailure(ExtensionIndexFailure(store, cause))
+                emptyList()
             }
-        } catch (e: Exception) {
-            logcat(LogPriority.ERROR, e)
-            emptyList()
         }
     }
 

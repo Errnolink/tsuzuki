@@ -22,8 +22,10 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -71,6 +73,63 @@ class ReaderTurnTest : RenderScenes() {
         Window.configure(Look.Light, room)
         preferences.defaultReadingMode().set(mode.flagValue)
         return reader(2, 98, menus = false).apply { settleImages() }
+    }
+
+    @Test
+    fun `returning to singles then stepping back leaves the chapter unread at the previous page`() {
+        preferences.pageLayout().set(PagerConfig.PageLayout.AUTOMATIC)
+        preferences.alwaysShowChapterTransition().set(true)
+        val window = open(ReadingMode.LEFT_TO_RIGHT, Room.Phone)
+        try {
+            with(window) {
+                val chapter = model.state.value.currentChapter!!.chapter
+                val middle = model.state.value.totalPages / 2
+                host.stage.onJump(middle, 0f)
+                settleImages()
+                val single = shot()
+                host.toggleDoublePages()
+                settleImages()
+                host.toggleDoublePages()
+                settleImages()
+                val returned = shot()
+                host.stage.onNeighbour(-1)
+                settleImages()
+                val saved = runBlocking { Injekt.get<GetChaptersByMangaId>().await(2).single { it.id == chapter.id } }
+                assertFalse(saved.read)
+                assertEquals(middle - 1, saved.lastPageRead.toInt())
+                assertEquals(middle, page)
+                assertTrue("The same page should be visible before stepping back", single.sameAs(returned))
+            }
+        } finally {
+            window.close()
+            preferences.alwaysShowChapterTransition().delete()
+        }
+    }
+
+    @Test
+    fun `the last page shown beside the one before it counts as read`() {
+        preferences.pageLayout().set(PagerConfig.PageLayout.AUTOMATIC)
+        val window = open(ReadingMode.LEFT_TO_RIGHT, Room.Phone)
+        try {
+            with(window) {
+                val chapter = model.state.value.currentChapter!!.chapter
+                val total = model.state.value.totalPages
+                fun saved() = runBlocking { Injekt.get<GetChaptersByMangaId>().await(2).single { it.id == chapter.id } }
+                host.stage.onJump(total - 2, 0f)
+                settleImages()
+                assertFalse("still on the page before the last", saved().read)
+                host.toggleDoublePages()
+                settleImages()
+                // With an odd count the last page stands alone until the pairs move by one.
+                if (total % 2 == 1) {
+                    host.shiftDoublePages()
+                    settleImages()
+                }
+                assertTrue("both last pages are on screen", saved().read)
+            }
+        } finally {
+            window.close()
+        }
     }
 
     @Test

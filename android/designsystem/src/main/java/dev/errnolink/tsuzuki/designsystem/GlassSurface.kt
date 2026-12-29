@@ -67,7 +67,7 @@ val LocalGlassFallbackAlpha = staticCompositionLocalOf<Float?> { null }
 class GlassContext internal constructor(
     internal val haze: HazeState,
     internal val backdrop: LayerBackdrop?,
-    internal val enabled: Boolean,
+    val enabled: Boolean,
     internal val foldDistancePx: Float = 24f,
     internal val unfoldDistancePx: Float = 14f,
     /** Hero surfaces draw through [backdrop] only when the context asked for the hero lens. */
@@ -271,11 +271,26 @@ fun navigationFoldFrame(
 
 fun Modifier.floatingNavigationScroll(context: GlassContext): Modifier = nestedScroll(context.navigationScroll)
 
+internal fun shouldAllocateLayerBackdrop(
+    enabled: Boolean,
+    sdkInt: Int,
+    liquidGlass: Boolean,
+    enableHeroLens: Boolean,
+    enableTabLens: Boolean = false,
+): Boolean = enabled && sdkInt >= 33 && (liquidGlass || enableHeroLens || enableTabLens)
+
 @Composable
-fun rememberGlassContext(enableHeroLens: Boolean = false): GlassContext {
+fun rememberGlassContext(enableHeroLens: Boolean = false, enableTabLens: Boolean = false): GlassContext {
     val enabled = !LocalOpaqueGlass.current && Build.VERSION.SDK_INT >= 31
     val haze = rememberHazeState(blurEnabled = enabled)
-    val backdrop = if (enabled && Build.VERSION.SDK_INT >= 33) rememberLayerBackdrop() else null
+    val useBackdrop = shouldAllocateLayerBackdrop(
+        enabled = enabled,
+        sdkInt = Build.VERSION.SDK_INT,
+        liquidGlass = LocalLiquidGlass.current,
+        enableHeroLens = enableHeroLens,
+        enableTabLens = enableTabLens,
+    )
+    val backdrop = if (useBackdrop) rememberLayerBackdrop() else null
     val view = androidx.compose.ui.platform.LocalView.current
     val density = LocalDensity.current
     val foldDistancePx = with(density) { 24.dp.toPx() }

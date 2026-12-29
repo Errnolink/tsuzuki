@@ -1,5 +1,6 @@
 package mihon.domain.source.interactor
 
+import dev.errnolink.tsuzuki.backup.kotatsu.KotatsuProgress
 import dev.errnolink.tsuzuki.data.library.PartialMergeUpdate
 import dev.errnolink.tsuzuki.data.merge.store.MergeFolders
 import dev.errnolink.tsuzuki.data.merge.use.asOriginManga
@@ -24,6 +25,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.serialization.json.JsonObject
 import logcat.LogPriority
 import mihon.domain.source.models.RemoteMangaUpdate
 import tachiyomi.core.common.util.lang.withIOContext
@@ -161,6 +163,8 @@ class UpdateMangaFromRemote(
             Result.success(updateResult)
             // Throwable, not Exception: an Error from the extension (TODO(), a class missing from the app) would escape
             // the Result and crash the callers that only read it, such as adding a title to the library from browse
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Throwable) {
             // KMK <--
             logcat(LogPriority.ERROR, e)
@@ -205,6 +209,17 @@ class UpdateMangaFromRemote(
 
         val thumbnailUrl = remoteManga.thumbnail_url?.takeIf { it.isNotEmpty() }
 
+        // A freshly parsed details page knows nothing about waiting import history. Leave an
+        // empty memo out of the write, and merge nonempty source metadata with the live marker.
+        val memo = remoteManga.memo.takeIf { it.isNotEmpty() }?.let { source ->
+            val pending = mangaRepository.getMangaById(localManga.id).memo[KotatsuProgress.KEY]
+            when {
+                pending != null -> JsonObject(source + (KotatsuProgress.KEY to pending))
+                KotatsuProgress.KEY in source -> JsonObject(source - KotatsuProgress.KEY)
+                else -> source
+            }
+        }
+
         val success = mangaRepository.update(
             MangaUpdate(
                 id = localManga.id,
@@ -218,7 +233,7 @@ class UpdateMangaFromRemote(
                 status = remoteManga.status.toLong(),
                 updateStrategy = remoteManga.update_strategy,
                 initialized = true,
-                memo = remoteManga.memo,
+                memo = memo,
             ),
         )
         if (renameDownloads && success && title != null) {

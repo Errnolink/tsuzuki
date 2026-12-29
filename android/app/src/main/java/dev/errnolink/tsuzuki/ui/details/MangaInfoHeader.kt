@@ -627,8 +627,9 @@ private fun DetailsCover(
             .crossfade(false)
             .build()
     }
-    val placeholderRequest = remember(smallVariantUrl, context) {
-        smallVariantUrl?.let {
+    val linkCover = dev.errnolink.tsuzuki.ui.linkcard.LocalLinkCover.current
+    val placeholderRequest = remember(smallVariantUrl, context, linkCover) {
+        if (linkCover != null) null else smallVariantUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
                 .precision(Precision.INEXACT)
@@ -642,7 +643,7 @@ private fun DetailsCover(
         animationSpec = if (motion.reduced) snap() else tween(durationMillis = 300),
         label = "details_cover_crossfade",
     )
-    val heroBitmap = remember(cover.mangaId) { dev.errnolink.tsuzuki.ui.motion.MangaHero.source(cover.mangaId)?.image }
+    val heroBitmap = linkCover ?: remember(cover.mangaId) { dev.errnolink.tsuzuki.ui.motion.MangaHero.source(cover.mangaId)?.image }
     Box(
         modifier
             .readerFallbackOrigin()

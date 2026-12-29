@@ -37,6 +37,7 @@ var store = new SqliteLibraryStore(library, source => source != 404);
 var rejected = 0;
 var handoffs = new List<string>();
 store.Changed += (_, e) => { lock (handoffs) handoffs.AddRange(e.Handoffs.Select(h => $"{h.LastPageRead}:{h.Read}")); };
+var loopback = Environment.GetEnvironmentVariable("TSUZUKI_HUB_LOOPBACK") == "1";
 var hub = await StartAsync(int.Parse(args[1]));
 Say(await InfoAsync());
 
@@ -105,7 +106,7 @@ return 0;
 
 async Task<SyncHub> StartAsync(int port)
 {
-    var next = new SyncHub(library, store, port);
+    var next = new SyncHub(library, store, port, thisPcOnly: loopback);
     next.AuthRejected += (_, _) => Interlocked.Increment(ref rejected);
     await next.StartAsync();
     return next;
@@ -118,7 +119,7 @@ async Task<object> InfoAsync()
     return new
     {
         link = pairing.DeepLink,
-        address = pairing.PrimaryUrl,
+        address = loopback ? $"http://127.0.0.1:{hub.Status.Port}" : pairing.PrimaryUrl,
         key = pairing.ApiKey,
         port = hub.Status.Port,
         id = await library.GetMetaAsync("hub_discovery_id"),

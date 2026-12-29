@@ -57,11 +57,44 @@ public sealed class LibraryDatabase : IDisposable
         {
             throw new InvalidOperationException("library was written by a newer app version");
         }
+        if (MergeTitles.HasTable(db, "sync_answer") &&
+            db.Scalar<long>("SELECT count(*) FROM pragma_table_info('sync_answer') WHERE name = 'categories'") == 0)
+        {
+            db.ExecuteNonQuery("ALTER TABLE sync_answer ADD COLUMN categories INTEGER NOT NULL DEFAULT 0");
+        }
+        if (MergeTitles.HasTable(db, "sync_answer") &&
+            db.Scalar<long>("SELECT count(*) FROM pragma_table_info('sync_answer') WHERE name = 'body_hash'") == 0)
+        {
+            db.ExecuteNonQuery("ALTER TABLE sync_answer ADD COLUMN body_hash TEXT NOT NULL DEFAULT ''");
+        }
         if (db.Scalar<string?>("SELECT value FROM meta WHERE key = 'read_stamp_repair'") is null)
         {
             db.ExecuteNonQuery(
                 "UPDATE chapter SET last_read_at = last_modified_at * 1000 WHERE read = 1 AND last_read_at = 0 AND last_modified_at > 0");
             db.ExecuteNonQuery("INSERT INTO meta(key, value) VALUES ('read_stamp_repair','1')");
+        }
+        if (GetMeta(db, "mangadex_url_repair").Length == 0)
+        {
+            using var tx = db.BeginTransaction();
+            foreach (var row in db.Query("""
+                SELECT id, source, url, payload FROM manga m WHERE url LIKE '/manga/%/'
+                AND NOT EXISTS(SELECT 1 FROM merged_ref WHERE child_source = m.source AND child_url = m.url)
+                """))
+            {
+                var id = row.Long("id");
+                var source = row.Long("source");
+                var before = row.Text("url");
+                var url = Sources.MangaDex.MangaDexLinkStore.CanonicalUrl(source, before);
+                if (url == before || (MergeStore && MergeTitles.IsHeld(db, id))) continue;
+                var manga = Proto.BackupManga.Parser.ParseFrom(row.Blob("payload"));
+                manga.Url = url;
+                db.ExecuteNonQuery("""
+                    UPDATE manga SET url = $url, payload = $payload WHERE id = $id
+                    AND NOT EXISTS(SELECT 1 FROM manga WHERE source = $source AND url = $url)
+                    """, ("$url", url), ("$payload", SyncRows.Marshal(manga)), ("$id", id), ("$source", source));
+            }
+            SetMeta(db, "mangadex_url_repair", "1");
+            tx.Commit();
         }
         if (db.Scalar<string?>("SELECT value FROM meta WHERE key = 'planner_stats'") is null)
         {
@@ -272,6 +305,9 @@ public sealed class LibraryDatabase : IDisposable
             cursor INTEGER NOT NULL DEFAULT 0,
             last_seen INTEGER NOT NULL DEFAULT 0,
             protocol INTEGER NOT NULL DEFAULT 2
+        );
+        CREATE TABLE IF NOT EXISTS device_categories(
+            device TEXT PRIMARY KEY REFERENCES device(id) ON DELETE CASCADE
         );
         CREATE TABLE IF NOT EXISTS track_unlinked(
             manga_id INTEGER NOT NULL,

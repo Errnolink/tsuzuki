@@ -27,12 +27,12 @@ class MangaDexLoginHelper(
     /**
      *  Login given the generated authorization code
      */
-    suspend fun login(authorizationCode: String): Boolean {
+    suspend fun login(authorizationCode: String, verifier: String): Boolean {
         val loginFormBody = FormBody.Builder()
             .add("client_id", MdConstants.Login.clientId)
             .add("grant_type", MdConstants.Login.authorizationCode)
             .add("code", authorizationCode)
-            .add("code_verifier", MdUtil.getPkceChallengeCode())
+            .add("code_verifier", verifier)
             .add("redirect_uri", MdConstants.Login.redirectUri)
             .build()
 
@@ -48,8 +48,8 @@ class MangaDexLoginHelper(
         return when (error == null) {
             true -> true
             false -> {
-                logcat(LogPriority.ERROR, error) { "Error logging in" }
-                mdList.logout()
+                // A failed browser exchange does not invalidate the existing account.
+                logcat(LogPriority.ERROR) { "Error logging in to MangaDex" }
                 false
             }
         }

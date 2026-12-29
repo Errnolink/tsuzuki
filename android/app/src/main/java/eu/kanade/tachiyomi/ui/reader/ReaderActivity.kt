@@ -55,6 +55,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.core.content.getSystemService
@@ -452,10 +454,14 @@ class ReaderActivity : BaseActivity() {
                     )
                 }
                 dev.errnolink.tsuzuki.ui.reader.ReaderPageMirror(
+                    window = this@ReaderActivity.window,
                     page = readerContainer,
                     glass = glass,
                     active = state.menuVisible && rememberStageAtRest(composeReaderHost?.stage),
-                    pageKey = state.currentPage,
+                    pageKey = firstPage,
+                    ready = firstPageSettled,
+                    stage = composeReaderHost?.stage,
+                    covered = isMenuOpen || state.dialog != null,
                     modifier = Modifier.fillMaxSize(),
                 )
                 ContentOverlay(state = state)
@@ -472,11 +478,15 @@ class ReaderActivity : BaseActivity() {
                         dev.errnolink.tsuzuki.ui.reader.ReaderNotice(
                             notice = notice,
                             glass = glass,
-                            onConsumed = { readerNotices.value = null },
+                            onConsumed = {
+                                readerNotices.value = null
+                                composeReaderHost?.stage?.noticeAt = androidx.compose.ui.geometry.Rect.Zero
+                            },
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility)
-                                .padding(top = 8.dp + 52.dp + 10.dp),
+                                .padding(top = 8.dp + 52.dp + 10.dp)
+                                .onGloballyPositioned { composeReaderHost?.stage?.noticeAt = it.boundsInWindow() },
                         )
 
                         var chapters by remember {
@@ -657,9 +667,7 @@ class ReaderActivity : BaseActivity() {
 
     override fun onPause() {
         if (!isFinishing && readerStage?.isExiting != true) {
-            lifecycleScope.launchNonCancellable {
-                viewModel.flushReaderState(dev.errnolink.tsuzuki.reader.ReaderSyncEvent.Pause)
-            }
+            viewModel.flushReaderState(dev.errnolink.tsuzuki.reader.ReaderSyncEvent.Pause)
         }
 
 
@@ -1144,14 +1152,6 @@ class ReaderActivity : BaseActivity() {
         }
     }
 
-    /**
-     * Moves the viewer to the given page [index]. It does nothing if the viewer is null or the
-     * page is not found.
-     */
-    private fun moveToPageIndex(index: Int) {
-        composeReaderHost?.moveToPageIndex(index)
-    }
-
     /** Jumps the viewer to the given page [index] (scrubber, go-to page, overview). */
     private fun jumpToPageIndex(index: Int) {
         composeReaderHost?.jumpToPageIndex(index)
@@ -1170,12 +1170,7 @@ class ReaderActivity : BaseActivity() {
         loadNextChapter(dev.errnolink.tsuzuki.reader.engine.model.ChapterNavTarget.Resume)
 
     fun loadNextChapter(navTarget: dev.errnolink.tsuzuki.reader.engine.model.ChapterNavTarget) {
-        lifecycleScope.launch {
-            if (viewModel.loadNextChapter(navTarget)) {
-                val targetIndex = viewModel.state.value.currentChapter?.requestedPage ?: 0
-                moveToPageIndex(targetIndex)
-            }
-        }
+        lifecycleScope.launch { viewModel.loadNextChapter(navTarget) }
     }
 
     /**
@@ -1186,12 +1181,7 @@ class ReaderActivity : BaseActivity() {
         loadPreviousChapter(dev.errnolink.tsuzuki.reader.engine.model.ChapterNavTarget.Resume)
 
     fun loadPreviousChapter(navTarget: dev.errnolink.tsuzuki.reader.engine.model.ChapterNavTarget) {
-        lifecycleScope.launch {
-            if (viewModel.loadPreviousChapter(navTarget)) {
-                val targetIndex = viewModel.state.value.currentChapter?.requestedPage ?: 0
-                moveToPageIndex(targetIndex)
-            }
-        }
+        lifecycleScope.launch { viewModel.loadPreviousChapter(navTarget) }
     }
 
     /**

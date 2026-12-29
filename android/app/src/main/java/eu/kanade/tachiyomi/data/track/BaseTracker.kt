@@ -121,7 +121,7 @@ abstract class BaseTracker(
     override suspend fun register(item: Track, mangaId: Long) {
         item.manga_id = mangaId
         try {
-            addTracks.bind(this, item, mangaId)
+            addTracks.bind(this, item, mangaId, userEdit = true)
             // Tsuzuki: linked by hand, so automatic linking may take care of it again
             UnlinkedTrackers().remove(Injekt.get<MangaRepository>().getMangaById(mangaId), id)
         } catch (e: Throwable) {
@@ -190,7 +190,7 @@ abstract class BaseTracker(
         try {
             update(track)
             track.toDomainTrack(idRequired = false)?.let {
-                insertTrack.await(it)
+                insertTrack.await(it, userEdit = it.id > 0)
             }
             // KMK -->
             // Throwable, not Exception: Komga and Suwayomi update through the extension (its client, its headers),

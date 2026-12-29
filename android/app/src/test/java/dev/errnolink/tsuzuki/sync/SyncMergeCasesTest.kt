@@ -8,6 +8,10 @@ import eu.kanade.tachiyomi.data.backup.models.Backup
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupChapter
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
+import eu.kanade.tachiyomi.data.backup.models.BackupPreference
+import eu.kanade.tachiyomi.data.backup.models.BackupSavedSearch
+import eu.kanade.tachiyomi.data.backup.models.BackupSource
+import eu.kanade.tachiyomi.data.backup.models.StringPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.BackupTracking
 import eu.kanade.tachiyomi.data.backup.restore.BackupRestorer
 import eu.kanade.tachiyomi.data.backup.restore.RestoreOptions
@@ -91,6 +95,34 @@ class SyncMergeCasesTest {
             }
         }
         assertEquals("", wrong.joinToString("\n"))
+    }
+
+    @Test
+    fun `an older remote file cannot put WebDAV credentials into the next uploaded file`() {
+        val remote = Backup(backupPreferences = listOf(BackupPreference("connection_webdav_password", StringPreferenceValue("old"))))
+        val merged = FileMerge(SyncedCopies.titlesOf(RuntimeEnvironment.getApplication())).merge(Backup(), remote)
+        assertEquals(emptyList<BackupPreference>(), merged.backupPreferences)
+    }
+
+    @Test
+    fun `a shared source, setting and search survive repeated file merges`() {
+        val phone = Backup(
+            backupSources = listOf(BackupSource(name = "Site", sourceId = 7)),
+            backupPreferences = listOf(BackupPreference("reader_theme", StringPreferenceValue("dark"))),
+            backupSavedSearches = listOf(BackupSavedSearch("Daily", "new", source = 7)),
+        )
+        val remote = phone.copy(
+            backupPreferences = listOf(BackupPreference("reader_theme", StringPreferenceValue("light"))),
+            backupSavedSearches = listOf(BackupSavedSearch("Daily", "old", source = 7)),
+        )
+        val service = FileMerge(SyncedCopies.titlesOf(RuntimeEnvironment.getApplication()))
+        var remoteFile = remote
+        repeat(2) {
+            remoteFile = service.merge(phone, remoteFile)
+            assertEquals(phone.backupSources, remoteFile.backupSources)
+            assertEquals(phone.backupPreferences, remoteFile.backupPreferences)
+            assertEquals(phone.backupSavedSearches, remoteFile.backupSavedSearches)
+        }
     }
 
     private class FileMerge(override val lastSynced: SyncedCopies) : SyncService(mockk(relaxed = true), Json, mockk(relaxed = true)) {
@@ -286,6 +318,6 @@ class SyncMergeCasesTest {
     )
 
     private companion object {
-        const val SHARED_FILE = "cb67e923d99db9e51fa64bb31ac6291b8533507816beac643584f6d0d3984553"
+        const val SHARED_FILE = "346c08ffc5cf91ecb49159476ca38bac095c98c71a86515124869ed1cbe4298b"
     }
 }

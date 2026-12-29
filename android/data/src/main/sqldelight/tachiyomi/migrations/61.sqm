@@ -1,0 +1,14 @@
+CREATE TRIGGER delete_manga_category_update_version AFTER DELETE ON mangas_categories
+WHEN EXISTS (SELECT 1 FROM categories WHERE _id = old.category_id)
+BEGIN
+    UPDATE mangas
+    SET version = version + 1
+    WHERE _id = old.manga_id AND (SELECT is_syncing FROM mangas WHERE _id = old.manga_id) = 0;
+END;
+
+CREATE TRIGGER delete_manga_sync_update_version AFTER DELETE ON manga_sync
+BEGIN
+    UPDATE mangas
+    SET version = version + 1
+    WHERE _id = old.manga_id AND (SELECT is_syncing FROM mangas WHERE _id = old.manga_id) = 0;
+END;

@@ -39,14 +39,15 @@ final class Extensions {
     private final Map<Long, CatalogueSource> sources = new ConcurrentHashMap<>();
     private final Map<Long, Gate> gates = new ConcurrentHashMap<>();
 
-    Extensions(String root) {
+    Extensions(String root) throws java.io.IOException {
         jars = Paths.get(root, "jars-" + DexConverter.VERSION);
+        ConvertedJars.hold(jars);
     }
 
     Object call(String op, JSONObject args) throws Exception {
         return switch (op) {
             case "ping" -> "pong";
-            case "load" -> load(Paths.get(args.getString("apk")));
+            case "load" -> load(Paths.get(args.getString("apk")), args.getString("pkg"));
             case "popular" -> page(args, (s, p, c) -> s.getPopularManga(p, c));
             case "latest" -> page(args, (s, p, c) -> s.getLatestUpdates(p, c));
             case "search" -> page(args, (s, p, c) -> {
@@ -64,13 +65,15 @@ final class Extensions {
         };
     }
 
-    private JSONObject load(Path apk) throws Exception {
-        Files.createDirectories(jars);
+    private JSONObject load(Path apk, String expectedPackage) throws Exception {
         var info = PackageTools.INSTANCE.getPackageInfo(apk);
-        Path jar = jars.resolve(info.packageName + "-" + info.versionCode + ".jar");
-        if (!Files.exists(jar)) {
-            DexConverter.convert(apk, jar);
+        if (expectedPackage == null || !expectedPackage.equals(info.packageName)) {
+            throw new IllegalArgumentException("The extension package does not match the store listing.");
         }
+        Files.createDirectories(jars);
+        Path jar = Files.createTempFile(jars, "extension-", ".jar");
+        jar.toFile().deleteOnExit();
+        DexConverter.convert(apk, jar);
         var meta = info.applicationInfo.metaData;
         String className = meta.getString("tachiyomi.extension.class");
         String full = className.startsWith(".") ? info.packageName + className : className;
@@ -102,7 +105,6 @@ final class Extensions {
             .fluentPut("pkg", info.packageName)
             .fluentPut("versionName", info.versionName)
             .fluentPut("versionCode", info.versionCode)
-            .fluentPut("signature", PackageTools.INSTANCE.getSignatureHash(info))
             .fluentPut("sources", list);
     }
 
@@ -150,14 +152,10 @@ final class Extensions {
         List<? extends Page> pages = gated(source, () -> run((scope, c) -> source.getPageList(chapter, c)));
         JSONArray list = new JSONArray();
         for (Page page : pages) {
-            String image = page.getImageUrl();
-            if ((image == null || image.isEmpty()) && source instanceof HttpSource http) {
-                image = gated(source, () -> (String) run((scope, c) -> http.getImageUrl(page, c)));
-            }
             list.add(new JSONObject()
                 .fluentPut("index", page.getIndex())
                 .fluentPut("url", page.getUrl())
-                .fluentPut("imageUrl", image));
+                .fluentPut("imageUrl", page.getImageUrl()));
         }
         return list;
     }
@@ -168,6 +166,9 @@ final class Extensions {
             throw new UnsupportedOperationException("Source has no HTTP image loader");
         }
         Page page = new Page(args.getIntValue("index"), args.getString("pageUrl") == null ? "" : args.getString("pageUrl"), args.getString("url"), null);
+        if (page.getImageUrl() == null || page.getImageUrl().isEmpty()) {
+            page.setImageUrl(gated(source, () -> (String) run((scope, c) -> http.getImageUrl(page, c))));
+        }
         Path out = Paths.get(args.getString("out"));
         Path temp = out.resolveSibling(out.getFileName() + ".host");
         long bytes;

@@ -2,6 +2,7 @@
 package dev.errnolink.tsuzuki.ui.reader.viewer
 
 import androidx.compose.foundation.pager.PagerState
+import androidx.compose.runtime.saveable.SaverScope
 import androidx.compose.ui.graphics.Color
 import tachiyomi.domain.chapter.model.Chapter
 import dev.errnolink.tsuzuki.reader.engine.model.ChapterTransition
@@ -10,6 +11,9 @@ import dev.errnolink.tsuzuki.reader.engine.model.ReaderNavCommand
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderPage
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderPageSplit
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderUiItem
+import dev.errnolink.tsuzuki.reader.engine.model.ViewerChapters
+import dev.errnolink.tsuzuki.reader.engine.viewer.pager.ReaderPagerController
+import dev.errnolink.tsuzuki.ui.reader.composeReaderItemsUnchanged
 import dev.errnolink.tsuzuki.reader.engine.viewer.pager.PagerPanDelegate
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -42,6 +46,150 @@ class ComposePagerViewerResolutionTest {
             }
         readerChapter.state = ReaderChapter.State.Loaded(pages)
         return readerChapter
+    }
+
+    @Test
+    fun `changing spreads and going back one page never selects the chapter end`() {
+        for (rtl in listOf(false, true)) {
+            val chapter = createChapter(3, 12)
+            val chapters = ViewerChapters(chapter, null, createChapter(4))
+            val pager = ReaderPagerController()
+            val config = PagerViewerConfigUiModel(activeChapterId = 3, isRtl = rtl)
+            fun build(double: Boolean, shift: Boolean = false) =
+                pager.buildItems(chapters, true, double, false, shift, rtl)
+            val singles = build(false)
+            val start = pager.findPageIndex(singles, chapter.pages!![6])
+            val anchor = PagerLayoutSyncAnchor(singles, 3, start)
+            anchor.select(start)
+            fun rebuild(next: List<ReaderUiItem>) {
+                val shown = next[anchor.replace(next, config, null)] as ReaderUiItem.Page
+                assertTrue(shown.page.number == 7 || shown.extraPage?.number == 7)
+                anchor.select(anchor.index)
+            }
+            rebuild(build(true))
+            rebuild(build(true, shift = true))
+            rebuild(build(false))
+            val previous = anchor.index + if (rtl) 1 else -1
+            anchor.select(previous)
+            val shown = anchor.items[previous] as ReaderUiItem.Page
+            assertEquals(6, shown.page.number)
+            assertNull(shown.extraPage)
+        }
+    }
+
+    @Test
+    fun `an odd chapter can shift without changing spread count and return to the same page`() {
+        val chapter = createChapter(3, 11)
+        val chapters = ViewerChapters(chapter, null, null)
+        val pager = ReaderPagerController()
+        val config = PagerViewerConfigUiModel(activeChapterId = 3)
+        val pairs = pager.buildItems(chapters, true, true, false, false, false)
+        val anchor = PagerLayoutSyncAnchor(pairs, 3, pager.findPageIndex(pairs, chapter.pages!![6]))
+        val shifted = pager.buildItems(chapters, true, true, false, true, false)
+        assertFalse(composeReaderItemsUnchanged(pairs, shifted))
+        val spread = shifted[anchor.replace(shifted, config, null)] as ReaderUiItem.Page
+        assertEquals(6, spread.page.number)
+        assertEquals(7, spread.extraPage?.number)
+        val singles = pager.buildItems(chapters, true, false, false, false, false)
+        assertEquals(7, (singles[anchor.replace(singles, config, null)] as ReaderUiItem.Page).page.number)
+    }
+
+    @Test
+    fun `an RTL split keeps the page and a removed transition stays on the current chapter side`() {
+        val chapter = createChapter(3, 12)
+        val next = createChapter(4)
+        val chapters = ViewerChapters(chapter, null, next)
+        val pager = ReaderPagerController()
+        val config = PagerViewerConfigUiModel(activeChapterId = 3, isRtl = true)
+        fun build(split: Boolean, card: Boolean) = pager.buildItems(chapters, card, false, split, false, true)
+        val wide = chapter.pages!![6].apply { fullPage = true }
+        val pages = build(false, true)
+        val anchor = PagerLayoutSyncAnchor(pages, 3, pager.findPageIndex(pages, wide))
+        val halves = build(true, true)
+        val first = halves[anchor.replace(halves, config, null)] as ReaderUiItem.Page
+        assertEquals(7, first.page.number)
+        assertEquals(true, first.page.firstHalf)
+        anchor.select(anchor.index)
+        anchor.select(anchor.index - 1)
+        val whole = build(false, true)
+        assertEquals(7, (whole[anchor.replace(whole, config, null)] as ReaderUiItem.Page).page.number)
+        val card = whole.indexOfFirst { it is ReaderUiItem.Transition && it.transition is ChapterTransition.Next }
+        anchor.select(card)
+        val paired = pager.buildItems(chapters, true, true, false, false, true)
+        val kept = paired[anchor.replace(paired, config, null)] as ReaderUiItem.Transition
+        assertTrue(kept.transition is ChapterTransition.Next)
+        anchor.select(anchor.index)
+        val seamless = build(false, false)
+        val edge = seamless[anchor.replace(seamless, config, null)] as ReaderUiItem.Page
+        assertEquals(3L, edge.chapterId)
+        assertEquals(12, edge.page.number)
+        anchor.select(anchor.index)
+    }
+
+    @Test
+    fun `pages paired during a turn keep the page the turn goes to`() {
+        val chapter = createChapter(3, 12)
+        val chapters = ViewerChapters(chapter, null, null)
+        val pager = ReaderPagerController()
+        val config = PagerViewerConfigUiModel(activeChapterId = 3)
+        fun build(double: Boolean) = pager.buildItems(chapters, true, double, false, false, false)
+        val singles = build(false)
+        val pairs = build(true)
+        val start = pager.findPageIndex(singles, chapter.pages!![3])
+        val goal = pager.findPageIndex(singles, chapter.pages!![8])
+        val anchor = PagerLayoutSyncAnchor(singles, 3, start)
+        val target = anchor.replace(pairs, config, null, movingTo = goal)
+        assertEquals(pager.findPageIndex(pairs, chapter.pages!![8]), target)
+        anchor.select(target)
+        val back = singles[anchor.replace(singles, config, null)] as ReaderUiItem.Page
+        assertEquals(9, back.page.number)
+    }
+
+    @Test
+    fun `turning to a final spread and back restores its selected page`() {
+        val chapter = createChapter(3, 12)
+        val chapters = ViewerChapters(chapter, null, null)
+        val pager = ReaderPagerController()
+        fun build(double: Boolean) = pager.buildItems(chapters, true, double, false, false, false)
+        val singles = build(false)
+        val selected = pager.findPageIndex(singles, chapter.pages!![10])
+        val place = PagerLayoutSyncAnchor(singles, 3, selected)
+        val scope = SaverScope { true }
+        val saved = with(PagerLayoutSyncAnchor.saver(singles, 3)) { scope.save(place)!! }
+        val pairs = build(true)
+        val turned = PagerLayoutSyncAnchor.saver(pairs, 3).restore(saved)!!
+        val shown = pairs[turned.index] as ReaderUiItem.Page
+        assertEquals(11, shown.page.number)
+        assertEquals(12, shown.extraPage?.number)
+        turned.select(turned.index)
+        val again = with(PagerLayoutSyncAnchor.saver(pairs, 3)) { scope.save(turned)!! }
+        val upright = PagerLayoutSyncAnchor.saver(singles, 3).restore(again)!!
+        assertEquals(11, (singles[upright.index] as ReaderUiItem.Page).page.number)
+        upright.select(upright.index)
+    }
+
+    @Test
+    fun `a loading neighbour cannot displace the page but its pending jump still wins when ready`() {
+        val chapter = createChapter(3, 12)
+        val next = createChapter(4)
+        val ready = next.state
+        next.state = ReaderChapter.State.Loading
+        val chapters = ViewerChapters(chapter, null, next)
+        val pager = ReaderPagerController()
+        fun build(double: Boolean) = pager.buildItems(chapters, false, double, false, false, true)
+        val singles = build(false)
+        val config = PagerViewerConfigUiModel(activeChapterId = 3, isRtl = true)
+        val anchor = PagerLayoutSyncAnchor(singles, 3, pager.findPageIndex(singles, chapter.pages!![7]))
+        val pairs = build(true)
+        val shown = pairs[anchor.replace(pairs, config, resolveItemIndexForPage(pairs, 4, 0))] as ReaderUiItem.Page
+        assertEquals(8, shown.extraPage?.number)
+        anchor.select(anchor.index)
+        next.state = ready
+        val joined = build(true)
+        val arrival = joined[anchor.replace(joined, config, resolveItemIndexForPage(joined, 4, 0))] as ReaderUiItem.Page
+        assertEquals(4L, arrival.chapterId)
+        assertEquals(1, arrival.page.number)
+        anchor.select(anchor.index)
     }
 
     @Test

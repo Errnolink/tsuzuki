@@ -104,10 +104,23 @@ internal static class SyncRows
     private static T Parse<T>(byte[] payload) where T : IMessage<T>, new() =>
         new MessageParser<T>(() => new T()).ParseFrom(payload);
 
-    public static List<SyncItem> Split(BackupMessage backup, ReadOnlyMemory<byte>? raw = null)
+    public static List<SyncItem> Split(BackupMessage backup, ReadOnlyMemory<byte>? raw = null, Microsoft.Data.Sqlite.SqliteConnection? db = null)
     {
         var items = new List<SyncItem>();
         var orderToKey = new Dictionary<long, string>();
+        HashSet<(long, string)>? exactKeys = null;
+
+        string Address(long source, string url, bool removed = false)
+        {
+            var canonical = Sources.MangaDex.MangaDexLinkStore.CanonicalUrl(source, url);
+            if (canonical == url) return url;
+            exactKeys ??= backup.BackupManga.Select(m => (m.Source, m.Url)).ToHashSet();
+            if (exactKeys.Contains((source, canonical))) return url;
+            bool Stored(string address) => db?.Scalar<long?>("SELECT id FROM manga WHERE source = $s AND url = $u",
+                ("$s", source), ("$u", address)) is not null;
+            // A delta removing the old copy can omit the plain title the reader kept.
+            return Stored(url) || (removed && Stored(canonical)) ? url : canonical;
+        }
         foreach (var category in backup.BackupCategories)
         {
             var key = CategoryKey(category);
@@ -126,7 +139,13 @@ internal static class SyncRows
         foreach (var manga in backup.BackupManga)
         {
             if (manga.Url.Length == 0) continue;
-            var key = MangaKey(manga.Source, manga.Url);
+            var stripped = StripManga(manga);
+            stripped.Url = Address(manga.Source, manga.Url, removed: manga.HasFavorite && !manga.Favorite);
+            foreach (var reference in stripped.MergedMangaReferences)
+            {
+                reference.MangaUrl = Address(reference.MangaSourceId, reference.MangaUrl);
+            }
+            var key = MangaKey(manga.Source, stripped.Url);
             var refs = new List<string>();
             foreach (var order in manga.Categories)
             {
@@ -139,7 +158,7 @@ internal static class SyncRows
                 Version = manga.Version,
                 ModifiedAt = manga.LastModifiedAt,
                 Refs = refs,
-                Payload = Marshal(StripManga(manga)),
+                Payload = Marshal(stripped),
             });
 
             foreach (var chapter in manga.Chapters)

@@ -71,8 +71,8 @@ class DownloadCacheSharedNameTest {
         return folder
     }
 
-    private fun cache(): DownloadCache {
-        val root = folder("/d", folder("/d/Site (EN)", folder("/d/Site (EN)/Title", folder("/d/Site (EN)/Title/Chapter 1"))))
+    private fun cache(root: UniFile = folder("/d", folder("/d/Site (EN)", folder("/d/Site (EN)/Title", folder("/d/Site (EN)/Title/Chapter 1"))))): DownloadCache {
+        every { root.exists() } returns true
         val installed = mockk<HttpSource> { every { id } returns INSTALLED }
         val provider = mockk<DownloadProvider> {
             every { getSourceDirName(any<Source>()) } returns "Site (EN)"
@@ -114,6 +114,19 @@ class DownloadCacheSharedNameTest {
         assertEquals(setOf(1L), cache.downloaded(INSTALLED))
         assertEquals(setOf(1L), cache.downloaded(REMOVED))
         assertEquals(1, cache.getTotalDownloadCount())
+    }
+
+    @Test
+    fun `reopening with a different empty download folder never reports the previous files`() {
+        val first = cache()
+        wait("initial folder read") { first.downloaded(INSTALLED).isNotEmpty() }
+        val index = File(cacheDir, "dl_index_cache_v3")
+        wait("old index persisted") { index.length() > 0 }
+        val root = folder("/new")
+        val reopened = cache(root)
+        io.mockk.verify(timeout = 3000, atLeast = 1) { UniFile.fromUri(any(), any()) }
+        wait("stored index inspected") { !index.exists() || reopened.getTotalDownloadCount() != 0 }
+        assertEquals(0, reopened.getTotalDownloadCount())
     }
 
     @Test

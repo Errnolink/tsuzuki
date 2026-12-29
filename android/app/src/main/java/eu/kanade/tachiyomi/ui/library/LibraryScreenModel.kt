@@ -243,7 +243,7 @@ class LibraryScreenModel(
         // instead of re-querying and re-mapping the whole library from scratch.
         val libraryDataFlow = combine(
             combine(
-                state.map { it.searchQuery }.distinctUntilChanged().debounce(SEARCH_DEBOUNCE_MILLIS),
+                state.map { it.searchQuery }.distinctUntilChanged().debounce { if (it == null) 0L else SEARCH_DEBOUNCE_MILLIS },
                 getCategories.subscribe(),
                 getFavoritesFlow(),
                 ::Triple,
@@ -394,6 +394,7 @@ class LibraryScreenModel(
                 .flowOn(Dispatchers.Default)
                 .collectLatest {
                     dev.errnolink.tsuzuki.perf.PerfTimelineTracer.markStage("Library grid ready", "groups=${it.size}")
+                    dev.errnolink.tsuzuki.system.StartupRelease.libraryShown()
                     mutableState.update { state ->
                         state.copy(
                             isLoading = false,
@@ -930,10 +931,11 @@ class LibraryScreenModel(
             getLibraryManga.subscribe(),
             getLibraryItemPreferencesFlow(),
             downloadCache.changes,
-        ) { libraryManga, preferences, _ -> libraryManga to preferences }
+            sourceManager.isInitialized,
+        ) { libraryManga, preferences, _, sourcesReady -> Triple(libraryManga, preferences, sourcesReady) }
             .onStart { dev.errnolink.tsuzuki.perf.PerfTimelineTracer.markStage("Library favorites flow start") }
             .conflate()
-            .map { (libraryManga, preferences) ->
+            .map { (libraryManga, preferences, sourcesReady) ->
             val needsDownloads = preferences.downloadBadge || preferences.globalFilterDownloaded ||
                 preferences.filterDownloaded != TriState.DISABLED
             val convertedOriginsByManga = if (isMergeUseEnabled()) {
@@ -956,7 +958,7 @@ class LibraryScreenModel(
             }
             val prev = previousFavorites
             val items = libraryManga.mapIndexed { index, manga ->
-                val source = sourceManager.getOrStub(manga.manga.source)
+                val source = if (sourcesReady) sourceManager.getOrStub(manga.manga.source) else null
                 val origins = convertedOriginsByManga[manga.id]
                 val isConvertedMerged = !origins.isNullOrEmpty()
                 val downloadCount = when {
@@ -979,20 +981,22 @@ class LibraryScreenModel(
                         false
                     },
                     sourceLanguage = if (preferences.languageBadge) {
-                        source.lang
+                        source?.lang.orEmpty()
                     } else {
                         ""
                     },
                     // KMK -->
                     useLangIcon = preferences.useLangIcon,
                     source = if (preferences.sourceBadge) {
-                        DomainSource(
-                            source.id,
-                            source.lang,
-                            source.name,
-                            supportsLatest = false,
-                            isStub = source is StubSource,
-                        )
+                        source?.let {
+                            DomainSource(
+                                it.id,
+                                it.lang,
+                                it.name,
+                                supportsLatest = false,
+                                isStub = it is StubSource,
+                            )
+                        }
                     } else {
                         null
                     },

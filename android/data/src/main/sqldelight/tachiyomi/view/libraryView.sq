@@ -1,14 +1,20 @@
 -- NOTE: must update MERGED_SOURCE_ID (6969) here
 library:
 WITH RECURSIVE
+excluded_titles(manga_id) AS (
+    SELECT M._id
+    FROM (SELECT 1 FROM excluded_scanlators LIMIT 1) CROSS JOIN mangas M
+    WHERE M.favorite = 1
+    AND EXISTS (SELECT 1 FROM excluded_scanlators ES WHERE ES.manga_id = M._id)
+),
 combinations(manga_id, scanlator) AS (
-    SELECT DISTINCT ES.manga_id, C.scanlator
-    FROM excluded_scanlators ES CROSS JOIN chapters C
+    SELECT ES.manga_id, C.scanlator
+    FROM excluded_titles ES CROSS JOIN chapters C
     ON C.manga_id = ES.manga_id
     WHERE C.scanlator IS NOT NULL AND C.scanlator != ''
     UNION
-    SELECT DISTINCT M.merge_id AS manga_id, C.scanlator
-    FROM excluded_scanlators ES CROSS JOIN merged M
+    SELECT M.merge_id AS manga_id, C.scanlator
+    FROM excluded_titles ES CROSS JOIN merged M
     ON M.merge_id = ES.manga_id
     CROSS JOIN chapters C
     ON C.manga_id = M.manga_id
@@ -44,7 +50,7 @@ SELECT
     coalesce(C.lastRead, 0) AS lastRead,
     coalesce(C.bookmarkCount, 0) AS bookmarkCount,
     coalesce(C.bookmarkReadCount, 0) AS bookmarkedReadCount,
-    coalesce(MC.categories, '0') AS categories,
+    coalesce((SELECT group_concat(category_id) FROM mangas_categories WHERE manga_id = M._id), '0') AS categories,
     coalesce(C.missingCount, 0) AS missingCount,
     coalesce(C.unavailableCount, 0) AS unavailableCount
 FROM mangas M
@@ -73,12 +79,6 @@ LEFT JOIN (
     GROUP BY chapters.manga_id
 ) AS C
 ON M._id = C.manga_id
-LEFT JOIN (
-    SELECT manga_id, group_concat(category_id) AS categories
-    FROM mangas_categories
-    GROUP BY manga_id
-) AS MC
-ON MC.manga_id = M._id
 WHERE M.favorite = 1 AND M.source <> 6969
 UNION ALL
 SELECT
@@ -90,7 +90,7 @@ SELECT
     coalesce(C.lastRead, 0) AS lastRead,
     coalesce(C.bookmarkCount, 0) AS bookmarkCount,
     coalesce(C.bookmarkReadCount, 0) AS bookmarkedReadCount,
-    coalesce(MC.categories, '0') AS categories,
+    coalesce((SELECT group_concat(category_id) FROM mangas_categories WHERE manga_id = M._id), '0') AS categories,
     coalesce(C.missingCount, 0) AS missingCount,
     coalesce(C.unavailableCount, 0) AS unavailableCount
 FROM mangas M
@@ -121,12 +121,6 @@ LEFT JOIN (
     GROUP BY ME.merge_id
 ) AS C
 ON M._id = C.manga_id
-LEFT JOIN (
-    SELECT manga_id, group_concat(category_id) AS categories
-    FROM mangas_categories
-    GROUP BY manga_id
-) AS MC
-ON MC.manga_id = M._id
 WHERE M.favorite = 1 AND M.source = 6969;
 
 readMangaNonLibrary:

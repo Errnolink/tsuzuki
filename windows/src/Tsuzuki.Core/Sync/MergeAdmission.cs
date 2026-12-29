@@ -20,7 +20,7 @@ internal sealed record Admission(List<SyncItem> Items, List<SyncItem> Writes, bo
 /// </summary>
 internal static class MergeAdmission
 {
-    public static Admission Run(SqliteConnection db, ItemStore store, List<SyncItem> items, string device, bool native, HeldTitles held)
+    public static Admission Run(SqliteConnection db, ItemStore store, List<SyncItem> items, string device, bool native, bool full, HeldTitles held)
     {
         var orders = MergeForms.CategoryOrders(db, store);
         var writes = new List<SyncItem>();
@@ -133,10 +133,10 @@ internal static class MergeAdmission
             }
             if (title is null)
             {
-                // Not whole here: held until a full names the group.
+                // Not whole here: held until a full names the group. A full that does not name it has no more to give.
                 MergeState.Stage(db, device, MergeForms.Key(OriginKey.Of(parent)), "Manga", item.Key, item.Payload, "legacy");
                 foreach (var (_, member) in members) MergeState.Stage(db, device, MergeForms.Key(OriginKey.Of(parent)), "Manga", member.Key, member.Payload, "legacy");
-                fullRequested = true;
+                fullRequested |= !full;
                 continue;
             }
             fullRequested |= Decide(title, 0, Known(title), RefsOf(item), members);

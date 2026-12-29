@@ -5,12 +5,11 @@ import eu.kanade.domain.extension.interactor.RefreshExtensionStores
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.model.Extension
-import eu.kanade.tachiyomi.extension.model.LoadResult
 import eu.kanade.tachiyomi.extension.model.findAvailable
 import eu.kanade.tachiyomi.extension.model.isOutdatedComparedTo
-import eu.kanade.tachiyomi.extension.util.ExtensionLoader
 import exh.source.BlacklistedSources
 import exh.source.ExhPreferences
+import kotlinx.coroutines.flow.first
 import mihon.domain.extension.repository.ExtensionStoreRepository
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
@@ -37,7 +36,12 @@ internal class ExtensionApi {
         preferenceStore.getLong(Preference.appStateKey("last_ext_check"), 0)
     }
 
-    suspend fun findExtensions(onNoAnswer: (Throwable) -> Unit = {}): List<Extension.Available> {
+    suspend fun enabledStores(): List<mihon.domain.extension.model.ExtensionStore> {
+        val disabled = sourcePreferences.disabledRepos().get()
+        return repository.getAll().filter { it.isTrustedForExtensions && it.indexUrl !in disabled }
+    }
+
+    suspend fun findExtensions(onFailure: (Throwable) -> Unit = {}): List<Extension.Available> {
         // KMK -->
         val disabledRepos = sourcePreferences.disabledRepos().get()
         // KMK <--
@@ -45,7 +49,7 @@ internal class ExtensionApi {
             repository.fetchExtensions(
                 // KMK -->
                 disabledRepos,
-                onNoAnswer,
+                onFailure,
                 // KMK <--
             )
         }
@@ -75,9 +79,10 @@ internal class ExtensionApi {
         val integrated = Injekt.get<ExhPreferences>().isHentaiEnabled().get()
         // SY <--
 
-        val installedExtensions = ExtensionLoader.loadExtensions(context)
-            .filterIsInstance<LoadResult.Success>()
-            .map { it.extension }
+        val installedExtensions = withIOContext {
+            extensionManager.isInitialized.first { it }
+            extensionManager.loadedExtensions()
+        }
             // SY -->
             .filterNot { BlacklistedSources.isBlacklisted(it, blacklistEnabled, integrated) }
         // SY <--

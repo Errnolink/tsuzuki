@@ -64,6 +64,7 @@ import exh.source.isEhBasedManga
 import exh.util.defaultReaderType
 import exh.util.mangaType
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -190,6 +191,7 @@ class ReaderViewModel @JvmOverloads constructor(
 
     // KMK -->
     private var progressWriteJob: Job? = null
+    private var exiting = false
     private var pageSyncDebounce: Job? = null
     private var lastSyncSignalledChapterUrl: String? = null
     private var lastLifecycleSyncAt = 0L
@@ -271,6 +273,10 @@ class ReaderViewModel @JvmOverloads constructor(
      * The time the chapter was started reading
      */
     private var chapterReadStartTime: Long? = null
+    private var readingChapterId: Long? = null
+
+    /** Whether the running interval began in private: nothing of it is ever written, however private mode ends. */
+    private var intervalPrivate = false
 
     private var chapterToDownload: Download? = null
 
@@ -434,7 +440,8 @@ class ReaderViewModel @JvmOverloads constructor(
             .map(::ReaderChapter)
     }
 
-    val incognitoMode: Boolean by lazy { getIncognitoState.await(manga?.source) }
+    val incognitoMode: Boolean
+        get() = getIncognitoState.await(manga?.source)
     private val downloadAheadAmount = downloadPreferences.autoDownloadWhileReading().get()
 
     init {
@@ -473,12 +480,10 @@ class ReaderViewModel @JvmOverloads constructor(
      * trigger deletion of the downloaded chapters.
      */
     fun onActivityFinish() {
+        if (exiting) return
+        exiting = true
+        flushReaderState(ReaderSyncEvent.Exit)
         deletePendingChapters()
-        // KMK -->
-        viewModelScope.launchNonCancellable {
-            flushReaderState(ReaderSyncEvent.Exit)
-        }
-        // KMK <--
     }
 
     /**
@@ -756,6 +761,10 @@ class ReaderViewModel @JvmOverloads constructor(
         )
 
         withUIContext {
+            if (left != null && left !== chapter && !alreadyOnScreen) {
+                endReadingInterval()
+                restartReadTimer()
+            }
             chapterId = chapter.chapter.id!!
             position.save(chapterId, chapter.requestedPage)
             mutableState.update {
@@ -766,6 +775,7 @@ class ReaderViewModel @JvmOverloads constructor(
                 chapterToDownload = cancelQueuedDownloads(newChapters.currChapter)
                 it.copy(
                     viewerChapters = newChapters,
+                    openedByHand = chapterId.takeUnless { alreadyOnScreen },
                     bookmarked = newChapters.currChapter.chapter.bookmark,
                     initialLoadError = null,
                 )
@@ -783,9 +793,6 @@ class ReaderViewModel @JvmOverloads constructor(
 
         viewModelScope.launchIO {
             logcat { "Loading ${chapter.chapter.url}" }
-
-            updateHistory()
-            restartReadTimer()
 
             try {
                 loadChapter(loader, chapter, alreadyOnScreen = true)
@@ -914,24 +921,31 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     fun onPageSelected(page: ReaderPage, currentPageText: String /* SY --> */, hasExtraPage: Boolean /* SY <-- */) {
         // InsertPage doesn't change page progress
-        if (page is InsertPage) {
-            return
-        }
-
-        // SY -->
-        mutableState.update { it.copy(currentPageText = currentPageText) }
-        // SY <--
+        if (exiting || page is InsertPage) return
 
         val selectedChapter = page.chapter
         (selectedChapter.pageLoader as? HttpPageLoader)?.previewPages?.value = null
         val pages = selectedChapter.pages ?: return
-        selectedChapter.requestedPage = page.index
-        position.save(selectedChapter.chapter.id!!, page.index)
-        // Save last page read and mark as read if needed
-        // KMK -->
-        progressWriteJob = viewModelScope.launchNonCancellable {
-            // KMK <--
-            updateChapterProgress(selectedChapter, page/* SY --> */, hasExtraPage/* SY <-- */)
+        val selectedId = selectedChapter.chapter.id!!
+        val pageIndex = page.index
+        val totalPages = pages.size
+        selectedChapter.requestedPage = pageIndex
+        position.save(selectedId, pageIndex)
+        mutableState.update { it.copy(currentPage = pageIndex + 1, currentPageText = currentPageText) }
+        val private = incognitoMode
+        if (private != intervalPrivate || (readingChapterId != null && readingChapterId != selectedId)) {
+            endReadingInterval()
+            restartReadTimer()
+        }
+        val arrived = page.status !is Page.State.Error && readingChapterId != selectedId
+        if (arrived && !private) readingChapterId = selectedId
+        enqueueWrite {
+            if (private || page.status is Page.State.Error) return@enqueueWrite
+            if (arrived) {
+                refreshIfMoved()
+                upsertHistory.await(HistoryUpdate(selectedId, Date(), 0L))
+            }
+            updateChapterProgress(selectedChapter, pageIndex, totalPages, hasExtraPage)
         }
 
         if (selectedChapter != getCurrentChapter() && loadingChapterId != selectedChapter.chapter.id) {
@@ -1036,7 +1050,7 @@ class ReaderViewModel @JvmOverloads constructor(
      *
      * @param currentChapter current chapter, which is going to be marked as read.
      */
-    private fun deleteChapterIfNeeded(currentChapter: ReaderChapter) {
+    private suspend fun deleteChapterIfNeeded(currentChapter: ReaderChapter) {
         val removeAfterReadSlots = downloadPreferences.removeAfterReadSlots().get()
         if (removeAfterReadSlots == -1) return
 
@@ -1062,7 +1076,7 @@ class ReaderViewModel @JvmOverloads constructor(
      * For the case where `skipDupe` = false, chapters at should be deleted normally by [deleteChapterIfNeeded]
      * based on the `removeAfterReadSlots` offset while the user is reading sequentially.
      */
-    private fun deleteDupChapterIfNeeded(chapterToDelete: ReaderChapter) {
+    private suspend fun deleteDupChapterIfNeeded(chapterToDelete: ReaderChapter) {
         val removeAfterReadSlots = downloadPreferences.removeAfterReadSlots().get()
         if (removeAfterReadSlots != 0) return
         enqueueDeleteReadChapters(chapterToDelete)
@@ -1075,54 +1089,29 @@ class ReaderViewModel @JvmOverloads constructor(
      */
     private suspend fun updateChapterProgress(
         readerChapter: ReaderChapter,
-        page: Page,
-        // SY -->
+        pageIndex: Int,
+        totalPages: Int,
         hasExtraPage: Boolean,
-        // SY <--
     ) {
-        val pageIndex = page.index
-
-        mutableState.update {
-            it.copy(currentPage = pageIndex + 1)
+        val chapter = readerChapter.chapter
+        val id = chapter.id!!
+        chapter.last_page_read = pageIndex
+        val completed = pageIndex == totalPages - 1 || (hasExtraPage && pageIndex == totalPages - 2)
+        if (completed) {
+            refreshIfMoved()
+            updateChapterProgressOnComplete(readerChapter)
         }
 
-        if (!incognitoMode && page.status !is Page.State.Error) {
-            refreshIfMoved()
-            readerChapter.chapter.last_page_read = pageIndex
+        updateChapter.await(ChapterUpdate(id = id, read = chapter.read, lastPageRead = pageIndex.toLong()))
+        pageTotals.record(id, totalPages)
 
-            val completed = readerChapter.pages?.lastIndex == pageIndex ||
-                // SY -->
-                (hasExtraPage && readerChapter.pages?.lastIndex?.minus(1) == page.index)
-                // SY <--
-            if (completed) {
-                updateChapterProgressOnComplete(readerChapter)
-            }
-
-            updateChapter.await(
-                ChapterUpdate(
-                    id = readerChapter.chapter.id!!,
-                    read = readerChapter.chapter.read,
-                    lastPageRead = readerChapter.chapter.last_page_read.toLong(),
-                ),
-            )
-
-            val chapterId = readerChapter.chapter.id
-            val totalPages = readerChapter.pages?.size
-            if (chapterId != null && totalPages != null && totalPages > 0) {
-                pageTotals.record(chapterId, totalPages)
-            }
-
-            // SY -->
-            // KMK: signal sync only after the final chapter state is persisted
-            val syncTriggerOpt = syncPreferences.getSyncTriggerOptions()
-            val chapterChanged = lastSyncSignalledChapterUrl != readerChapter.chapter.url
-            lastSyncSignalledChapterUrl = readerChapter.chapter.url
-            when {
-                chapterChanged && syncTriggerOpt.syncOnChapterOpen -> requestSyncNow()
-                completed && syncTriggerOpt.syncOnChapterRead -> requestSyncNow()
-                else -> schedulePageSync()
-            }
-            // KMK <--
+        val syncTriggerOpt = syncPreferences.getSyncTriggerOptions()
+        val chapterChanged = lastSyncSignalledChapterUrl != chapter.url
+        lastSyncSignalledChapterUrl = chapter.url
+        when {
+            chapterChanged && syncTriggerOpt.syncOnChapterOpen -> requestSyncNow()
+            completed && syncTriggerOpt.syncOnChapterRead -> requestSyncNow()
+            else -> schedulePageSync()
         }
     }
 
@@ -1131,11 +1120,11 @@ class ReaderViewModel @JvmOverloads constructor(
      * Requests an immediate sync run. Persisted state is snapshotted by the job,
      * so callers must finish their database writes first.
      */
-    private fun requestSyncNow() {
+    private suspend fun requestSyncNow() {
         if (!syncPreferences.isSyncEnabled()) return
         pageSyncDebounce?.cancel()
         pageSyncDebounce = null
-        viewModelScope.launchIO { SyncDataJob.startNow(Injekt.get<Application>()) }
+        SyncDataJob.startNow(Injekt.get<Application>())
     }
 
     /**
@@ -1156,15 +1145,23 @@ class ReaderViewModel @JvmOverloads constructor(
      * Flushes pending progress and history, then requests a sync. Used by reader
      * pause/exit; duplicate finish+pause requests are coalesced.
      */
-    internal suspend fun flushReaderState(event: ReaderSyncEvent) {
-        if (needsInit()) return
-        progressWriteJob?.join()
-        updateHistory()
-        requestReaderLifecycleSync(event)
+    internal fun flushReaderState(event: ReaderSyncEvent): Job {
+        if (!needsInit()) endReadingInterval()
+        return enqueueWrite { requestReaderLifecycleSync(event) }
     }
 
-    private fun requestReaderLifecycleSync(event: ReaderSyncEvent) {
-        if (needsInit() || incognitoMode) return
+    private fun enqueueWrite(write: suspend () -> Unit): Job {
+        val previous = progressWriteJob
+        return viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable + Dispatchers.IO) {
+                previous?.join()
+                write()
+            }
+        }.also { progressWriteJob = it }
+    }
+
+    private suspend fun requestReaderLifecycleSync(event: ReaderSyncEvent) {
+        if (needsInit() || intervalPrivate || incognitoMode) return
         val syncTriggerOpt = syncPreferences.getSyncTriggerOptions()
         val pendingPageSync = pageSyncDebounce?.isActive == true
         if (!event.shouldSync(syncTriggerOpt, pendingPageSync)) return
@@ -1183,14 +1180,10 @@ class ReaderViewModel @JvmOverloads constructor(
         // SY -->
         if (currentManga?.isEhBasedManga() == true) {
             val allChapters = ensureUnfilteredChapterList(currentManga)
-            viewModelScope.launchNonCancellable {
-                val chapterUpdates = allChapters
-                    .filter { it.sourceOrder > readerChapter.chapter.source_order }
-                    .map { chapter ->
-                        ChapterUpdate(id = chapter.id, read = true)
-                    }
-                updateChapter.awaitAll(chapterUpdates)
-            }
+            val chapterUpdates = allChapters
+                .filter { it.sourceOrder > readerChapter.chapter.source_order }
+                .map { ChapterUpdate(id = it.id, read = true) }
+            updateChapter.awaitAll(chapterUpdates)
         }
         // SY <--
 
@@ -1202,42 +1195,30 @@ class ReaderViewModel @JvmOverloads constructor(
         if (!markDuplicateAsRead) return
 
         val allChapters = if (currentManga != null) ensureUnfilteredChapterList(currentManga) else unfilteredChapterList
-        val duplicateUnreadChapters = allChapters
-            .mapNotNull { chapter ->
-                if (
-                    !chapter.read &&
-                    chapter.isRecognizedNumber &&
-                    chapter.chapterNumber.toFloat() == readerChapter.chapter.chapter_number
-                ) {
-                    ChapterUpdate(id = chapter.id, read = true)
-                        // KMK -->
-                        .also { deleteDupChapterIfNeeded(ReaderChapter(chapter.copy(read = true))) }
-                    // KMK <--
-                } else {
-                    null
-                }
-            }
-        updateChapter.awaitAll(duplicateUnreadChapters)
+        val duplicates = allChapters.filter {
+            !it.read && it.isRecognizedNumber && it.chapterNumber.toFloat() == readerChapter.chapter.chapter_number
+        }
+        updateChapter.awaitAll(duplicates.map { ChapterUpdate(id = it.id, read = true) })
+        duplicates.forEach { deleteDupChapterIfNeeded(ReaderChapter(it.copy(read = true))) }
     }
 
     fun restartReadTimer() {
-        chapterReadStartTime = Instant.now().toEpochMilli()
+        intervalPrivate = incognitoMode
+        chapterReadStartTime = if (intervalPrivate) null else Instant.now().toEpochMilli()
     }
 
-    /**
-     * Saves the chapter last read history if incognito mode isn't on.
-     */
-    suspend fun updateHistory() {
-        getCurrentChapter()?.let { readerChapter ->
-            if (incognitoMode) return@let
-
+    private fun endReadingInterval() {
+        val started = chapterReadStartTime
+        val id = readingChapterId ?: getCurrentChapter()?.chapter?.id
+        val active = started != null || readingChapterId != null
+        chapterReadStartTime = null
+        readingChapterId = null
+        if (!active || id == null || intervalPrivate || incognitoMode) return
+        val now = Date()
+        val duration = started?.let { (now.time - it).coerceAtLeast(0L) } ?: 0L
+        enqueueWrite {
             refreshIfMoved()
-            val chapterId = readerChapter.chapter.id!!
-            val endTime = Date()
-            val sessionReadDuration = chapterReadStartTime?.let { endTime.time - it } ?: 0
-
-            upsertHistory.await(HistoryUpdate(chapterId, endTime, sessionReadDuration))
-            chapterReadStartTime = null
+            upsertHistory.await(HistoryUpdate(id, now, duration))
         }
     }
 
@@ -1864,13 +1845,12 @@ class ReaderViewModel @JvmOverloads constructor(
      * will run in a background thread and errors are ignored.
      */
     private fun updateTrackChapterRead(readerChapter: ReaderChapter) {
-        if (incognitoMode) return
         if (!trackPreferences.autoUpdateTrack().get()) return
 
         val manga = manga ?: return
         val context = Injekt.get<Application>()
 
-        viewModelScope.launchNonCancellable {
+        viewModelScope.launch(NonCancellable + Dispatchers.IO) {
             val currentManga = refreshIfMoved() ?: manga
             trackChapter.await(context, currentManga.id, readerChapter.chapter.chapter_number.toDouble())
         }
@@ -1880,28 +1860,23 @@ class ReaderViewModel @JvmOverloads constructor(
      * Enqueues this [chapter] to be deleted when [deletePendingChapters] is called. The download
      * manager handles persisting it across process deaths.
      */
-    private fun enqueueDeleteReadChapters(chapter: ReaderChapter) {
+    private suspend fun enqueueDeleteReadChapters(chapter: ReaderChapter) {
         if (!chapter.chapter.read) return
-        viewModelScope.launchNonCancellable {
-            val currentManga = refreshIfMoved() ?: return@launchNonCancellable
-            val mergedManga = state.value.mergedManga
-            // SY -->
-            val targetManga = if (mergedManga.isNullOrEmpty()) {
-                currentManga
-            } else {
-                mergedManga[chapter.chapter.manga_id]
-            } ?: return@launchNonCancellable
-            // SY <--
-            downloadManager.enqueueChaptersToDelete(listOf(chapter.chapter.toDomainChapter()!!), targetManga)
-        }
+        val currentManga = refreshIfMoved() ?: return
+        val mergedManga = state.value.mergedManga
+        // SY -->
+        val targetManga = if (mergedManga.isNullOrEmpty()) {
+            currentManga
+        } else {
+            mergedManga[chapter.chapter.manga_id]
+        } ?: return
+        // SY <--
+        downloadManager.enqueueChaptersToDelete(listOf(chapter.chapter.toDomainChapter()!!), targetManga)
     }
 
-    /**
-     * Deletes all the pending chapters. This operation will run in a background thread and errors
-     * are ignored.
-     */
+    /** Drains the pending deletions after every write the reader queued, the last enqueues included. */
     private fun deletePendingChapters() {
-        viewModelScope.launchNonCancellable {
+        enqueueWrite {
             downloadManager.deletePendingChapters()
             tempFileManager.deleteTempFiles()
         }
@@ -1911,6 +1886,8 @@ class ReaderViewModel @JvmOverloads constructor(
     data class State(
         val manga: Manga? = null,
         val viewerChapters: ViewerChapters? = null,
+        /** The current chapter when the reader chose it; null when it was scrolled into. */
+        val openedByHand: Long? = null,
         val bookmarked: Boolean = false,
         val isLoadingAdjacentChapter: Boolean = false,
         val initialLoadError: String? = null,

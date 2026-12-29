@@ -325,6 +325,16 @@ WHERE mangas.favorite = 1;
 getBySource:
 SELECT * FROM mangas WHERE source = :sourceId;
 
+-- The import can leave its waiting note on the wrapper, the info child, or both.
+-- Look up those rows by ID first: a parent and child may not yet have the same spelling of their URL.
+getPendingNekoMerges:
+SELECT * FROM mangas
+WHERE _id IN (
+    SELECT merge_id FROM merged
+    UNION SELECT manga_id FROM merged WHERE info_manga = 1 AND manga_id IS NOT NULL
+)
+AND instr(CAST(memo AS TEXT), '"nekoUnresolvedChapters"') > 0;
+
 getAll:
 SELECT * FROM mangas;
 

@@ -503,6 +503,25 @@ class ExtensionApkVerificationTest {
     }
 
     @Test
+    fun `a store package cannot address an unrelated cache file during manual or sync install`() = runBlocking {
+        val ext = availableExt("folder/../unrelated", approvedStore)
+        val installer = ExtensionInstaller(
+            context = testContext,
+            httpClient = fakeHttpClient(),
+            extensionInstaller = mockk { every { get() } returns BasePreferences.ExtensionInstaller.PRIVATE },
+            getApprovedStores = { listOf(approvedStore) },
+        )
+        val manual = writeFile(File(app.cacheDir, "unrelated_${ext.signatureHash}.apk"), "reader")
+        val synced = writeFile(File(app.cacheDir, "unrelated.apk"), "reader")
+        File(app.cacheDir, "extension_folder").mkdir()
+        File(app.cacheDir, "ext_sync_folder").mkdir()
+        assertEquals(InstallStep.Error, installer.finalStep(ext))
+        ExtensionSync.installPrivatelyWith(testContext, fakeHttpClient(), ext, listOf(approvedStore))
+        assertEquals("reader", manual.readText())
+        assertEquals("reader", synced.readText())
+    }
+
+    @Test
     fun `ExtensionSync installPrivatelyWith verifies APK and preserves existing install on failure`() = runBlocking {
         val ext = availableExt(PKG, approvedStore)
         val existingPrivate = writeFile(File(app.filesDir, "exts/$PKG.ext"), "sync-existing")

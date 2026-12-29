@@ -59,7 +59,7 @@ object PagerScrollAnchorResolver {
         if (items.isEmpty()) return null
 
         val currentItem = items.getOrNull(currentVisibleIndex)
-        val activeItem = lastActiveItem
+        val activeItem = lastActiveItem ?: previousItems?.getOrNull(currentVisibleIndex)
 
         // If target item belongs to an obsolete chapter, anchor directly to active chapter start
         if (
@@ -79,34 +79,30 @@ object PagerScrollAnchorResolver {
             }
         }
 
-        // Fast-path 1: Native Compose key tracking or caller already positioned at equivalent item.
-        if (currentItem != null && activeItem != null && currentItem.isEquivalentTo(activeItem)) {
-            return null
+        val targetItem = activeItem ?: return null
+        fun matches(candidate: ReaderUiItem): Boolean {
+            if (targetItem !is ReaderUiItem.Page || candidate !is ReaderUiItem.Page) {
+                return candidate.isEquivalentTo(targetItem)
+            }
+            val page = targetItem.page
+            if (candidate.extraPage?.isFromSamePage(page) == true) return true
+            if (!candidate.page.isFromSamePage(page)) return false
+            return candidate.page.firstHalf == null || candidate.page.firstHalf == (page.firstHalf ?: true)
         }
-
-        // Fast-path 2: When items are appended/updated without shifting the current viewport item
-        // (e.g. next chapter pages appended to end while reading current chapter).
-        val previousItemAtCurrent = previousItems?.getOrNull(currentVisibleIndex)
-        if (
-            currentItem != null &&
-                previousItemAtCurrent != null &&
-                currentItem::class == previousItemAtCurrent::class &&
-                currentItem.isEquivalentTo(previousItemAtCurrent)
-        ) {
-            return null
-        }
-
-        val targetItem = activeItem ?: currentItem ?: return null
-        val newIndex = items.indexOfFirst { it.isEquivalentTo(targetItem) }
+        if (currentItem != null && matches(currentItem)) return null
+        val newIndex = items.indexOfFirst(::matches)
 
         if (newIndex != -1 && newIndex != currentVisibleIndex) {
             return AnchorTarget(newIndex, items[newIndex])
         }
 
-        // Fallback: If target was an adjacent transition that was replaced by newly loaded pages,
-        // anchor directly to the appropriate boundary page of that newly loaded chapter.
         if (newIndex == -1 && targetItem is ReaderUiItem.Transition) {
             val trans = targetItem.transition
+            if (activeChapterId == trans.from.chapter.id) {
+                val edge = if (trans is ChapterTransition.Next) ChapterBoundary.END else ChapterBoundary.START
+                val index = resolveChapterBoundaryIndex(items, activeChapterId, isRtl, edge)
+                if (index != null) return AnchorTarget(index, items[index])
+            }
             val toChapter = trans.to
             if (toChapter != null) {
                 val toChapterId = toChapter.chapter.id

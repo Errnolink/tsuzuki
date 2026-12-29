@@ -2,6 +2,7 @@ package eu.kanade.domain.track
 
 import android.content.Context
 import eu.kanade.domain.track.interactor.TrackChapter
+import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.domain.track.service.DelayedTrackingUpdateJob
 import eu.kanade.domain.track.store.DelayedTrackingStore
 import eu.kanade.tachiyomi.data.track.BaseTracker
@@ -32,6 +33,7 @@ class TrackChapterTest {
     private val saved = mutableListOf<Track>()
     private val delayed = mockk<DelayedTrackingStore>(relaxed = true)
     private var siteDown = false
+    private var returned: Track? = null
 
     private val service = mockk<BaseTracker> {
         every { isLoggedIn } returns true
@@ -45,7 +47,8 @@ class TrackChapterTest {
             }
         }
         coEvery { update(any(), true) } answers {
-            firstArg<DbTrack>().also { sent += it.last_chapter_read }
+            val sentTrack = firstArg<DbTrack>().also { sent += it.last_chapter_read }
+            returned?.toDbTrack() ?: sentTrack
         }
     }
 
@@ -78,6 +81,45 @@ class TrackChapterTest {
         finish(11.0)
         assertEquals(listOf(11.0), sent)
         assertEquals(listOf(11.0), saved.map { it.lastChapterRead })
+    }
+
+    @Test
+    fun `a site returning a new completed entry supplies status and dates immediately`() {
+        val completed = track(lastRead = 100.0, status = 2).copy(startDate = 234, finishDate = 456)
+        returned = completed
+        finish(100.0)
+        assertEquals(listOf(completed), saved)
+    }
+
+    @Test
+    fun `a self hosted tracker returns a search entry without local IDs after accepting the chapter`() {
+        mockkObject(DelayedTrackingUpdateJob.Companion)
+        every { DelayedTrackingUpdateJob.setupTask(any()) } just runs
+        local = local.copy(remoteUrl = "https://books.invalid/api/v1/series/3")
+        coEvery { service.update(any(), true) } answers {
+            val upload = firstArg<DbTrack>()
+            sent += upload.last_chapter_read
+            eu.kanade.tachiyomi.data.track.model.TrackSearch.create(TRACKER).apply {
+                title = upload.title
+                tracking_url = upload.tracking_url
+                last_chapter_read = upload.last_chapter_read
+                total_chapters = 100
+                status = 2
+            }
+        }
+
+        finish(100.0)
+
+        assertEquals(listOf(100.0), sent)
+        val recorded = saved.single()
+        assertEquals(local.id, recorded.id)
+        assertEquals(local.mangaId, recorded.mangaId)
+        assertEquals(local.remoteId, recorded.remoteId)
+        assertEquals(local.libraryId, recorded.libraryId)
+        assertEquals(100.0, recorded.lastChapterRead)
+        assertEquals(2L, recorded.status)
+        verify { delayed.remove(local.id) }
+        verify(exactly = 0) { delayed.add(any(), any()) }
     }
 
     @Test

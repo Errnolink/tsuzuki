@@ -77,6 +77,7 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.Locale
 import kotlin.time.Duration.Companion.seconds
@@ -682,9 +683,9 @@ class Downloader(
             download.chapter.scanlator,
             download.chapter.url,
         )
-        val tmpDir = mangaDir.createDirectory(chapterDirname + TMP_DIR_SUFFIX)!!
-
         try {
+            val tmpDir = mangaDir.createDirectory(chapterDirname + TMP_DIR_SUFFIX)
+                ?: throw IOException("Failed to create download directory")
             // If the page list already exists, start from the file
             // Tsuzuki: a failed one gets a new list, since the addresses may be what failed
             val knownPages = download.pages
@@ -879,7 +880,8 @@ class Downloader(
         if (!response.isSuccessful) {
             throw Exception("HTTP ${response.code} from ${response.request.url.host}")
         }
-        val file = tmpDir.createFile("$filename.tmp")!!
+        val file = tmpDir.createFile("$filename.tmp")
+            ?: throw IOException("Failed to create temporary page file")
         try {
             response.body.source().saveTo(file.openOutputStream())
             val extension = ImageUtil.findImageType { file.openInputStream() }?.extension
@@ -902,13 +904,21 @@ class Downloader(
             cacheFile.delete()
             return null
         }
-        val tmpFile = tmpDir.createFile("$filename.tmp")!!
-        cacheFile.inputStream().use { input ->
-            tmpFile.openOutputStream().use { output ->
-                input.copyTo(output)
+        val tmpFile = tmpDir.createFile("$filename.tmp")
+            ?: throw IOException("Failed to create temporary page file")
+        try {
+            cacheFile.inputStream().use { input ->
+                tmpFile.openOutputStream().use { output ->
+                    input.copyTo(output)
+                }
             }
+            if (!tmpFile.renameTo("$filename.${extension.extension}")) {
+                throw IOException("Failed to rename cached page")
+            }
+        } catch (e: Exception) {
+            tmpFile.delete()
+            throw e
         }
-        tmpFile.renameTo("$filename.${extension.extension}")
         cacheFile.delete()
         return tmpFile
     }
@@ -1025,7 +1035,7 @@ class Downloader(
 
         // Remove the old file
         dir.findFile(COMIC_INFO_FILE)?.delete()
-        dir.createFile(COMIC_INFO_FILE)!!.openOutputStream().use {
+        (dir.createFile(COMIC_INFO_FILE) ?: throw IOException("Failed to create ComicInfo file")).openOutputStream().use {
             val comicInfoString = xml.encodeToString(ComicInfo.serializer(), comicInfo)
             it.write(comicInfoString.toByteArray())
         }

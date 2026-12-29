@@ -273,6 +273,8 @@ class SyncManager(
         }
         val partial = PartialRestore(syncPreferences)
         if (!applyFailed) {
+            // A 304 permits replacing the file from local data alone. Never acknowledge a partial restore.
+            result.webDavEtag?.let { syncPreferences.lastSyncEtag().set(it) }
             partial.clean(full = plan.full || !result.protocolV2)
         } else if (!partial.accept(startCursor)) {
             if (result.protocolV2) syncPreferences.fullSyncRequested().set(true)
@@ -385,17 +387,43 @@ class SyncManager(
     ): Boolean {
         try {
             // KMK -->
-            // A capped delta omits the category list when the store is quiet; an empty
-            // list must not trigger the absence-driven delete path (R4).
-            if (result.backup.backupCategories.isNotEmpty() || !result.chapterDelta) {
-                categoriesRestorer.applySync(result.backup.backupCategories, categorySnapshot)
+            // The list deletes shelves only when it is whole: the hub says so with X-Sync-Categories (also when
+            // it is empty), and an older hub's non-empty list is whole as it always was. An empty list from an
+            // older hub says nothing, on a delta or a full sync.
+            if (result.categoriesComplete || result.backup.backupCategories.isNotEmpty()) {
+                val previousSync = syncPreferences.lastSyncTimestamp().get() / 1000
+                val deletable = when {
+                    // A hub behind our cursor needs our shelves back, not a deletion here.
+                    result.acknowledgement?.fullRequested == true -> emptyList()
+                    result.protocolV2 -> categorySnapshot.filter { it.lastModifiedAt < previousSync }
+                    else -> categorySnapshot
+                }
+                // The first pairing still adopts the hub's identity for a same-name shelf.
+                categoriesRestorer.applySync(result.backup.backupCategories, categorySnapshot, deletable)
             }
             // KMK <--
 
+            val incoming = UnchangedRemoteManga.drop(result.backup, uploaded)
+            // File merges echo this phone's preferences. Their shelf numbers are local, not
+            // those in the merged file, and the reader may have edited them during upload.
+            val restore = if (syncService is WebDavSyncService || syncService is GoogleDriveSyncService) {
+                val sent = uploaded.backupPreferences.mapTo(hashSetOf()) { it.key }
+                val sources = uploaded.backupSourcePreferences.associate { source ->
+                    source.sourceKey to source.prefs.mapTo(hashSetOf()) { it.key }
+                }
+                incoming.copy(
+                    backupPreferences = incoming.backupPreferences.filterNot { it.key in sent },
+                    backupSourcePreferences = incoming.backupSourcePreferences.mapNotNull { source ->
+                        val keys = sources[source.sourceKey] ?: return@mapNotNull source
+                        val prefs = source.prefs.filterNot { it.key in keys }
+                        if (prefs.isEmpty()) null else source.copy(prefs = prefs)
+                    },
+                )
+            } else {
+                incoming
+            }
             val restoreErrors = BackupRestorer(context, if (userStarted) BackupNotifier(context) else null, isSync = true).restore(
-                // KMK -->
-                UnchangedRemoteManga.drop(result.backup, uploaded),
-                // KMK <--
+                restore,
                 RestoreOptions(
                     appSettings = true,
                     sourceSettings = true,

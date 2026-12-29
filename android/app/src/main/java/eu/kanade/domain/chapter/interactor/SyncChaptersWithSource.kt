@@ -1,5 +1,6 @@
 package eu.kanade.domain.chapter.interactor
 
+import dev.errnolink.tsuzuki.backup.kotatsu.KotatsuProgress
 import dev.errnolink.tsuzuki.data.merge.use.asOriginManga
 import dev.errnolink.tsuzuki.mangadex.TakenDownChapters
 import eu.kanade.domain.chapter.model.copyFromSChapter
@@ -187,6 +188,9 @@ class SyncChaptersWithSource(
                     fetchWindow,
                 )
             }
+            if (KotatsuProgress.KEY in manga.memo) {
+                handler.await(inTransaction = true) { KotatsuProgress.applyPending(this, manga.id) }
+            }
             mangaDexStatus.pull(manga)
             return emptyList()
         }
@@ -196,7 +200,9 @@ class SyncChaptersWithSource(
         // [dbChapters] may be old by now: a sync runs beside the update, and the reader turns pages. What is written
         // goes by the chapters as they are inside this transaction, or it would undo a reading place that has just come.
         val updatedToAdd = handler.await(inTransaction = true) {
-            writeChapters(manga, newChapters, removedChapters, updatedChapters, changedOrDuplicateReadUrls, nowMillis)
+            writeChapters(manga, newChapters, removedChapters, updatedChapters, changedOrDuplicateReadUrls, nowMillis).also {
+                if (KotatsuProgress.KEY in manga.memo) KotatsuProgress.applyPending(this, manga.id)
+            }
         }
         updateManga.awaitUpdateFetchIntervalAndLastUpdate(manga, now, fetchWindow)
         mangaDexStatus.pull(manga)

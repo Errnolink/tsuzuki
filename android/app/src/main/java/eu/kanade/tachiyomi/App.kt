@@ -166,13 +166,24 @@ class App :
         }
 
         val scope = ProcessLifecycleOwner.get().lifecycleScope
+        val repaired = Injekt.get<tachiyomi.data.DatabaseReady>().repairPending()
+        scope.launchIO {
+            try {
+                dev.errnolink.tsuzuki.perf.PerfTimelineTracer.measureStage("DB null repair") {
+                    val handler = tachiyomi.data.AndroidDatabaseHandler(Injekt.get(), Injekt.get())
+                    DbNullRepair(handler, Injekt.get()).run()
+                }
+            } finally {
+                repaired.complete(Unit)
+            }
+        }
 
         dev.errnolink.tsuzuki.perf.PerfTimelineTracer.markStage("AppModule pre-warm launched")
         scope.launchIO {
             dev.errnolink.tsuzuki.perf.PerfTimelineTracer.measureStage("AppModule pre-warm (IO)") {
-                Injekt.get<NetworkHelper>()
-                Injekt.get<SourceManager>()
                 Injekt.get<Database>()
+                Injekt.get<SourceManager>()
+                Injekt.get<NetworkHelper>()
                 Injekt.get<DownloadManager>()
                 Injekt.get<GetCustomMangaInfo>()
             }
@@ -264,13 +275,11 @@ class App :
         scope.launchIO {
             setupExhLogging()
             ExitHistory(this@App, Injekt.get()).record()
+            dev.errnolink.tsuzuki.system.StartupRelease.await()
             dev.errnolink.tsuzuki.perf.PerfTimelineTracer.measureStage("Migrator.await (background)") {
                 Migrator.await()
             }
             dev.errnolink.tsuzuki.work.BatteryRule.renewOldWork(this@App)
-            dev.errnolink.tsuzuki.perf.PerfTimelineTracer.measureStage("DB null repair") {
-                DbNullRepair(Injekt.get(), Injekt.get()).run()
-            }
             dev.errnolink.tsuzuki.perf.PerfTimelineTracer.measureStage("Page totals carry-over") {
                 val legacyPagesPref = Injekt.get<PreferenceStore>()
                     .getString("pref_beta_now_reading_pages", "")
@@ -372,20 +381,22 @@ class App :
                 add(ReaderPageSplitKeyer())
             }
 
-            diskCache(
-                run {
-                    val stat = android.os.StatFs(context.cacheDir.absolutePath)
-                    val available = stat.availableBlocksLong * stat.blockSizeLong
-                    val floor = 512L * 1024 * 1024 // 512 MB floor
-                    val percentSize = (available * 0.05).toLong() // 5% of available space
-                    val ceiling = 2048L * 1024 * 1024 // 2 GB ceiling
-                    val maxBytes = maxOf(floor, percentSize).coerceAtMost(minOf(ceiling, available / 2))
+            diskCache {
+                val stat = android.os.StatFs(context.cacheDir.absolutePath)
+                val available = stat.availableBlocksLong * stat.blockSizeLong
+                val floor = 512L * 1024 * 1024 // 512 MB floor
+                val percentSize = (available * 0.05).toLong() // 5% of available space
+                val ceiling = 2048L * 1024 * 1024 // 2 GB ceiling
+                val maxBytes = maxOf(floor, percentSize).coerceAtMost(minOf(ceiling, available / 2))
+                if (maxBytes > 0) {
                     DiskCache.Builder()
                         .directory(context.cacheDir.resolve("image_cache"))
                         .maxSizeBytes(maxBytes)
                         .build()
-                },
-            )
+                } else {
+                    null
+                }
+            }
 
             memoryCache(
                 MemoryCache.Builder()

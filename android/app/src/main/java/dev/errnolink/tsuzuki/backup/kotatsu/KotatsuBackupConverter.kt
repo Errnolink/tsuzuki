@@ -8,8 +8,8 @@ import dev.errnolink.tsuzuki.backup.kotatsu.KotatsuSourceResolver.MANGADEX_PARSE
 import exh.md.utils.MdUtil
 import eu.kanade.tachiyomi.data.backup.models.Backup
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
-import eu.kanade.tachiyomi.data.backup.models.BackupChapter
-import eu.kanade.tachiyomi.data.backup.models.BackupHistory
+import mihon.core.common.extensions.JsonObjectEmptyBytes
+import tachiyomi.domain.source.model.StubSource
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.models.BackupSource
 import java.net.URI
@@ -28,6 +28,9 @@ data class KotatsuConversion(
     /** Kotatsu parser name -> titles whose source has no installed match. */
     val unmatchedSources: Map<String, Int>,
     val warnings: List<String>,
+    val missingSources: List<StubSource>,
+    /** Titles whose progress needs a chapter list from an installed source after the offline restore. */
+    val awaitingChapters: List<BackupManga>,
 ) {
     val unmatchedTitles: Int get() = unmatchedSources.values.sum()
 }
@@ -36,19 +39,13 @@ data class KotatsuConversion(
  * Converts a parsed Kotatsu backup into a [Backup]. Pure: source identities and
  * chapter lists are supplied by the caller (see [KotatsuRestoreSupport] for the
  * on-device wiring), which keeps the mapping testable.
- *
- * @param resolveChapters returns the chapter list of one MangaDex title (empty
- * when unavailable); only called for MangaDex titles that have history or
- * bookmarks, because progress can only be attached through real chapters.
  */
 class KotatsuBackupConverter(
     private val sources: List<SourceIdentity>,
     private val mangaDex: SourceIdentity?,
-    private val resolveChapters: suspend (manga: KotatsuManga) -> List<KotatsuChapter> = { emptyList() },
+    // A null answer defers the lookup until the titles and progress have been saved.
+    private val resolveChapters: suspend (KotatsuManga, Long, String) -> List<KotatsuChapter>? = { _, _, _ -> emptyList() },
 ) {
-
-    /** A chapter is finished when Kotatsu recorded full progress for it. */
-    private val finishedPercent = 0.99f
 
     suspend fun convert(backup: KotatsuBackup): KotatsuConversion {
         val warnings = mutableListOf<String>()
@@ -62,29 +59,36 @@ class KotatsuBackupConverter(
 
         val unmatched = mutableMapOf<String, Int>()
         val usedSources = LinkedHashMap<Long, BackupSource>()
-        val progressByUnresolvedSource = mutableMapOf<String, Int>()
-
+        val missingSources = linkedMapOf<Long, StubSource>()
+        val awaitingChapters = mutableListOf<BackupManga>()
         val backupManga = entries.map { entry ->
             val manga = entry.manga
-            val match = KotatsuSourceResolver.resolve(manga.source, manga.publicUrl, sources, mangaDex)
+            val match = entry.match
             usedSources.getOrPut(match.id) { BackupSource(name = match.name, sourceId = match.id) }
             if (match.unmatched) {
                 unmatched[match.name] = (unmatched[match.name] ?: 0) + 1
+                missingSources.getOrPut(match.id) { StubSource(match.id, match.language, match.name) }
             }
-
-            val chapters = ArrayList<BackupChapter>()
-            val history = ArrayList<BackupHistory>()
-            val isMangaDex = manga.source.equals(MANGADEX_PARSER, ignoreCase = true) && mangaDex != null
-            val hasProgress = entry.history.isNotEmpty() || entry.bookmarks.isNotEmpty()
-            if (isMangaDex && hasProgress) {
-                buildMangaDexProgress(manga, entry, resolveChapters(manga), history, chapters, warnings)
-            } else if (hasProgress) {
-                progressByUnresolvedSource[match.name] = (progressByUnresolvedSource[match.name] ?: 0) + 1
+            val positions = entry.history.map {
+                KotatsuPosition(
+                    it.chapterId, it.page, it.updatedAt.takeIf { time -> time > 0 } ?: it.createdAt,
+                    it.percent.takeIf { value -> value in 0f..1f }, it.chapters,
+                )
             }
-
+            val chapters = if (match.unmatched || positions.isEmpty() && entry.bookmarks.isEmpty()) {
+                emptyList()
+            } else {
+                resolveChapters(manga, match.id, entry.url)
+            }
+            val progress = KotatsuProgress(manga.source, positions, entry.bookmarks)
+            val resolved = progress.resolve(chapters.orEmpty())
+            val remaining = resolved.remaining?.takeIf { it.positions.isNotEmpty() || it.bookmarks.isNotEmpty() }
+            if (remaining != null && chapters != null && chapters.isEmpty() && !match.unmatched) {
+                warnings += "${manga.title}: chapter list unavailable. Refresh the title to recover its history."
+            }
             BackupManga(
                 source = match.id,
-                url = mangaUrl(manga, match),
+                url = entry.url,
                 title = manga.title,
                 artist = manga.author,
                 author = manga.author,
@@ -92,13 +96,12 @@ class KotatsuBackupConverter(
                 thumbnailUrl = manga.coverUrl ?: manga.largeCoverUrl,
                 favorite = entry.favorite,
                 dateAdded = entry.createdAt,
-                lastModifiedAt = maxOf(entry.createdAt, entry.history.maxOfOrNull { it.updatedAt } ?: 0L),
                 categories = entry.categories.mapNotNull { orderOf(categories, it) },
-                chapters = chapters,
-                history = history,
-                version = 1,
-                initialized = true,
-            )
+                chapters = resolved.chapters,
+                history = resolved.history,
+                memo = remaining?.asMemo() ?: JsonObjectEmptyBytes,
+                initialized = !chapters.isNullOrEmpty(),
+            ).also { if (chapters == null) awaitingChapters += it }
         }
 
         unmatched.forEach { (name, count) ->
@@ -106,12 +109,6 @@ class KotatsuBackupConverter(
                 "Kotatsu source $name: $count title(s) restored without their extension. Install the extension and restore again to read them.",
             )
         }
-        progressByUnresolvedSource.forEach { (name, count) ->
-            warnings.add(
-                "Kotatsu source $name: chapter urls are not stored in the backup, so reading progress for $count title(s) was not restored.",
-            )
-        }
-
         return KotatsuConversion(
             backup = Backup(
                 backupManga = backupManga,
@@ -120,6 +117,8 @@ class KotatsuBackupConverter(
             ),
             unmatchedSources = unmatched,
             warnings = warnings,
+            missingSources = missingSources.values.toList(),
+            awaitingChapters = awaitingChapters,
         )
     }
 
@@ -137,6 +136,8 @@ class KotatsuBackupConverter(
 
     private class Entry(
         val manga: KotatsuManga,
+        val match: KotatsuSourceMatch,
+        val url: String,
         val history: MutableList<KotatsuHistoryEntry> = mutableListOf(),
         val bookmarks: MutableSet<Long> = mutableSetOf(),
         var favorite: Boolean = false,
@@ -144,10 +145,17 @@ class KotatsuBackupConverter(
         val categories: MutableSet<Long> = mutableSetOf(),
     )
 
-    /** Joins favourites, history and bookmarks on the Kotatsu manga id. */
     private fun collectManga(backup: KotatsuBackup): List<Entry> {
-        val byId = LinkedHashMap<Long, Entry>()
-        fun entry(manga: KotatsuManga) = byId.getOrPut(manga.id) { Entry(manga) }
+        val byAddress = LinkedHashMap<Pair<Long, String>, Entry>()
+        val matches = mutableMapOf<Pair<String, String?>, KotatsuSourceMatch>()
+        fun entry(manga: KotatsuManga): Entry {
+            val host = runCatching { URI(manga.publicUrl).host }.getOrNull()
+            val match = matches.getOrPut(manga.source to host) {
+                KotatsuSourceResolver.resolve(manga.source, manga.publicUrl, sources, mangaDex)
+            }
+            val url = mangaUrl(manga, match)
+            return byAddress.getOrPut(match.id to url) { Entry(manga, match, url) }
+        }
 
         for (favourite in backup.favourites) {
             val e = entry(favourite.manga)
@@ -166,95 +174,8 @@ class KotatsuBackupConverter(
             val e = entry(group.manga)
             group.bookmarks.forEach { e.bookmarks += it.chapterId }
         }
-        return byId.values.filter { it.manga.url.isNotBlank() || it.manga.publicUrl.isNotBlank() }
+        return byAddress.values.filter { it.url.isNotBlank() }
     }
-
-    /**
-     * Attaches Kotatsu progress to real MangaDex chapters: every chapter of the
-     * title is hashed back to its Kotatsu id, the latest history row is the
-     * current position, and — like Kotatsu's own details screen — everything
-     * before the current chapter counts as read, alternate scanlator versions
-     * of earlier numbers included.
-     */
-    private fun buildMangaDexProgress(
-        manga: KotatsuManga,
-        entry: Entry,
-        chapters: List<KotatsuChapter>,
-        history: MutableList<BackupHistory>,
-        backupChapters: MutableList<BackupChapter>,
-        warnings: MutableList<String>,
-    ) {
-        if (chapters.isEmpty()) {
-            warnings.add("${manga.title}: reading progress was not restored (the MangaDex chapter list was unavailable).")
-            return
-        }
-        val byKotatsuId = HashMap<Long, KotatsuChapter>(chapters.size)
-        for (chapter in chapters) {
-            byKotatsuId[KotatsuIds.mangaId(MANGADEX_PARSER, MdUtil.getChapterId(chapter.url))] = chapter
-        }
-        val readState = HashMap<String, BackupChapter>()
-        val order = chapters.withIndex().associate { (index, chapter) -> chapter.url to index.toLong() }
-
-        fun chapterOf(kotatsuId: Long): KotatsuChapter? = byKotatsuId[kotatsuId]
-
-        for (bookmarkId in entry.bookmarks) {
-            chapterOf(bookmarkId)?.let { chapter ->
-                readState[chapter.url] = (readState[chapter.url] ?: baseChapter(chapter, order)).copy(bookmark = true)
-            }
-        }
-        val rows = entry.history.sortedByDescending { it.updatedAt }
-        val resolvedRows = rows.mapNotNull { row -> chapterOf(row.chapterId)?.let { row to it } }
-        resolvedRows.forEachIndexed { index, (row, chapter) ->
-            val finished = index == 0 && row.percent >= finishedPercent
-            readState[chapter.url] = (readState[chapter.url] ?: baseChapter(chapter, order)).copy(
-                read = finished || (readState[chapter.url]?.read ?: false) || index > 0,
-                lastPageRead = maxOf(readState[chapter.url]?.lastPageRead ?: 0L, row.page.toLong()),
-            )
-            history += BackupHistory(url = chapter.url, lastRead = row.updatedAt, readDuration = 0)
-        }
-
-        // Kotatsu only stores the current chapter; every chapter before it was passed on the way
-        // there, so it restores as read. "Before" compares chapter numbers when the current one
-        // has a number (prologues at 0 count, unnumbered extras do not); otherwise the source's
-        // own order, which runs newest first (a larger index is an earlier chapter).
-        val currentChapter = resolvedRows.firstOrNull()?.second
-        if (currentChapter != null) {
-            val currentNumber = currentChapter.chapterNumber
-            val currentIndex = order[currentChapter.url] ?: 0L
-            chapters.forEach { chapter ->
-                val before = if (currentNumber > 0) {
-                    chapter.chapterNumber >= 0 && chapter.chapterNumber < currentNumber
-                } else {
-                    (order[chapter.url] ?: 0L) > currentIndex
-                }
-                if (before) {
-                    readState[chapter.url] = (readState[chapter.url] ?: baseChapter(chapter, order)).copy(read = true)
-                }
-            }
-        }
-
-        val unresolved = entry.history.count { chapterOf(it.chapterId) == null } +
-            entry.bookmarks.count { chapterOf(it) == null }
-        if (unresolved > 0) {
-            warnings.add("${manga.title}: $unresolved history/bookmark entries did not match a MangaDex chapter and were skipped.")
-        }
-
-        // The whole chapter list is emitted so the restored title is browsable;
-        // read state only exists for chapters the backup actually referenced.
-        chapters.forEach { chapter ->
-            backupChapters += readState[chapter.url] ?: baseChapter(chapter, order)
-        }
-    }
-
-    private fun baseChapter(chapter: KotatsuChapter, order: Map<String, Long>) = BackupChapter(
-        url = chapter.url,
-        name = chapter.name,
-        scanlator = chapter.scanlator,
-        chapterNumber = chapter.chapterNumber.toFloat(),
-        dateUpload = chapter.dateUpload,
-        sourceOrder = order[chapter.url] ?: 0,
-        version = 1,
-    )
 
     /** Kotatsu state string -> Mihon [SManga] status. */
     private fun statusOf(state: String?): Int = when (state?.uppercase()) {
@@ -276,7 +197,7 @@ class KotatsuBackupConverter(
             if (uuid.isNotBlank()) return MdUtil.buildMangaUrl(uuid)
         }
         val baseUrl = sources.firstOrNull { it.id == match.id }?.baseUrl
-        return relativeUrl(manga.url, baseUrl)
+        return relativeUrl(manga.url.ifBlank { manga.publicUrl }, baseUrl)
     }
 
     private fun relativeUrl(url: String, baseUrl: String?): String {

@@ -2,6 +2,7 @@ package dev.errnolink.tsuzuki.update
 
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 object UpdateLogic {
     val json = Json {
@@ -140,6 +141,14 @@ object UpdateLogic {
         }
     }
 
+    internal fun releaseAsset(url: String): Boolean {
+        val parsed = url.toHttpUrlOrNull() ?: return false
+        return parsed.isHttps && parsed.host == "github.com" && parsed.port == 443 &&
+            parsed.username.isEmpty() && parsed.password.isEmpty() &&
+            (parsed.encodedPath.startsWith("/Errnolink/tsuzuki/releases/download/", ignoreCase = true) ||
+                parsed.encodedPath.startsWith("/Errnolink/tsuzuki-android/releases/download/", ignoreCase = true))
+    }
+
     fun findReleaseCandidate(
         release: GithubRelease,
         applicationId: String,
@@ -148,6 +157,7 @@ object UpdateLogic {
         currentVersionName: String,
     ): ReleaseCandidate? {
         val asset = selectAsset(release.assets, applicationId, supportedAbis) ?: return null
+        if (!releaseAsset(asset.downloadUrl)) return null
         val assetVc = asset.versionCode ?: asset.altVersionCode
         val tag = release.tagName
         val isNewer = isNewerVersion(

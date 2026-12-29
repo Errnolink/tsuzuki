@@ -172,6 +172,27 @@ class HistoryViewTest {
     }
 
     @Test
+    fun `home uses the most recent unfinished library title and never a parked chapter`() {
+        fun recent() = db.merge_libraryQueries.recentLibraryMangaId().executeAsOneOrNull()
+        driver.execute(null, "DELETE FROM history", 0)
+        history(3, 300L)
+        history(1, 400L)
+        history(4, 200L)
+        history(7, 100L)
+        history(8, 800L)
+        assertEquals(2L, recent())
+        driver.execute(
+            null,
+            """INSERT INTO merge_journal(manga_id,state,stage,generation,plan_version,legacy,title,created_at)
+               VALUES (2,'converted',8,1,1,'{}','{}',500)""",
+            0,
+        )
+        assertEquals(3L, recent())
+        driver.execute(null, "UPDATE chapters SET read = 1 WHERE _id = 7", 0)
+        assertEquals(null, recent())
+    }
+
+    @Test
     fun scopedLatestMatchesGlobalSubscription() {
         val global = historyRows()
         val scopes = (1L..4L).map { setOf(it) } + listOf(setOf(1L, 3L), setOf(2L, 3L, 4L))

@@ -3,6 +3,13 @@ package dev.errnolink.tsuzuki.update
 import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.content.pm.Signature
+import android.content.pm.SigningInfo
+import io.mockk.every
+import io.mockk.mockk
 import android.os.Build
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -23,6 +30,54 @@ import org.robolectric.annotation.ConscryptMode
 import tachiyomi.core.common.preference.AndroidPreferenceStore
 import java.io.File
 import java.util.Properties
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+@ConscryptMode(ConscryptMode.Mode.OFF)
+class UpdateSigningIdentityTest {
+    @Test
+    fun `only a newer APK for this package without a known signer mismatch reaches the installer`() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        val pm = mockk<PackageManager>()
+        val owner = object : ContextWrapper(context) {
+            override fun getPackageManager() = pm
+        }
+        val apk = File(context.cacheDir, "update.apk")
+        fun info(name: String, version: Long, vararg keys: String) = PackageInfo().apply {
+            packageName = name
+            longVersionCode = version
+            if (keys.isNotEmpty()) {
+                val signatures = keys.map { Signature(it.toByteArray()) }.toTypedArray()
+                signingInfo = mockk<SigningInfo> { every { apkContentsSigners } returns signatures }
+            }
+        }
+        val installed = info(owner.packageName, eu.kanade.tachiyomi.BuildConfig.VERSION_CODE.toLong(), "current")
+        every { pm.getPackageInfo(owner.packageName, any<Int>()) } returns installed
+        fun accepts(candidate: PackageInfo): Boolean {
+            every { pm.getPackageArchiveInfo(apk.path, any<Int>()) } answers {
+                // Android 10 and 13 don't collect archive certificates without the legacy flag.
+                @Suppress("DEPRECATION")
+                if (secondArg<Int>() and PackageManager.GET_SIGNATURES == 0) {
+                    info(candidate.packageName, candidate.longVersionCode)
+                } else {
+                    candidate
+                }
+            }
+            return AppDownloadWorker.isUpdate(owner, apk)
+        }
+        val next = installed.longVersionCode + 1
+        assertTrue(accepts(info(owner.packageName, next, "current")))
+        assertFalse(accepts(info("different.app", next, "current")))
+        assertFalse(accepts(info(owner.packageName, next, "other")))
+        assertFalse(accepts(info(owner.packageName, next, "other", "current")))
+        // When the system cannot expose a certificate, the Android installer still checks it.
+        assertTrue(accepts(info(owner.packageName, next)))
+        @Suppress("DEPRECATION")
+        val legacy = info(owner.packageName, next).apply { signatures = arrayOf(Signature("other".toByteArray())) }
+        assertFalse(accepts(legacy))
+        assertFalse(accepts(info(owner.packageName, next - 1, "current")))
+    }
+}
 
 /** The updater on a phone with Android 10, the oldest the app runs on, with releases it can and can not install. */
 @RunWith(RobolectricTestRunner::class)
@@ -50,7 +105,7 @@ class UpdateForOldPhoneTest {
         )
     }
 
-    private fun address(tag: String) = "https://example.invalid/$tag.apk"
+    private fun address(tag: String) = "https://github.com/Errnolink/tsuzuki/releases/download/$tag/tsuzuki-universal.apk"
 
     @Test
     fun `a release for Android 11 is not offered on Android 10`() {

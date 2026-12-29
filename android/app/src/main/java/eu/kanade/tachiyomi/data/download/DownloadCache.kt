@@ -112,6 +112,7 @@ class DownloadCache(
         get() = File(context.cacheDir, "dl_index_cache_v3")
 
     private val rootDownloadsDirMutex = Mutex()
+    @Volatile
     private var rootDownloadsDir = RootDirectory(null)
 
     init {
@@ -119,38 +120,44 @@ class DownloadCache(
         scope.launch {
             rootDownloadsDirMutex.withLock {
                 // Tsuzuki: asks the chosen folder's provider, so it is done here and not by the first screen
-                rootDownloadsDir = RootDirectory(storageManager.getDownloadsDirectory())
+                val folder = storageManager.getDownloadsDirectory()
+                rootDownloadsDir = RootDirectory(folder)
                 try {
                     if (diskCacheFile.exists()) {
                         val diskCache = diskCacheFile.inputStream().use {
                             ProtoBuf.decodeFromByteArray<RootDirectory>(it.readBytes())
                         }
-                        // KMK -->
-                        // The disk cache stores a folder shared by several source ids once per id, so link
-                        // those ids to one copy again, as renewCache does
-                        val sourceDirsByUri = (diskCache.sourceDirs.values + diskCache.namedSourceDirs.values)
-                            .mapNotNull { sourceDir -> sourceDir.dir?.uri?.let { it to sourceDir } }
-                            .toMap()
-                        diskCache.sourceDirs = diskCache.sourceDirs.mapValues { (_, sourceDir) ->
-                            sourceDir.dir?.uri?.let { sourceDirsByUri[it] } ?: sourceDir
-                        }
-                        diskCache.namedSourceDirs = if (diskCache.namedSourceDirs.isNotEmpty()) {
-                            diskCache.namedSourceDirs.mapValues { (_, sourceDir) ->
+                        // An index of another folder says nothing of this one: it was moved or chosen anew while the app was closed.
+                        if (diskCache.dir?.uri?.toString() != folder?.uri?.toString()) {
+                            diskCacheFile.delete()
+                        } else {
+                            // KMK -->
+                            // The disk cache stores a folder shared by several source ids once per id, so link
+                            // those ids to one copy again, as renewCache does
+                            val sourceDirsByUri = (diskCache.sourceDirs.values + diskCache.namedSourceDirs.values)
+                                .mapNotNull { sourceDir -> sourceDir.dir?.uri?.let { it to sourceDir } }
+                                .toMap()
+                            diskCache.sourceDirs = diskCache.sourceDirs.mapValues { (_, sourceDir) ->
                                 sourceDir.dir?.uri?.let { sourceDirsByUri[it] } ?: sourceDir
                             }
-                        } else {
-                            diskCache.sourceDirs.values
-                                .mapNotNull { sourceDir -> sourceDir.dir?.name?.lowercase()?.let { it to sourceDir } }
-                                .toMap()
-                        }
-                        // KMK <--
-                        rootDownloadsDir = diskCache
-                        // An index written before folders were kept by name can lack a preserved one, so the
-                        // folders are read again before the index is trusted
-                        lastRenew = if (diskCache.namedSourceDirs.isEmpty() && diskCache.sourceDirs.isNotEmpty()) {
-                            0L
-                        } else {
-                            System.currentTimeMillis()
+                            diskCache.namedSourceDirs = if (diskCache.namedSourceDirs.isNotEmpty()) {
+                                diskCache.namedSourceDirs.mapValues { (_, sourceDir) ->
+                                    sourceDir.dir?.uri?.let { sourceDirsByUri[it] } ?: sourceDir
+                                }
+                            } else {
+                                diskCache.sourceDirs.values
+                                    .mapNotNull { sourceDir -> sourceDir.dir?.name?.lowercase()?.let { it to sourceDir } }
+                                    .toMap()
+                            }
+                            // KMK <--
+                            rootDownloadsDir = diskCache
+                            // An index written before folders were kept by name can lack a preserved one, so the
+                            // folders are read again before the index is trusted
+                            lastRenew = if (diskCache.namedSourceDirs.isEmpty() && diskCache.sourceDirs.isNotEmpty()) {
+                                0L
+                            } else {
+                                System.currentTimeMillis()
+                            }
                         }
                     }
                 } catch (e: Throwable) {
@@ -165,13 +172,16 @@ class DownloadCache(
             .launchIn(scope)
     }
 
-    private fun findCachedSourceDir(sourceId: Long, sourceDirName: String?): SourceDirectory? {
+    private fun findCachedSourceDir(sourceId: Long, sourceDirName: String?): SourceDirectory? =
+        findCachedSourceDir(rootDownloadsDir, sourceId, sourceDirName)
+
+    private fun findCachedSourceDir(root: RootDirectory, sourceId: Long, sourceDirName: String?): SourceDirectory? {
         if (!sourceDirName.isNullOrBlank()) {
-            return rootDownloadsDir.namedSourceDirs[sourceDirName.lowercase()]
-                ?: rootDownloadsDir.sourceDirs.values
+            return root.namedSourceDirs[sourceDirName.lowercase()]
+                ?: root.sourceDirs.values
                     .firstOrNull { it.dir?.name.equals(sourceDirName, ignoreCase = true) }
         }
-        return rootDownloadsDir.sourceDirs[sourceId]
+        return root.sourceDirs[sourceId]
     }
 
     fun getDownloadedChapterIds(chapters: List<Chapter>, mangaTitle: String, sourceId: Long): Set<Long> =
@@ -189,12 +199,12 @@ class DownloadCache(
         val resolvedMangaDir = mangaDirName?.takeIf { it.isNotBlank() } ?: provider.getMangaDirName(mangaTitle)
         val sourceDir = findCachedSourceDir(sourceId, sourceDirName)
         if (sourceDir != null) {
-            val mangaDir = sourceDir.mangaDirs[resolvedMangaDir] ?: return emptySet()
-            if (mangaDir.chapterDirs.isEmpty()) return emptySet()
+            val cached = sourceDir.mangaDirs[resolvedMangaDir]?.chapterDirs ?: return emptySet()
+            if (cached.isEmpty()) return emptySet()
             return chapters
                 .filter { chapter ->
                     provider.getValidChapterDirNames(chapter.name, chapter.scanlator, chapter.url)
-                        .any { it in mangaDir.chapterDirs }
+                        .any { it in cached }
                 }
                 .mapTo(HashSet()) { it.id }
         }
@@ -287,13 +297,10 @@ class DownloadCache(
         renewCache()
 
         // The disk index stores a folder shared by several ids (or namedSourceDirs) as one instance
-        return (rootDownloadsDir.sourceDirs.values + rootDownloadsDir.namedSourceDirs.values)
-            .distinct()
-            .sumOf { sourceDir ->
-                sourceDir.mangaDirs.values.sumOf { mangaDir ->
-                    mangaDir.chapterDirs.size
-                }
-            }
+        val root = rootDownloadsDir
+        return (root.sourceDirs.values + root.namedSourceDirs.values).distinct().sumOf { sourceDir ->
+            sourceDir.mangaDirs.values.sumOf { mangaDir -> mangaDir.chapterDirs.size }
+        }
     }
 
     /**
@@ -315,8 +322,7 @@ class DownloadCache(
         renewCache()
 
         val resolvedMangaDir = mangaDirName?.takeIf { it.isNotBlank() } ?: provider.getMangaDirName(mangaTitle)
-        val sourceDir = findCachedSourceDir(sourceId, sourceDirName)
-        if (sourceDir != null) {
+        findCachedSourceDir(sourceId, sourceDirName)?.let { sourceDir ->
             return sourceDir.mangaDirs[resolvedMangaDir]?.chapterDirs?.size ?: 0
         }
         if (lastRenew == 0L && !sourceDirName.isNullOrBlank()) {
@@ -552,7 +558,7 @@ class DownloadCache(
         rootDownloadsDirMutex.withLock {
             val sourceDir = rootDownloadsDir.sourceDirs[manga.source] ?: return
             val oldMangaDirName = provider.getMangaDirName(/* KMK --> */ manga.ogTitle /* KMK --> */)
-            var oldChapterDirs: MutableSet<String>? = null
+            var oldChapterDirs: Set<String>? = null
             // Save the old name's cached chapter dirs
             if (sourceDir.mangaDirs.containsKey(oldMangaDirName)) {
                 oldChapterDirs = sourceDir.mangaDirs[oldMangaDirName]?.chapterDirs
@@ -750,7 +756,7 @@ class DownloadCache(
             delay(1000)
             ensureActive()
             try {
-                val bytes = ProtoBuf.encodeToByteArray(rootDownloadsDir)
+                val bytes = rootDownloadsDirMutex.withLock { ProtoBuf.encodeToByteArray(rootDownloadsDir) }
                 ensureActive()
                 diskCacheFile.writeBytes(bytes)
             } catch (e: CancellationException) {
@@ -776,8 +782,10 @@ private class RootDirectory(
     @Serializable(with = UniFileAsStringSerializer::class)
     val dir: UniFile?,
     @ProtoNumber(2)
+    @Volatile
     var sourceDirs: Map<Long, SourceDirectory> = mapOf(),
     @ProtoNumber(3)
+    @Volatile
     var namedSourceDirs: Map<String, SourceDirectory> = mapOf(),
 )
 
@@ -788,6 +796,7 @@ private class RootDirectory(
 private class SourceDirectory(
     @Serializable(with = UniFileAsStringSerializer::class)
     val dir: UniFile?,
+    @Volatile
     var mangaDirs: Map<String, MangaDirectory> = mapOf(),
 )
 
@@ -798,7 +807,8 @@ private class SourceDirectory(
 private class MangaDirectory(
     @Serializable(with = UniFileAsStringSerializer::class)
     val dir: UniFile?,
-    var chapterDirs: MutableSet<String> = mutableSetOf(),
+    // Readers can finish using the previous set while a writer publishes its replacement.
+    @Volatile var chapterDirs: Set<String> = emptySet(),
 )
 
 private object UniFileAsStringSerializer : KSerializer<UniFile?> {

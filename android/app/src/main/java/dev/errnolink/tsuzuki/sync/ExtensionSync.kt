@@ -11,6 +11,7 @@ import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.api.ExtensionApi
+import dev.errnolink.tsuzuki.extension.ExtensionApkVerifier
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.extension.util.ExtensionLoader
 import eu.kanade.tachiyomi.network.NetworkHelper
@@ -441,6 +442,9 @@ object ExtensionSync {
         available: Extension.Available,
         approvedStores: List<ExtensionStore>,
     ): Change {
+        if (!ExtensionApkVerifier.canStage(available.pkgName, available.pkgName)) {
+            return Change(available.pkgName, Action.FAILED, ExtensionSyncRules.REASON_INSTALL_FAILED)
+        }
         val tmpFile = File(context.cacheDir, "ext_sync_${available.pkgName}.apk")
         return try {
             val request = Request.Builder().url(available.apkUrl).build()

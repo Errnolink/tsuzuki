@@ -40,7 +40,7 @@ class AddTracks(
 ) {
 
     // TODO: update all trackers based on common data
-    suspend fun bind(tracker: Tracker, item: Track, mangaId: Long) = withNonCancellableContext {
+    suspend fun bind(tracker: Tracker, item: Track, mangaId: Long, userEdit: Boolean = false) = withNonCancellableContext {
         withIOContext {
             val isConverted = isMergeUseEnabled() && mergeOriginRepository?.isConverted(mangaId) == true
             val allChapters = if (isConverted) {
@@ -53,7 +53,7 @@ class AddTracks(
 
             var track = item.toDomainTrack(idRequired = false) ?: return@withIOContext
 
-            insertTrack.await(track)
+            insertTrack.await(track, userEdit = userEdit)
 
             // TODO: merge into [SyncChapterProgressWithTrack]?
             // Update chapter progress if newer chapters marked read locally

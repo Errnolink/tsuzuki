@@ -32,17 +32,23 @@ import java.io.File
 
 class StorageManager(
     private val context: Context,
-    storagePreferences: StoragePreferences,
+    private val storagePreferences: StoragePreferences,
 ) {
 
     private val scope = CoroutineScope(Dispatchers.IO)
 
-    // Tsuzuki: opening the folder asks its provider, so the first use does it and not the first screen
+    // Tsuzuki: opening the folder asks its provider, so the first use does it and not the first screen.
+    // A folder that is not there yet is asked for again on every use: a card can be mounted later.
     @Volatile
     private var openedBaseDir = lazy { getBaseDir(storagePreferences.baseStorageDirectory().get()) }
 
     private val baseDir: UniFile?
-        get() = openedBaseDir.value
+        get() {
+            openedBaseDir.value?.let { return it }
+            // Still not there: ask again next time, as a card that was missing can be mounted later.
+            openedBaseDir = lazy { getBaseDir(storagePreferences.baseStorageDirectory().get()) }
+            return openedBaseDir.value
+        }
 
     private val _changes: Channel<Unit> = Channel(Channel.UNLIMITED)
     val changes = _changes.receiveAsFlow()

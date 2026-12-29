@@ -21,7 +21,7 @@ WHERE chapter_id IN :chapterIds;
 totalsForInProgress:
 SELECT T.chapter_id, T.total_pages
 FROM tsuzuki_page_totals T
-JOIN chapters C
+CROSS JOIN chapters C
 ON C._id = T.chapter_id
 WHERE C.read = 0
 AND C.last_page_read > 0;

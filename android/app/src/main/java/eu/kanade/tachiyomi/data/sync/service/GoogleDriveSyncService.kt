@@ -9,13 +9,14 @@ import com.google.api.client.googleapis.auth.oauth2.GoogleAuthorizationCodeFlow
 import com.google.api.client.googleapis.auth.oauth2.GoogleAuthorizationCodeTokenRequest
 import com.google.api.client.googleapis.auth.oauth2.GoogleClientSecrets
 import com.google.api.client.googleapis.auth.oauth2.GoogleCredential
-import com.google.api.client.googleapis.auth.oauth2.GoogleTokenResponse
 import com.google.api.client.http.InputStreamContent
 import com.google.api.client.http.javanet.NetHttpTransport
 import com.google.api.client.json.gson.GsonFactory
 import com.google.api.services.drive.Drive
 import com.google.api.services.drive.DriveScopes
 import com.google.api.services.drive.model.File
+import dev.errnolink.tsuzuki.data.track.TrackerOAuth
+import eu.kanade.tachiyomi.util.PkceUtil
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.tachiyomi.data.backup.models.Backup
 import kotlinx.coroutines.launch
@@ -72,25 +73,11 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
             val remoteSData = pullSyncData()
 
             if (remoteSData != null) {
-                // Get local unique device ID
-                val localDeviceId = syncPreferences.uniqueDeviceID()
-                val lastSyncDeviceId = remoteSData.deviceId
-
-                // Log the device IDs
-                logcat(LogPriority.DEBUG, "SyncService") {
-                    "Local device ID: $localDeviceId, Last sync device ID: $lastSyncDeviceId"
-                }
-
-                // check if the last sync was done by the same device if so overwrite the remote data with the local data
-                return if (lastSyncDeviceId == localDeviceId) {
-                    pushSyncData(toFile(syncData))
-                    SyncResult(requireNotNull(syncData.backup), changed = false)
-                } else {
-                    // Merge the local and remote sync data
-                    val mergedSyncData = mergeFile(syncData, remoteSData)
-                    pushSyncData(mergedSyncData)
-                    SyncResult(fromFile(requireNotNull(mergedSyncData.backup)), changed = true)
-                }
+                // The last writer may have stopped after uploading, before saving these titles locally.
+                // Drive already returned the full body, so merge it even when this phone wrote it.
+                val merged = mergeFile(syncData, remoteSData)
+                pushSyncData(merged)
+                return SyncResult(fromFile(requireNotNull(merged.backup)), changed = true)
             }
 
             pushSyncData(toFile(syncData))
@@ -123,8 +110,7 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
                 GZIPInputStream(inputStream).use { gzipInputStream ->
                     val byteArray = gzipInputStream.readBytes()
                     val backup = protoBuf.decodeFromByteArray(Backup.serializer(), byteArray)
-                    val deviceId = fileList[0].appProperties["deviceId"] ?: ""
-                    return SyncData(deviceId = deviceId, backup = backup)
+                    return SyncData(backup = backup)
                 }
             }
         } catch (e: Exception) {
@@ -187,25 +173,13 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
         lastSynced.rememberTitles(backup.backupManga)
     }
 
-    private fun getAppDataFileList(drive: Drive): MutableList<File> {
-        try {
-            // Search for the existing file by name in the appData folder
-            val query = "mimeType='application/x-gzip' and name = '$remoteFileName'"
-            val fileList = drive.files()
-                .list()
-                .setSpaces("appDataFolder")
-                .setQ(query)
-                .setFields("files(id, name, createdTime, appProperties)")
-                .execute()
-                .files
-            logcat { "AppData folder file list: $fileList" }
-
-            return fileList
-        } catch (e: Exception) {
-            logcat(LogPriority.ERROR, throwable = e) { "Error no sync data found in appData folder" }
-            return mutableListOf()
-        }
-    }
+    private fun getAppDataFileList(drive: Drive): MutableList<File> =
+        drive.files().list()
+            .setSpaces("appDataFolder")
+            .setQ("name = '$remoteFileName' and trashed = false")
+            .setOrderBy("modifiedTime desc")
+            .setFields("files(id)")
+            .execute().files
 
     suspend fun deleteSyncDataFromGoogleDrive(): DeleteSyncDataStatus {
         val drive = googleDriveService.driveService
@@ -247,6 +221,7 @@ class GoogleDriveService(private val context: Context) {
     var driveService: Drive? = null
     companion object {
         const val REDIRECT_URI = "eu.kanade.google.oauth:/oauth2redirect"
+        internal const val LOGIN = "google-drive"
 
         fun isConfigured(context: Context): Boolean {
             return try {
@@ -315,9 +290,14 @@ class GoogleDriveService(private val context: Context) {
             listOf(DriveScopes.DRIVE_FILE, DriveScopes.DRIVE_APPDATA),
         ).setAccessType("offline").build()
 
+        val codes = PkceUtil.generateS256Codes()
+        val session = TrackerOAuth.instance.begin(LOGIN, codes.codeVerifier)
         return flow.newAuthorizationUrl()
             .setRedirectUri(REDIRECT_URI)
             .setApprovalPrompt("force")
+            .setState(session.state)
+            .set("code_challenge", codes.codeChallenge)
+            .set("code_challenge_method", "S256")
             .build()
     }
     internal suspend fun refreshToken() = withIOContext {
@@ -409,6 +389,7 @@ class GoogleDriveService(private val context: Context) {
      */
     fun handleAuthorizationCode(
         authorizationCode: String,
+        verifier: String,
         activity: Activity,
         onSuccess: () -> Unit,
         onFailure: (String) -> Unit,
@@ -419,19 +400,18 @@ class GoogleDriveService(private val context: Context) {
             context.assets.open("client_secrets.json").reader(),
         )
 
-        val tokenResponse: GoogleTokenResponse = GoogleAuthorizationCodeTokenRequest(
-            NetHttpTransport(),
-            jsonFactory,
-            secrets.installed.clientId,
-            secrets.installed.clientSecret,
-            authorizationCode,
-            REDIRECT_URI,
-        ).setGrantType("authorization_code").execute()
-
         try {
+            val tokenResponse = GoogleAuthorizationCodeTokenRequest(
+                NetHttpTransport(),
+                jsonFactory,
+                secrets.installed.clientId,
+                secrets.installed.clientSecret,
+                authorizationCode,
+                REDIRECT_URI,
+            ).set("code_verifier", verifier).execute()
             // Save the access token and refresh token
-            val accessToken = tokenResponse.accessToken
-            val refreshToken = tokenResponse.refreshToken
+            val accessToken = requireNotNull(tokenResponse.accessToken?.takeIf { it.isNotBlank() })
+            val refreshToken = requireNotNull(tokenResponse.refreshToken?.takeIf { it.isNotBlank() })
 
             // Save the tokens to SyncPreferences
             syncPreferences.googleDriveAccessToken().set(accessToken)
@@ -444,9 +424,9 @@ class GoogleDriveService(private val context: Context) {
                 onSuccess()
             }
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, throwable = e) { "Failed to handle authorization code" }
+            logcat(LogPriority.ERROR) { "Failed to handle authorization code" }
             activity.runOnUiThread {
-                onFailure(e.localizedMessage ?: "Unknown error")
+                onFailure(context.stringResource(MR.strings.tsuzuki_tracker_login_failed))
             }
         }
     }

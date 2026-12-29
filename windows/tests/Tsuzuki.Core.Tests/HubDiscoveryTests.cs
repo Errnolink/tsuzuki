@@ -11,6 +11,28 @@ namespace Tsuzuki.Core.Tests;
 public class HubDiscoveryTests(ITestOutputHelper output)
 {
     [Fact]
+    public async Task Reopening_devices_after_a_network_change_updates_the_running_hub_and_qr()
+    {
+        var (db, store) = TestLib.NewLibrary();
+        using var database = db;
+        var host = "192.0.2.11";
+        using var hub = new SyncHub(db, store, preferredPort: 0, thisPcOnly: true) { Addresses = port => [$"http://{host}:{port}"] };
+        await hub.FollowPhoneAsync(true);
+        var first = hub.GetPairing();
+        var port = hub.Status.Port;
+        var changes = 0;
+        hub.StatusChanged += (_, _) => changes++;
+        host = "192.0.2.12";
+        await hub.FollowPhoneAsync(true);
+        var second = hub.GetPairing();
+
+        Assert.Equal($"http://{host}:{port}", second.PrimaryUrl);
+        Assert.Contains(Uri.EscapeDataString(second.PrimaryUrl), second.DeepLink);
+        Assert.Equal(first.ApiKey, second.ApiKey);
+        Assert.Equal(1, changes);
+    }
+
+    [Fact]
     public async Task ChallengeProvesEndpointAndCursorWithoutDisclosingEitherCredentialOrLibrary()
     {
         var (db, store) = TestLib.NewLibrary();

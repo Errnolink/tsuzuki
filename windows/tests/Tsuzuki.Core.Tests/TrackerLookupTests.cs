@@ -92,17 +92,94 @@ public sealed class TrackerLookupTests
         Assert.Equal("https://api.mangaupdates.com/v1/series/" + id, site.Address!.ToString());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Expired_password_logins_request_sign_in_instead_of_retrying_forever(bool kitsu)
+    {
+        var vault = new Vault();
+        vault.Write(TrackerIds.Kitsu, "expired\n21");
+        vault.Write(TrackerIds.MangaUpdates, "expired");
+        var site = new Site("{}") { Status = HttpStatusCode.Unauthorized };
+        var client = new HttpClient(site);
+        ITracker tracker = kitsu ? new KitsuTracker(client, vault) : new MangaUpdatesTracker(client, vault);
+        await Assert.ThrowsAsync<TrackerSignInException>(() => tracker.RefreshAsync(new() { MediaId = 42, LibraryId = 7 }, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Updating_a_Kitsu_link_without_an_entry_id_finds_the_entry_and_keeps_web_dates()
+    {
+        var site = new Site("""{"data":[{"id":"123","attributes":{"progress":4,"startedAt":"2026-10-08T00:00:00Z","finishedAt":"2026-11-18"}}]}""");
+        var vault = new Vault();
+        vault.Write(TrackerIds.Kitsu, "old-login\n21");
+        var tracker = new KitsuTracker(new HttpClient(site), vault, new AutoClock());
+        var track = new Tsuzuki.Core.Proto.BackupTracking { MediaId = 42, LastChapterRead = 7, Score = 0.5f };
+        var ct = TestContext.Current.CancellationToken;
+        var entry = await tracker.RefreshAsync(track, ct);
+        Assert.Equal(TrackDates.Of(2026, 10, 8), entry!.StartedReadingDate);
+        Assert.Equal(TrackDates.Of(2026, 11, 18), entry.FinishedReadingDate);
+        await tracker.UpdateAsync(track, ct);
+
+        Assert.EndsWith("/library-entries/123", site.Address!.AbsolutePath);
+        var attributes = JsonNode.Parse(site.Body!)!["data"]!["attributes"]!.AsObject();
+        Assert.False(attributes.ContainsKey("startedAt"));
+        Assert.False(attributes.ContainsKey("finishedAt"));
+        Assert.Equal(7, attributes["progress"]!.GetValue<int>());
+        Assert.Equal(2, attributes["ratingTwenty"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task Kitsu_renews_an_expired_session_after_restart_and_creates_a_missing_entry()
+    {
+        var site = new KitsuSite();
+        var vault = new Vault();
+        var client = new HttpClient(site);
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new AutoClock();
+        await new KitsuTracker(client, vault, clock).LoginAsync("name", "password", ct);
+        var tracker = new KitsuTracker(client, vault, clock);
+        var track = new Tsuzuki.Core.Proto.BackupTracking { MediaId = 42, LastChapterRead = 7 };
+        await tracker.UpdateAsync(track, ct);
+        Assert.Equal("Bearer renewed", site.Authorization);
+        Assert.Equal("/api/edge/library-entries/99", site.Patched);
+        Assert.Equal(99, track.LibraryId);
+    }
+
+    private sealed class KitsuSite : HttpMessageHandler
+    {
+        public string? Patched { get; private set; }
+        public string? Authorization { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            Authorization = request.Headers.Authorization?.ToString();
+            if (request.Method == HttpMethod.Patch) Patched = path;
+            var content = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
+            var json = path switch
+            {
+                "/api/oauth/token" when content.Contains("refresh_token=renew-me") => """{"access_token":"renewed","expires_in":600}""",
+                "/api/oauth/token" => """{"access_token":"old","refresh_token":"renew-me","expires_in":0}""",
+                "/api/edge/users" => """{"data":[{"id":"21"}]}""",
+                "/api/edge/library-entries" when request.Method == HttpMethod.Post => """{"data":{"id":"99"}}""",
+                _ => """{"data":[]}""",
+            };
+            return new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+        }
+    }
+
     private sealed class Site(string answer) : HttpMessageHandler
     {
         public string? Body { get; private set; }
 
         public Uri? Address { get; private set; }
+        public HttpStatusCode Status { get; init; } = HttpStatusCode.OK;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
             Address = request.RequestUri;
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(answer, Encoding.UTF8, "application/json") };
+            return new HttpResponseMessage(Status) { Content = new StringContent(answer, Encoding.UTF8, "application/json") };
         }
     }
 

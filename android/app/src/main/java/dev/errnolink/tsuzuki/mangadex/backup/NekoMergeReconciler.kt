@@ -52,7 +52,7 @@ object NekoMergeReconciler {
             logcat(LogPriority.ERROR, e) { "Neko merge duplicate repair failed" }
             0
         }
-        val candidates = handler.awaitList { mangasQueries.getAll(MangaMapper::mapManga) }
+        val candidates = handler.awaitList { mangasQueries.getPendingNekoMerges(MangaMapper::mapManga) }
             .filter { NekoBackupMapper.UNRESOLVED_CHAPTERS in it.memo.keys }
         if (candidates.isEmpty()) return Summary(0, repaired)
 
@@ -81,6 +81,7 @@ object NekoMergeReconciler {
     }
 
     private suspend fun repairMergeDuplicates(): Int {
+        if (!handler.awaitOne { mergedQueries.hasAny() }) return 0
         return handler.await(inTransaction = true) {
             val ids = mergedQueries.getFavoriteMergeChildren(exh.source.MERGED_SOURCE_ID).executeAsList()
             if (ids.isEmpty()) return@await 0
@@ -125,15 +126,19 @@ object NekoMergeReconciler {
     ): Int {
         // Read again: another run or a sync may have come between.
         val manga = mangaById(id) ?: return 0
-        val references = mergedQueries.selectByMergeUrl(manga.url, MergedMangaMapper::map).executeAsList()
+        val mergeId = if (manga.source == exh.source.MERGED_SOURCE_ID) {
+            manga.id
+        } else {
+            mergedQueries.infoParent(manga.id, manga.url).executeAsList().singleOrNull() ?: return 0
+        }
+        val references = mergedQueries.selectByMergeId(mergeId, MergedMangaMapper::map).executeAsList()
         val parent = references.firstOrNull() ?: return 0
-        val mergeId = parent.mergeId ?: return 0
 
         // The import writes the same note on the merged title and on its MangaDex title, which holds the old rows.
         val mangaDex = references.firstOrNull { it.isInfoManga }?.mangaId?.let { mangaById(it) }
-            ?.takeIf { it.url == manga.url && NekoBackupMapper.MERGE_MANGA_LIST in it.memo }
+            ?.takeIf { NekoBackupMapper.MERGE_MANGA_LIST in it.memo }
         val noted = listOfNotNull(manga, mangaDex, mangaById(mergeId)).distinctBy { it.id }
-            .filter { it.url == manga.url && NekoBackupMapper.UNRESOLVED_CHAPTERS in it.memo }
+            .filter { NekoBackupMapper.UNRESOLVED_CHAPTERS in it.memo }
 
         // What the MangaDex title no longer notes was linked by an earlier run that forgot the merged title's copy.
         val chapters = (mangaDex ?: manga).memo.unresolved()

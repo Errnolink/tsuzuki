@@ -2,6 +2,8 @@ package dev.errnolink.tsuzuki.ui.settings
 
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import dev.errnolink.tsuzuki.designsystem.TsuzukiSpacing
 import dev.errnolink.tsuzuki.designsystem.PillButton
 
 import android.content.ActivityNotFoundException
@@ -61,7 +63,23 @@ class TsuzukiCreateBackupScreen : Screen() {
         SettingsScaffold(
             title = stringResource(MR.strings.pref_create_backup),
             navigateUp = navigator::pop,
-            bottomBar = {
+        ) {
+            if (DeviceUtil.isMiui && DeviceUtil.isMiuiOptimizationDisabled()) {
+                item {
+                    WarningBanner(MR.strings.restore_miui_warning)
+                }
+            }
+            item {
+                SettingsSection(MR.strings.label_library) {
+                    Options(BackupOptions.libraryOptions, state, model)
+                }
+            }
+            item {
+                SettingsSection(MR.strings.label_settings) {
+                    Options(BackupOptions.settingsOptions, state, model)
+                }
+            }
+            item {
                 PillButton(
                     stringResource(MR.strings.action_create),
                     {
@@ -77,28 +95,12 @@ class TsuzukiCreateBackupScreen : Screen() {
                             }
                         }
                     },
-                    Modifier.fillMaxWidth(), enabled = state.options.canCreate(), large = true,
+                    Modifier.fillMaxWidth().padding(horizontal = TsuzukiSpacing.gutter),
+                    enabled = state.options.canCreate(),
+                    large = true,
                 )
-            },
-        ) {
-                    if (DeviceUtil.isMiui && DeviceUtil.isMiuiOptimizationDisabled()) {
-                        item {
-                            WarningBanner(MR.strings.restore_miui_warning)
-                        }
-                    }
-
-                    item {
-                        SettingsSection(MR.strings.label_library) {
-                            Options(BackupOptions.libraryOptions, state, model)
-                        }
-                    }
-
-                    item {
-                        SettingsSection(MR.strings.label_settings) {
-                            Options(BackupOptions.settingsOptions, state, model)
-                        }
-                    }
-                }
+            }
+        }
     }
 
     @Composable

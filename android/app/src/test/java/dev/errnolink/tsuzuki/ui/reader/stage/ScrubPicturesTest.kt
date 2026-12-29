@@ -51,6 +51,25 @@ class ScrubPicturesTest {
     private fun TestScope.pictures() = ScrubPictures(backgroundScope, pages::getOrNull) { page -> decoded += page.index; Picture }
 
     @Test
+    fun `the closest previews survive the budget without decoding evicted neighbours in a loop`() = runTest {
+        pages.forEach { it.status = Page.State.Ready }
+        val pictures = ScrubPictures(backgroundScope, pages::getOrNull) { page ->
+            decoded += page.index
+            check(decoded.size <= 10)
+            object : ImageBitmap by Picture {
+                override val width = 800
+                override val height = 4000
+            }
+        }
+        pictures.show(nearestFirst(8, 2, 24))
+        runCurrent()
+        assertEquals(listOf(7, 8, 9), pages.indices.filter { pictures[it] != null })
+        pictures.show(nearestFirst(10, 2, 24))
+        runCurrent()
+        assertEquals(listOf(9, 10, 11), pages.indices.filter { pictures[it] != null })
+    }
+
+    @Test
     fun `a page that is here shows at once, the one under the finger first`() = runTest {
         pages.forEach { it.status = Page.State.Ready }
         val pictures = pictures()

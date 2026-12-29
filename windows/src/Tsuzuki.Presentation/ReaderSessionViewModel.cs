@@ -9,6 +9,7 @@ public enum ReaderStepKind
     Page,
     FinishChapter,
     NextChapter,
+    SkipChapter,
     PreviousChapter,
     HideEndCard,
 }
@@ -57,6 +58,24 @@ public sealed class ReaderSessionViewModel
         return lastShown >= pageCount - 1 ? new ReaderStep(ReaderStepKind.FinishChapter) : new ReaderStep(ReaderStepKind.Page, lastShown + 1);
     }
 
+    public ReaderStep SkipNext(bool strip, bool endCardShown, int pageCount, int lastShown)
+    {
+        if (endCardShown)
+        {
+            return Neighbour(1) is { } next ? new ReaderStep(ReaderStepKind.NextChapter, Chapter: next) : new ReaderStep(ReaderStepKind.None);
+        }
+        if (!strip && pageCount > 0 && lastShown >= pageCount - 1)
+        {
+            return new ReaderStep(ReaderStepKind.FinishChapter);
+        }
+        return Neighbour(1) is { } skipped ? new ReaderStep(ReaderStepKind.SkipChapter, Chapter: skipped) : new ReaderStep(ReaderStepKind.None);
+    }
+
+    public static int? StripPage(int? centeredPage, int pageCount, double offset, double scrollableHeight) =>
+        centeredPage == pageCount || (scrollableHeight > 0 && offset > 0 && offset >= scrollableHeight - 2)
+            ? pageCount - 1
+            : centeredPage;
+
     public ReaderStep Previous(bool strip, bool endCardShown, int pageCount, int firstShown)
     {
         if (strip)
@@ -76,6 +95,38 @@ public sealed class ReaderSessionViewModel
             return Neighbour(-1) is { } previous ? new ReaderStep(ReaderStepKind.PreviousChapter, Chapter: previous) : new ReaderStep(ReaderStepKind.None);
         }
         return new ReaderStep(ReaderStepKind.Page, firstShown - 1);
+    }
+
+    private (long Chapter, int Page)? pending;
+    private int progressRevision;
+
+    public void QueueProgress(long chapterId, int page)
+    {
+        progressRevision++;
+        pending = (chapterId, page);
+    }
+
+    public void ClearProgress()
+    {
+        progressRevision++;
+        pending = null;
+    }
+
+    public async Task FlushProgressAsync(Func<long, int, Task> save, Action retry)
+    {
+        if (pending is not { } position) return;
+        pending = null;
+        var revision = progressRevision;
+        try
+        {
+            await save(position.Chapter, position.Page);
+        }
+        catch when (revision == progressRevision)
+        {
+            pending = position;
+            retry();
+            throw;
+        }
     }
 
     private int CurrentIndex()

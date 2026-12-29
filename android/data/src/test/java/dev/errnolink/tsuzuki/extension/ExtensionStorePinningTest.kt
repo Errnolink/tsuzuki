@@ -415,6 +415,25 @@ class ExtensionStorePinningTest {
     }
 
     @Test
+    fun `a failed store is reported even when another store offers an update`() = runBlocking {
+        val first = "https://first.invalid/index.json"
+        val second = "https://second.invalid/index.json"
+        for (url in listOf(first, second)) {
+            db.extension_storeQueries.upsert(url, url, url, KEY_A, url, null, false, null, true)
+            responses[url] = v2StoreJson(signingKey = KEY_A)
+        }
+        assertEquals(2, repository.fetchExtensions(emptySet()).size)
+        responses.remove(first)
+        responses[second] = v2StoreJson(signingKey = KEY_A).replace("extension.en.example", "extension.en.changed")
+        val failures = mutableListOf<Throwable>()
+        val mixed = repository.fetchExtensions(emptySet()) { failures += it }
+        assertEquals(listOf("changed"), mixed.map { it.pkgName.substringAfterLast('.') })
+        assertEquals(1, failures.size)
+        repository.fetchExtensions(setOf(first)) { failures += it }
+        assertEquals(1, failures.size)
+    }
+
+    @Test
     fun `approve rejects stores without valid signing key`() = runBlocking {
         val url = "https://pref.invalid/repo.json"
         repository.insertFromPreference(url, "Migrated Pref")

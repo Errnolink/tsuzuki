@@ -45,6 +45,10 @@ SELECT * FROM merged WHERE merge_id = ?;
 selectByMergeUrl:
 SELECT * FROM merged WHERE merge_url = ?;
 
+infoParent:
+SELECT merge_id FROM merged
+WHERE info_manga = 1 AND manga_id = :id AND rtrim(merge_url, '/') = rtrim(:url, '/');
+
 activeParent:
 SELECT parent._id
 FROM merged AS ref
@@ -67,6 +71,9 @@ UPDATE manga_sync SET manga_id = :target
 WHERE manga_id = :origin AND sync_id NOT IN (
     SELECT sync_id FROM manga_sync WHERE manga_id = :target
 );
+
+hasAny:
+SELECT EXISTS(SELECT 1 FROM merged);
 
 getFavoriteMergeChildren:
 SELECT child._id

@@ -10,6 +10,8 @@ import eu.kanade.tachiyomi.data.sync.merge.Arrived
 import eu.kanade.tachiyomi.data.sync.merge.Known
 import eu.kanade.tachiyomi.data.sync.merge.MergeWire
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -131,15 +133,15 @@ internal class MergeFences(private val file: File) {
     private fun encode(title: GraphTitle): String = GraphJson.encodeToString(GraphTitle.serializer(), title)
 
     private fun write(held: Map<OriginKey, Known>) {
+        val new = File(file.path + ".new")
         try {
             val entries = held.entries.associate { (key, known) -> MergeWire.keyText(key) to Entry(known.generation, known.title?.let(::encode)) }
             file.parentFile?.mkdirs()
-            val new = File(file.path + ".new")
             new.writeText(json.encodeToString(codec, entries))
-            check(new.renameTo(file))
+            Files.move(new.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } catch (e: Exception) {
-            // The older file stays. What changed since then is fenced by the older generation, which loses nothing.
             logcat(LogPriority.WARN, e) { "The merge fences can't be kept" }
+            new.delete()
         }
     }
 

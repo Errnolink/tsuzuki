@@ -132,10 +132,10 @@ class SyncPreferences(
     }
 
     // KMK -->
-    fun webDavUrl() = preferenceStore.getString("connection_webdav_url", "")
-    fun webDavUsername() = preferenceStore.getString("connection_webdav_username", "")
-    fun webDavPassword() = preferenceStore.getString("connection_webdav_password", "")
-    fun webDavFolder() = preferenceStore.getString("connection_webdav_folder", "komikku")
+    fun webDavUrl() = deviceString("connection_webdav_url")
+    fun webDavUsername() = deviceString("connection_webdav_username")
+    fun webDavPassword() = deviceString("connection_webdav_password")
+    fun webDavFolder() = deviceString("connection_webdav_folder", "komikku")
     // KMK <--
 
     fun googleDriveAccessToken() = preferenceStore.getString(
@@ -266,10 +266,5 @@ class SyncPreferences(
         const val PREF_SYNC_EXTENSIONS = "pref_sync_extensions"
         const val PREF_SYNC_UNINSTALLS = "pref_sync_uninstalls"
         const val PREF_SYNC_EXTENSION_INSTALL_CONSENT = "pref_sync_extension_install_consent"
-
-        val LOCAL_ONLY_PREF_KEYS = setOf(
-            PREF_SYNC_EXTENSIONS,
-            PREF_SYNC_UNINSTALLS,
-        )
     }
 }

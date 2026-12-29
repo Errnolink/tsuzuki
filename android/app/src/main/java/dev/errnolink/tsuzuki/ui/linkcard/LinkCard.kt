@@ -139,12 +139,14 @@ internal fun LinkCard(model: LinkCardModel, state: LinkCardState, sheet: Growing
     val mangaId = page?.manga?.id
     val reduced = TsuzukiTheme.motion.reduced
     // The cover on its way: the picture, and where it lay in the card.
-    var image by remember(mangaId) { mutableStateOf<ImageBitmap?>(null) }
+    var image by remember(mangaId, page?.manga?.thumbnailUrl, page?.manga?.coverLastModified) { mutableStateOf<ImageBitmap?>(null) }
     val coverAt = remember { arrayOf(Rect.Zero) }
     val growing by remember { derivedStateOf { sheet.at > SheetCard } }
     val flies = growing && !reduced && image != null && mangaId != null
     val flight = remember(mangaId) { mangaId?.let { id -> HeroFlight(id, progress = { sheet.at.coerceIn(0f, 1f) }, closing = { false }) } }
-    SideEffect { if (flies) MangaHero.flight = flight else if (MangaHero.flight === flight) MangaHero.flight = null }
+    // Once the app's page takes over, a flight left standing would hide the cover on that page too.
+    var handedOver by remember(mangaId) { mutableStateOf(false) }
+    SideEffect { if (flies && !handedOver) MangaHero.flight = flight else if (MangaHero.flight === flight) MangaHero.flight = null }
     androidx.compose.runtime.DisposableEffect(flight) { onDispose { if (MangaHero.flight === flight) MangaHero.flight = null } }
 
     // The page is laid out once the card stands still, so that the first pull finds it ready.
@@ -160,10 +162,20 @@ internal fun LinkCard(model: LinkCardModel, state: LinkCardState, sheet: Growing
         growable = page != null && state.described,
         growLabel = stringResource(MR.strings.tsuzuki_link_open_page),
         onClosed = actions.closed,
-        onGrown = { mangaId?.let { actions.openPage(it, true) } },
+        onGrown = {
+            if (mangaId != null) {
+                handedOver = true
+                if (MangaHero.flight === flight) MangaHero.flight = null
+                TitleArrival.carry(mangaId, image)
+                actions.openPage(mangaId, true)
+            }
+        },
         page = {
             if (page != null && (pageReady || growing)) {
-                CompositionLocalProvider(LocalPreviewedTitle provides PreviewedTitle(page, state.next)) {
+                CompositionLocalProvider(
+                    LocalPreviewedTitle provides PreviewedTitle(page, state.next),
+                    LocalLinkCover provides image,
+                ) {
                     Box(Modifier.fillMaxSize().onlyToSee()) { TitlePreview() }
                 }
             }

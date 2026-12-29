@@ -147,6 +147,28 @@ class NekoMergeReconcilerTest {
     private val tables = listOf("mangas", "chapters", "history", "merged")
 
     @Test
+    fun `the child normalized on upgrade still supplies its actual reading place and history`() {
+        val before = held()
+        sql.execute(null, "UPDATE mangas SET url = url || '/' WHERE url = '/manga/one'", 0)
+        sql.execute(null, "UPDATE merged SET merge_url = '/manga/one/' WHERE merge_url = '/manga/one'", 0)
+        sql.execute(null, "UPDATE merged SET manga_url = '/manga/one/' WHERE manga_url = '/manga/one'", 0)
+        db.mangasQueries.plainMangaUrls(listOf(dexId))
+        db.mergedQueries.plainMangaUrls(listOf(dexId))
+        install()
+        assertEquals(4, repair().linkedChapters)
+        val after = db.mangasQueries.getAll(MangaMapper::mapManga).executeAsList()
+        val imported = after.single { it.source == dexId && it.url == "/manga/one" }
+        assertEquals(listOf("/dex/1"), chapters(imported).map { it.url })
+        assertTrue(after.none { NekoBackupMapper.UNRESOLVED_CHAPTERS in it.memo })
+        val target = after.single { it.source == weeb.id }
+        val history = db.historyQueries.getRestoreHistoryTargets(target.id).executeAsList().associateBy { it.chapterId }
+        chapters(target).forEach {
+            val row = history[it._id]
+            assertEquals(before[it.url], Progress(it.read, it.bookmark, it.last_page_read, row?.last_read?.time ?: 0L, row?.time_read ?: 0L))
+        }
+    }
+
+    @Test
     fun `the chapters move to the extension that is there now, with all their progress`() {
         val before = held()
         assertEquals(Progress(true, true, 0, 9_000, 300), before["/w/2"])

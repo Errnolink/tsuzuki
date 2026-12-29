@@ -51,6 +51,13 @@ public sealed partial class MangaDexLinkStore(LibraryDatabase db, ILibraryStore 
     private static readonly HashSet<long> MangaDexSources = [.. MangaDexIds.ExtensionLanguages.Select(MangaDexIds.For)];
     private static readonly string MangaDexSourceList = string.Join(",", MangaDexSources);
 
+    internal static string CanonicalUrl(long source, string url)
+    {
+        if (!url.EndsWith('/') || !url.StartsWith("/manga/", StringComparison.Ordinal) || !MangaDexSources.Contains(source)) return url;
+        var trimmed = url.TrimEnd('/');
+        return trimmed.Length == 43 && Guid.TryParseExact(trimmed.AsSpan(7), "D", out _) ? trimmed : url;
+    }
+
     private bool ready;
 
     public async Task StoreAsync(string uuid, string? contentRating, IEnumerable<KeyValuePair<string, string>>? links, DateTimeOffset at)

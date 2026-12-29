@@ -1,8 +1,10 @@
 package dev.errnolink.tsuzuki.extension
 
+import android.content.ContextWrapper
 import android.content.pm.ApplicationInfo
 import android.content.pm.FeatureInfo
 import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.content.pm.SigningInfo
 import android.os.Bundle
@@ -17,6 +19,8 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.SMangaUpdate
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,6 +32,7 @@ import org.robolectric.annotation.ConscryptMode
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowSigningInfo
+import java.io.File
 import java.lang.invoke.MethodHandles
 
 /** Extensions built for Android 5 and newer, as the stores have them, found and loaded on the oldest and the newest Android. */
@@ -54,6 +59,36 @@ class ExtensionLoadTest {
     fun `an extension without a signature is refused`() {
         install("eu.kanade.tachiyomi.extension.en.one", "1.4.7", ofExtension(OneSource::class.java), signed = false)
         assertEquals(listOf<LoadResult>(LoadResult.Error), ExtensionLoader.loadExtensions(app))
+    }
+
+    @Config(sdk = [29])
+    @Test
+    fun `each private archive is parsed once when listing installed sources`() {
+        val manager = mockk<PackageManager>()
+        val context = object : ContextWrapper(app) {
+            override fun getPackageManager() = manager
+        }
+        val dir = File(context.filesDir, "exts").apply { mkdirs() }
+        val files = List(40) { File(dir, "parser$it.ext").apply { createNewFile() } }
+        val parsed = mutableListOf<String>()
+        every { manager.getInstalledPackages(any<Int>()) } returns emptyList()
+        every { manager.getPackageArchiveInfo(any<String>(), any<Int>()) } answers {
+            val path = firstArg<String>()
+            parsed += path
+            PackageInfo().apply {
+                packageName = File(path).nameWithoutExtension
+                versionName = "1.4.1"
+                reqFeatures = arrayOf(FeatureInfo().apply { name = "tachiyomi.extension" })
+                applicationInfo = ApplicationInfo().apply {
+                    metaData = Bundle().apply { putString("tachiyomix.name", path) }
+                }
+            }
+        }
+        val start = System.nanoTime()
+        val loaded = ExtensionLoader.loadExtensions(context)
+        println("MEASURE ${files.size} private extensions: ${parsed.size} archive parses in ${(System.nanoTime() - start) / 1e6}ms")
+        assertEquals(List<LoadResult>(files.size) { LoadResult.Error }, loaded)
+        assertEquals(files.associate { it.absolutePath to 1 }, parsed.groupingBy { it }.eachCount())
     }
 
     private fun install(name: String, version: String, source: String, signed: Boolean = true) {

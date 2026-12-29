@@ -91,7 +91,7 @@ class DownloadPendingDeleter(
         lastAddedEntry = null
 
         return entries.associate { (chapters, manga) ->
-            manga.toModel() to chapters.map { it.toModel() }
+            manga.toModel() to chapters.map { manga.chapter(it) }
         }
     }
 
@@ -129,7 +129,7 @@ class DownloadPendingDeleter(
     /**
      * Returns a chapter entry from a chapter model.
      */
-    private fun Chapter.toEntry() = ChapterEntry(id, url, name, scanlator)
+    private fun Chapter.toEntry() = ChapterEntry(id, url, name, scanlator, originId, read, bookmark, mangaId)
 
     /**
      * Returns a manga model from a manga entry.
@@ -146,11 +146,15 @@ class DownloadPendingDeleter(
     /**
      * Returns a chapter model from a chapter entry.
      */
-    private fun ChapterEntry.toModel() = Chapter.create().copy(
-        id = id,
-        url = url,
-        name = name,
-        scanlator = scanlator,
+    private fun MangaEntry.chapter(entry: ChapterEntry) = Chapter.create().copy(
+        id = entry.id,
+        mangaId = entry.mangaId ?: id,
+        read = entry.read,
+        bookmark = entry.bookmark,
+        url = entry.url,
+        name = entry.name,
+        scanlator = entry.scanlator,
+        originId = entry.originId,
     )
 
     /**
@@ -171,6 +175,11 @@ class DownloadPendingDeleter(
         val url: String,
         val name: String,
         val scanlator: String? = null,
+        // Tsuzuki: a chapter of a merged title keeps the origin its download lies in
+        val originId: Long? = null,
+        val read: Boolean = true,
+        val bookmark: Boolean = false,
+        val mangaId: Long? = null,
     )
 
     /**

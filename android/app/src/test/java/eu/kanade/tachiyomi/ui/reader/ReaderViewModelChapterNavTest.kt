@@ -1,12 +1,19 @@
 package eu.kanade.tachiyomi.ui.reader
 
+import android.app.Application
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
 import dev.errnolink.tsuzuki.reader.engine.model.ChapterNavTarget
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.sync.SyncPreferences
+import eu.kanade.domain.track.interactor.TrackChapter
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.data.database.models.ChapterImpl
+import eu.kanade.tachiyomi.data.download.DownloadManager
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeout
+import tachiyomi.domain.chapter.interactor.UpdateChapter
 import eu.kanade.tachiyomi.data.database.models.toDomainChapter
 import eu.kanade.tachiyomi.ui.reader.loader.ChapterLoader
 import eu.kanade.tachiyomi.ui.reader.loader.PageLoader
@@ -15,10 +22,18 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import eu.kanade.domain.source.interactor.GetIncognitoState
+import tachiyomi.domain.history.interactor.UpsertHistory
+import tachiyomi.domain.history.model.HistoryUpdate
+import tachiyomi.domain.manga.model.Manga
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
+import dev.errnolink.tsuzuki.reader.ReaderSyncEvent
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,7 +48,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import tachiyomi.core.common.preference.InMemoryPreferenceStore
+import dev.errnolink.tsuzuki.extension.MutableTestPreferenceStore
 import tachiyomi.data.DatabaseHandler
 import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.domain.library.service.LibraryPreferences
@@ -79,27 +94,35 @@ class ReaderViewModelChapterNavTest {
 
     private fun createViewModel(
         getManga: tachiyomi.domain.manga.interactor.GetManga = mockk(relaxed = true),
+        history: UpsertHistory = mockk(relaxed = true),
+        incognito: GetIncognitoState = mockk(relaxed = true),
+        downloads: DownloadManager = mockk(relaxed = true),
+        updateChapter: UpdateChapter = mockk(relaxed = true),
+        deleteAfterReading: Boolean = false,
+        tracker: TrackChapter? = null,
     ): ReaderViewModel {
-        val store = InMemoryPreferenceStore()
+        val store = MutableTestPreferenceStore()
         return ReaderViewModel(
             savedState = SavedStateHandle(),
             sourceManager = mockk(relaxed = true),
-            downloadManager = mockk(relaxed = true),
+            downloadManager = downloads,
             downloadProvider = mockk(relaxed = true),
             tempFileManager = mockk(relaxed = true),
             imageSaver = mockk(relaxed = true),
             readerPreferences = ReaderPreferences(store),
             basePreferences = BasePreferences(mockk(relaxed = true), store),
-            downloadPreferences = DownloadPreferences(store),
-            trackPreferences = TrackPreferences(store),
-            trackChapter = mockk(relaxed = true),
+            downloadPreferences = DownloadPreferences(store).apply {
+                if (deleteAfterReading) removeAfterReadSlots().set(0)
+            },
+            trackPreferences = TrackPreferences(store).apply { autoUpdateTrack().set(tracker != null) },
+            trackChapter = tracker ?: mockk(relaxed = true),
             getManga = getManga,
             getChaptersByMangaId = mockk(relaxed = true),
             getNextChapters = mockk(relaxed = true),
-            upsertHistory = mockk(relaxed = true),
-            updateChapter = mockk(relaxed = true),
+            upsertHistory = history,
+            updateChapter = updateChapter,
             setMangaViewerFlags = mockk(relaxed = true),
-            getIncognitoState = mockk(relaxed = true),
+            getIncognitoState = incognito,
             libraryPreferences = LibraryPreferences(store),
             syncPreferences = SyncPreferences(store),
             uiPreferences = UiPreferences(store),
@@ -121,6 +144,218 @@ class ReaderViewModelChapterNavTest {
         val field = ReaderViewModel::class.java.getDeclaredField("mutableState")
         field.isAccessible = true
         return field.get(vm) as MutableStateFlow<ReaderViewModel.State>
+    }
+
+    @Test
+    fun `a few pages put a chapter in history before any pause or exit`() = runBlocking {
+        val writes = mutableListOf<HistoryUpdate>()
+        val history = mockk<UpsertHistory>()
+        coEvery { history.await(any()) } coAnswers { writes += firstArg<HistoryUpdate>() }
+        val turned = CompletableDeferred<Unit>()
+        val updates = mockk<UpdateChapter>(relaxed = true)
+        coEvery { updates.await(any()) } coAnswers {
+            if (firstArg<tachiyomi.domain.chapter.model.ChapterUpdate>().lastPageRead == 2L) turned.complete(Unit)
+            Unit
+        }
+        val vm = createViewModel(history = history, updateChapter = updates)
+        val chapter = makeChapter(2L, 10)
+        stateFlow(vm).value = ReaderViewModel.State(
+            manga = Manga.create().copy(id = 1L, source = 43L),
+            viewerChapters = ViewerChapters(chapter, null, null),
+        )
+        setField(vm, "chapterReadStartTime", System.currentTimeMillis() - 60_000L)
+        val pages = chapter.pages!!
+        repeat(3) { vm.onPageSelected(pages[it], "${it + 1}/10", false) }
+        withTimeout(5_000) { turned.await() }
+        assertEquals(listOf(2L), writes.map { it.chapterId })
+
+        vm.flushReaderState(ReaderSyncEvent.Pause).join()
+        vm.flushReaderState(ReaderSyncEvent.Exit).join()
+        assertTrue(writes.sumOf { it.sessionReadDuration } in 60_000L until 120_000L)
+    }
+
+    @Test
+    fun `private reading never writes progress or history on turns pause or exit`() = runBlocking {
+        val incognito = mockk<GetIncognitoState>()
+        every { incognito.await(any()) } returns true
+        val history = mockk<UpsertHistory>(relaxed = true)
+        val progress = mockk<UpdateChapter>(relaxed = true)
+        val vm = createViewModel(history = history, incognito = incognito, updateChapter = progress)
+        val chapter = makeChapter(2L, 10)
+        stateFlow(vm).value = ReaderViewModel.State(
+            manga = Manga.create().copy(id = 1L, source = 42L),
+            viewerChapters = ViewerChapters(chapter, null, null),
+        )
+        vm.onPageSelected(chapter.pages!![2], "3/10", false)
+        vm.flushReaderState(ReaderSyncEvent.Pause).join()
+        vm.flushReaderState(ReaderSyncEvent.Exit).join()
+        assertEquals(0, chapter.chapter.last_page_read)
+        coVerify(exactly = 0) { progress.await(any()) }
+        coVerify(exactly = 0) { history.await(any()) }
+    }
+
+    private fun twoChapters(vm: ReaderViewModel): Pair<ReaderChapter, ReaderChapter> {
+        val curr = makeChapter(2L, 10)
+        val next = makeChapter(3L, 8)
+        val loader = mockk<ChapterLoader>()
+        coEvery { loader.loadChapter(any(), any()) } returns Unit
+        setField(vm, "loader", loader)
+        setField(vm, "chapterList", listOf(curr, next))
+        stateFlow(vm).value = ReaderViewModel.State(
+            manga = Manga.create().copy(id = 1L, source = 43L),
+            viewerChapters = ViewerChapters(curr, null, next).apply { ref() },
+        )
+        return curr to next
+    }
+
+    @Test
+    fun `a chapter changed by hand in private stays out of history after private mode ends`() = runBlocking {
+        var private = true
+        val incognito = mockk<GetIncognitoState>()
+        every { incognito.await(any()) } answers { private }
+        val history = mockk<UpsertHistory>(relaxed = true)
+        for (turnsPage in listOf(false, true)) {
+            private = true
+            val vm = createViewModel(history = history, incognito = incognito)
+            val (_, next) = twoChapters(vm)
+            vm.restartReadTimer()
+            assertTrue(vm.loadNextChapter())
+            if (turnsPage) vm.onPageSelected(next.pages!![0], "1/8", false)
+            private = false
+            vm.flushReaderState(ReaderSyncEvent.Exit).join()
+        }
+        coVerify(exactly = 0) { history.await(any()) }
+    }
+
+    @Test
+    fun `a page turned in private is not saved when private mode ends before the write`() = runBlocking {
+        var private = false
+        val incognito = mockk<GetIncognitoState>()
+        every { incognito.await(any()) } answers { private }
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val saved = mutableListOf<Long?>()
+        val progress = mockk<UpdateChapter>(relaxed = true)
+        coEvery { progress.await(any()) } coAnswers {
+            saved += firstArg<tachiyomi.domain.chapter.model.ChapterUpdate>().lastPageRead
+            entered.complete(Unit)
+            release.await()
+        }
+        val vm = createViewModel(incognito = incognito, updateChapter = progress)
+        val (curr, _) = twoChapters(vm)
+        vm.onPageSelected(curr.pages!![1], "2/10", false)
+        withTimeout(5_000) { entered.await() }
+        private = true
+        vm.onPageSelected(curr.pages!![5], "6/10", false)
+        private = false
+        release.complete(Unit)
+        vm.flushReaderState(ReaderSyncEvent.Exit).join()
+        assertEquals(listOf<Long?>(1L), saved)
+    }
+
+    @Test
+    fun `pages read before private mode begins are saved behind a slow save and nothing private is`() = runBlocking {
+        Injekt.addSingleton<Application>(mockk(relaxed = true))
+        var private = false
+        val incognito = mockk<GetIncognitoState>()
+        every { incognito.await(any()) } answers { private }
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val saved = java.util.concurrent.CopyOnWriteArrayList<Pair<Long, Long?>>()
+        val progress = mockk<UpdateChapter>(relaxed = true)
+        coEvery { progress.await(any()) } coAnswers {
+            val update = firstArg<tachiyomi.domain.chapter.model.ChapterUpdate>()
+            saved += update.id to update.lastPageRead
+            entered.complete(Unit)
+            release.await()
+        }
+        val writes = java.util.concurrent.CopyOnWriteArrayList<HistoryUpdate>()
+        val history = mockk<UpsertHistory>()
+        coEvery { history.await(any()) } coAnswers { writes += firstArg<HistoryUpdate>() }
+        val tracker = mockk<TrackChapter>(relaxed = true)
+        val vm = createViewModel(history = history, incognito = incognito, updateChapter = progress, tracker = tracker)
+        val (curr, next) = twoChapters(vm)
+        setField(vm, "chapterReadStartTime", System.currentTimeMillis() - 60_000L)
+        vm.onPageSelected(curr.pages!![1], "2/10", false)
+        withTimeout(5_000) { entered.await() }
+        vm.onPageSelected(curr.pages!!.last(), "10/10", false)
+        vm.flushReaderState(ReaderSyncEvent.Pause)
+        private = true
+        vm.restartReadTimer()
+        vm.onPageSelected(curr.pages!![3], "4/10", false)
+        assertTrue(vm.loadNextChapter())
+        vm.onPageSelected(next.pages!!.last(), "8/8", false)
+        release.complete(Unit)
+        vm.flushReaderState(ReaderSyncEvent.Exit).join()
+        assertEquals(listOf<Pair<Long, Long?>>(2L to 1L, 2L to 9L), saved)
+        assertEquals(setOf(2L), writes.map { it.chapterId }.toSet())
+        assertTrue(writes.sumOf { it.sessionReadDuration } in 60_000L until 120_000L)
+        coVerify(timeout = 3_000, exactly = 1) { tracker.await(any(), any(), any()) }
+    }
+
+    @Test
+    fun `only a chapter chosen by hand is marked for the strip to jump to`() = runBlocking {
+        val vm = createViewModel()
+        val (curr, next) = twoChapters(vm)
+        assertTrue(vm.loadNextChapter())
+        assertEquals(3L, vm.state.value.openedByHand)
+        vm.onPageSelected(curr.pages!!.last(), "10/10", false)
+        withTimeout(5_000) { while (vm.state.value.currentChapter !== curr) delay(10) }
+        assertNull(vm.state.value.openedByHand)
+        vm.onPageSelected(next.pages!![0], "1/8", false)
+        withTimeout(5_000) { while (vm.state.value.currentChapter !== next) delay(10) }
+        assertNull(vm.state.value.openedByHand)
+    }
+
+    @Test
+    fun `a chapter changed by hand is in history from its first page in both directions`() = runBlocking {
+        for (forward in listOf(true, false)) {
+            val writes = java.util.concurrent.CopyOnWriteArrayList<Long>()
+            val history = mockk<UpsertHistory>()
+            coEvery { history.await(any()) } coAnswers { writes += firstArg<HistoryUpdate>().chapterId }
+            val turned = CompletableDeferred<Unit>()
+            val updates = mockk<UpdateChapter>(relaxed = true)
+            coEvery { updates.await(any()) } coAnswers { turned.complete(Unit); Unit }
+            val vm = createViewModel(history = history, updateChapter = updates)
+            val (first, second) = twoChapters(vm)
+            val target = if (forward) second else first
+            if (!forward) {
+                stateFlow(vm).value = stateFlow(vm).value.copy(
+                    viewerChapters = ViewerChapters(second, first, null).apply { ref() },
+                )
+            }
+            vm.restartReadTimer()
+            assertTrue(if (forward) vm.loadNextChapter() else vm.loadPreviousChapter())
+            vm.onPageSelected(target.pages!![0], "1", false)
+            withTimeout(5_000) { turned.await() }
+            assertEquals(listOf(first, second).map { it.chapter.id }.toSet(), writes.toSet())
+        }
+    }
+
+    @Test
+    fun `button navigation assigns elapsed time to the chapter actually read`() = runBlocking {
+        val writes = mutableListOf<HistoryUpdate>()
+        val history = mockk<UpsertHistory>()
+        coEvery { history.await(any()) } coAnswers { writes += firstArg<HistoryUpdate>() }
+        val vm = createViewModel(history = history)
+        val curr = makeChapter(2L, 10)
+        val next = makeChapter(3L, 8)
+        val loader = mockk<ChapterLoader>()
+        coEvery { loader.loadChapter(any(), any()) } returns Unit
+        setField(vm, "loader", loader)
+        setField(vm, "chapterList", listOf(curr, next))
+        stateFlow(vm).value = ReaderViewModel.State(
+            manga = Manga.create().copy(id = 1L, source = 43L),
+            viewerChapters = ViewerChapters(curr, null, next).apply { ref() },
+        )
+        setField(vm, "chapterReadStartTime", System.currentTimeMillis() - 120_000L)
+
+        assertTrue(vm.loadNextChapter())
+        vm.flushReaderState(ReaderSyncEvent.Exit).join()
+
+        assertEquals(listOf(2L, 3L), writes.map { it.chapterId })
+        assertTrue(writes.first().sessionReadDuration >= 120_000L)
+        assertTrue(writes.last().sessionReadDuration < 120_000L)
     }
 
     @Test
@@ -156,6 +391,61 @@ class ReaderViewModelChapterNavTest {
     }
 
     @Test
+    fun `exit waits for the final attached chapter to be queued under its owner before draining deletes`() = runBlocking {
+        val downloads = mockk<DownloadManager>(relaxed = true)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val drained = CompletableDeferred<Pair<Long, Long?>?>()
+        var enqueued: Pair<Long, Long?>? = null
+        coEvery { downloads.enqueueChaptersToDelete(any(), any()) } coAnswers {
+            entered.complete(Unit)
+            release.await()
+            enqueued = secondArg<Manga>().id to firstArg<List<tachiyomi.domain.chapter.model.Chapter>>().single().originId
+        }
+        every { downloads.deletePendingChapters() } answers {
+            drained.complete(enqueued)
+            Unit
+        }
+        val vm = createViewModel(downloads = downloads, deleteAfterReading = true)
+        val chapter = makeChapter(2L, 4).apply { this.chapter.origin_id = 42L }
+        setField(vm, "chapterList", listOf(chapter))
+        stateFlow(vm).value = ReaderViewModel.State(
+            manga = Manga.create().copy(id = 1L, source = 43L),
+            viewerChapters = ViewerChapters(chapter, null, null),
+        )
+        vm.onPageSelected(chapter.pages!!.last(), "4/4", false)
+        withTimeout(5000) { entered.await() }
+        vm.onActivityFinish()
+        try {
+            kotlinx.coroutines.withTimeoutOrNull(300) { drained.await() }
+        } finally {
+            release.complete(Unit)
+        }
+        assertEquals(1L to 42L, withTimeout(5000) { drained.await() })
+    }
+
+    @Test
+    fun `the tracker hears of a finished chapter when the reader is gone before the save`() = runBlocking {
+        Injekt.addSingleton<Application>(mockk(relaxed = true))
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val progress = mockk<UpdateChapter>(relaxed = true)
+        coEvery { progress.await(any()) } coAnswers {
+            entered.complete(Unit)
+            release.await()
+        }
+        val tracker = mockk<TrackChapter>(relaxed = true)
+        val vm = createViewModel(updateChapter = progress, tracker = tracker)
+        val (curr, _) = twoChapters(vm)
+        vm.onPageSelected(curr.pages!![0], "1/10", false)
+        withTimeout(5_000) { entered.await() }
+        vm.onPageSelected(curr.pages!!.last(), "10/10", false)
+        vm.viewModelScope.cancel()
+        release.complete(Unit)
+        coVerify(timeout = 3_000, exactly = 1) { tracker.await(any(), 1L, any()) }
+    }
+
+    @Test
     fun `failed loadAdjacent returns false and preserves current chapter and page`() = runBlocking {
         val vm = createViewModel()
         val curr = makeChapter(2L, pageCount = 10, lastPageRead = 6)
@@ -175,6 +465,27 @@ class ReaderViewModelChapterNavTest {
         assertEquals(2L, vm.state.value.currentChapter?.chapter?.id)
         assertEquals(6, vm.state.value.currentPage)
         assertFalse(vm.state.value.isLoadingAdjacentChapter)
+    }
+
+    @Test
+    fun `incognito follows the loaded source even after an early lookup and a move`() = runBlocking {
+        val incognito = mockk<GetIncognitoState>()
+        every { incognito.await(any()) } answers { firstArg<Long?>() == 42L }
+        val history = mockk<UpsertHistory>(relaxed = true)
+        val vm = createViewModel(history = history, incognito = incognito)
+        assertFalse(vm.incognitoMode)
+        val state = stateFlow(vm)
+        state.value = ReaderViewModel.State(
+            manga = Manga.create().copy(id = 1L, source = 42L),
+            viewerChapters = ViewerChapters(makeChapter(2L, 5), null, null),
+        )
+        vm.restartReadTimer()
+        vm.flushReaderState(ReaderSyncEvent.Pause).join()
+        coVerify(exactly = 0) { history.await(any()) }
+        state.value = state.value.copy(manga = Manga.create().copy(id = 2L, source = 43L))
+        vm.restartReadTimer()
+        vm.flushReaderState(ReaderSyncEvent.Pause).join()
+        coVerify(exactly = 1) { history.await(any()) }
     }
 
     @Test

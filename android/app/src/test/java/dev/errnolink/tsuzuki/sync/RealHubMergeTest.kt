@@ -7,6 +7,7 @@ import dev.errnolink.tsuzuki.data.merge.graph.oldRecords
 import dev.errnolink.tsuzuki.data.merge.store.BackupReceipt
 import dev.errnolink.tsuzuki.data.merge.store.Conversion
 import dev.errnolink.tsuzuki.data.merge.store.MergeStore
+import dev.errnolink.tsuzuki.mangadex.PlainMangaDexUrlMigration
 import dev.errnolink.tsuzuki.polish.RenderApplication
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.tachiyomi.data.backup.create.BackupCreator
@@ -30,6 +31,7 @@ import exh.source.MERGED_SOURCE_ID
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
+import mihon.core.migration.MigrationContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -281,6 +283,64 @@ class RealHubMergeTest {
             .build()
         client.newCall(req).execute().use { res ->
             assertTrue("peer merge failed: ${res.code}", res.isSuccessful)
+        }
+    }
+
+    @Test
+    fun `a Neko merge stays one title through upgrade and two full syncs with PC 0_4_1`() =
+        nekoUpgrade(RealHub("0.4.1").also(extraHubs::add))
+
+    @Test
+    fun `a Neko merge stays one title through upgrade and two full syncs with the current PC`() = nekoUpgrade(hub)
+
+    private fun nekoUpgrade(pc: RealHub) = runBlocking<Unit> {
+        clearPhoneDb()
+        val dex = 2499283573021220255L
+        val child = "/manga/f9cc3607-9180-4ba6-b85c-e45b7aee7192"
+        val parent = "$child/"
+        val initial = Backup(
+            backupManga = listOf(
+                BackupManga(source = dex, url = child, title = "Owl", favorite = false, version = 3, chapters = listOf(chapter(3))),
+                BackupManga(source = 2, url = "/fern", title = "Fern", favorite = false, version = 3, chapters = listOf(chapter(0).copy(url = "/2"))),
+                BackupManga(
+                    source = MERGED_SOURCE_ID, url = parent, title = "Owl", favorite = true, version = 3,
+                    mergedMangaReferences = listOf(
+                        BackupMergedMangaReference(mangaSourceId = MERGED_SOURCE_ID, mangaUrl = parent, mergeUrl = parent, chapterPriority = -1),
+                        BackupMergedMangaReference(isInfoManga = true, getChapterUpdates = true, mangaSourceId = dex, mangaUrl = child, mergeUrl = parent),
+                        BackupMergedMangaReference(getChapterUpdates = true, chapterPriority = 1, mangaSourceId = 2, mangaUrl = "/fern", mergeUrl = parent),
+                    ),
+                ),
+            ),
+        )
+        pushLegacyPeer(pc, "before-upgrade", initial)
+        assertEquals(parent, snapshotOf(pc).backupManga.single { it.favorite }.url)
+        val restore = BackupRestorer(app, null, isSync = true, mergeStoreOn = false)
+        assertEquals(emptyList<Any>(), restore.restore(initial, RestoreOptions(libraryEntries = true)))
+        assertTrue(PlainMangaDexUrlMigration().invoke(MigrationContext(dryrun = false)))
+
+        val handler = Injekt.get<DatabaseHandler>()
+        val chapter = handler.awaitList { chaptersQueries.getChapterByUrl("/1") }.single()
+        Injekt.get<UpdateChapter>().await(ChapterUpdate(id = chapter._id, lastPageRead = 11, bookmark = true))
+        pc.read("/fern", "/2", 7)
+        prefs.syncService().set(SyncManager.SyncService.SYNCYOMI.value)
+        prefs.configureServer(pc.address, pc.key)
+        prefs.capabilitiesProbedAt().set(0L)
+        val creator = BackupCreator(app, isAutoBackup = false)
+        repeat(2) {
+            prefs.fullSyncRequested().set(true)
+            SyncManager(app, userStarted = false).syncData(null)
+        }
+        val phone = creator.backupMangas(handler.awaitList { mangasQueries.getAllManga(MangaMapper::mapManga) }, BackupOptions())
+        for ((side, rows) in listOf("PC" to snapshotOf(pc).backupManga, "phone" to phone)) {
+            assertEquals(side, listOf(parent), rows.filter { it.favorite }.map { it.url })
+            assertEquals(side, listOf(parent), rows.filter { it.source == MERGED_SOURCE_ID }.map { it.url })
+            val refs = rows.single { it.source == MERGED_SOURCE_ID }.mergedMangaReferences
+            assertEquals(side, child, refs.single { it.isInfoManga }.mangaUrl)
+            assertEquals(side, "/fern", refs.single { it.mangaSourceId == 2L }.mangaUrl)
+            val primary = rows.single { it.source == dex && it.url == child }.chapters.single()
+            assertEquals(side, 11L, primary.lastPageRead)
+            assertTrue(side, primary.bookmark)
+            assertEquals(side, 7L, rows.single { it.source == 2L && it.url == "/fern" }.chapters.single().lastPageRead)
         }
     }
 

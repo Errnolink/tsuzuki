@@ -30,6 +30,9 @@ import exh.source.EH_SOURCE_ID
 import exh.source.EXH_SOURCE_ID
 import exh.source.ExhPreferences
 import exh.util.cancellable
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.toList
@@ -78,6 +81,8 @@ class EHentaiUpdateWorker(private val context: Context, workerParams: WorkerPara
             startUpdating()
             logger()?.d("Update job completed!")
             Result.success()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logger()?.d("Retry again later in next periodic run!", e)
             Result.success() // retry again later in next periodic run
@@ -136,6 +141,7 @@ class EHentaiUpdateWorker(private val context: Context, workerParams: WorkerPara
 
         try {
             for ((index, entry) in mangaMetaToUpdateThisIter.withIndex()) {
+                currentCoroutineContext().ensureActive()
                 val (manga, meta) = entry
                 if (failuresThisIteration > MAX_UPDATE_FAILURES) {
                     logger()?.w("Too many update failures, aborting...")
@@ -211,7 +217,7 @@ class EHentaiUpdateWorker(private val context: Context, workerParams: WorkerPara
                 modifiedThisIteration += discardedRoots.map { it.manga.id }
                 updatedThisIteration++
             }
-        } finally {
+            currentCoroutineContext().ensureActive()
             exhPreferences.exhAutoUpdateStats().set(
                 Json.encodeToString(
                     EHentaiUpdaterStats(
@@ -222,7 +228,7 @@ class EHentaiUpdateWorker(private val context: Context, workerParams: WorkerPara
                 ),
             )
 
-            updateNotifier.cancelProgressNotification()
+        } finally {
             if (updatedManga.isNotEmpty()) {
                 libraryUpdateNotifier.showUpdateNotifications(updatedManga)
             }
@@ -247,6 +253,8 @@ class EHentaiUpdateWorker(private val context: Context, workerParams: WorkerPara
                 fetchChapters = true,
             ).getOrThrow()
             return result.newChapters to getChaptersByMangaId.await(manga.id)
+        } catch (e: CancellationException) {
+            throw e
         } catch (t: Throwable) {
             if (t is EHentai.GalleryNotFoundException) {
                 val meta = getFlatMetadataById.await(manga.id)?.raise<EHentaiSearchMetadata>()

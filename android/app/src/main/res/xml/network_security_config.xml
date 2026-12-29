@@ -14,4 +14,16 @@
                 tools:ignore="AcceptsUserCertificates" />
         </trust-anchors>
     </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain>api.github.com</domain>
+        <domain>github.com</domain>
+        <domain>release-assets.githubusercontent.com</domain>
+        <domain>objects.githubusercontent.com</domain>
+        <domain>auth.mangadex.org</domain>
+        <domain>accounts.google.com</domain>
+        <domain>oauth2.googleapis.com</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </domain-config>
 </network-security-config>

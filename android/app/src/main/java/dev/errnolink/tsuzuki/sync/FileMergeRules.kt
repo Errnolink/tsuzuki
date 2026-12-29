@@ -17,9 +17,11 @@ class FileMergeRules(private val agreed: SyncedCopies.Agreed) {
         val localAgreed = agreed.holds(manga, local)
         val remoteAgreed = agreed.holds(manga, remote)
         return when {
-            // Each change counts the version up. A copy that didn't is no change but, say, a title added anew.
-            remoteAgreed && (localAgreed || local.version > remote.version) -> local
-            localAgreed && remote.version > local.version -> remote
+            localAgreed && remoteAgreed -> local
+            // With one side unchanged, the higher version wins even if an old file resurfaced.
+            // Only a conflict (or no common baseline) needs the furthest-place rule.
+            (localAgreed || remoteAgreed) && local.version != remote.version ->
+                if (local.version > remote.version) local else remote
             else -> combined(local, remote)
         }
     }

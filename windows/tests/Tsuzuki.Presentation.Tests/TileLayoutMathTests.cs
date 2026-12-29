@@ -169,6 +169,15 @@ public sealed class TileLayoutMathTests
     }
 
     [Fact]
+    public void Right_arrow_stays_on_the_last_tile_of_a_filtered_row()
+    {
+        var plan = TileLayoutMath.Masonry([1.5, 1.5], 1308, 168, Spacing, RowSpacing, TextBlockHeight);
+
+        Assert.Equal(1, plan.Neighbour(0, MasonryDirection.Right));
+        Assert.Equal(1, plan.Neighbour(1, MasonryDirection.Right));
+    }
+
+    [Fact]
     public void Neighbour_right_from_the_last_column_returns_the_same_index()
     {
         var ratios = new double[14];

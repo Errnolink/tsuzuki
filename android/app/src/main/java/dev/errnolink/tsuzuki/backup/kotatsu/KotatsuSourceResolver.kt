@@ -15,6 +15,7 @@ data class KotatsuSourceMatch(
     val name: String,
     /** True when no installed/stub source carries this id; entries restore as stubs. */
     val unmatched: Boolean,
+    val language: String = "all",
 )
 
 object KotatsuSourceResolver {
@@ -125,11 +126,12 @@ object KotatsuSourceResolver {
             NekoBackupMapper.resolveSource(curated.first, host, sources)?.let {
                 return KotatsuSourceMatch(it.id, it.name, unmatched = false)
             }
-            return KotatsuSourceMatch(mihonSourceId(curated.first, curated.second, 1), curated.first, unmatched = true)
+            return KotatsuSourceMatch(mihonSourceId(curated.first, curated.second, 1), curated.first, true, curated.second)
         }
 
-        val name = humanise(parserName)
-        return KotatsuSourceMatch(mihonSourceId(name, langSuffix(parserName) ?: "en", 1), name, unmatched = true)
+        val name = humanise(parserName).ifBlank { host.orEmpty() }
+        val lang = langSuffix(parserName) ?: "en"
+        return KotatsuSourceMatch(mihonSourceId(name, lang, 1), name, true, lang)
     }
 
     private fun mangaDexMatch(mangaDex: NekoBackupMapper.SourceIdentity?): KotatsuSourceMatch? =

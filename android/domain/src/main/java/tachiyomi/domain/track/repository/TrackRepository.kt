@@ -21,7 +21,7 @@ interface TrackRepository {
 
     suspend fun delete(mangaId: Long, trackerId: Long)
 
-    suspend fun insert(track: Track)
+    suspend fun insert(track: Track, userEdit: Boolean = false)
 
     suspend fun insertAll(tracks: List<Track>)
 }

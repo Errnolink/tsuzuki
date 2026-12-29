@@ -2,6 +2,32 @@
 
 From 0.2.0 on, one release covers both apps, tagged `v<version>`. 0.1.0 is tagged `v0.1.0`. 0.3.0 and 0.3.1 shipped Android only.
 
+## 0.4.3 (Android and Windows)
+
+Bug fixes. Make a backup before you update: this version upgrades the library database on Android, and older versions can't open it afterwards.
+
+**Android**
+
+- **Faster opening with many extensions.** Each extension file is now read once at launch. With 40 extensions, that is 40 reads instead of 1,640. The daily extension check no longer holds up the screen, and the Library no longer waits for extensions to load.
+- **Kotatsu backups bring more with them.** Reading progress and history now come over, also for titles outside MangaDex. Titles whose source you don't have yet keep the source's name. You can restore the same backup again.
+- **History keeps up with you.** A chapter opened with the next-chapter button is in History straight away, not only when you leave the reader.
+- **The reader uses less memory** on very tall pages, which should help on tablets where it crashed. If it still crashes on yours, please send a log.
+- **Changing chapters in a long strip** takes you straight to the right page.
+- **Changing the page layout mid-chapter** keeps you on your page. Before, it could jump to the end and mark the chapter as read.
+- **Sort and Show in a title's chapter filters** show their choices again.
+- **WebDAV passwords stay out of backups** and synced files. Older backups may still contain yours, so be careful who you share them with.
+- **Syncing two phones over WebDAV or Google Drive** keeps the sources, settings and saved searches they share. A damaged file on the server is reported instead of being overwritten.
+- **Restoring an older backup** no longer replaces newer notes and reader settings.
+- **The shared crash log** is now called `tsuzuki_crash_logs.txt` and says more about freezes.
+
+**Windows**
+
+- **Skipping to the next chapter** no longer marks the one you left as read.
+- **Extension stores that looked empty** now show their extensions.
+- **Extensions are checked before they run.** An unsigned one, or one signed by somebody else than before, is refused.
+- **Shelves:** deleting your last shelf now reaches the phone, once both apps are on 0.4.3.
+- **Syncing with your phone** no longer repeats the whole library after every change. One leftover merged title could cause that, and it made page turns slow to arrive and used battery on the phone.
+
 ## 0.4.2 (Android)
 
 - **Adding sources works again.** In 0.4.0 and 0.4.1, every new source ended in "Failed" with a Retry button.

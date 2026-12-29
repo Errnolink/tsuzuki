@@ -26,16 +26,30 @@ class RestoredMangaMergeTest {
         }
     }
 
-    private fun manga(version: Long, dateAdded: Long, favorite: Boolean = false, modifiedAt: Long = 0) =
+    private fun manga(
+        version: Long,
+        dateAdded: Long,
+        favorite: Boolean = false,
+        modifiedAt: Long = 0,
+        notes: String = "",
+        viewerFlags: Long = 0,
+        chapterFlags: Long = 0,
+        title: String = "T",
+        memo: kotlinx.serialization.json.JsonObject = kotlinx.serialization.json.JsonObject(emptyMap()),
+    ) =
         Manga.create().copy(
             id = 3,
             url = "/manga/3",
             source = 24,
-            ogTitle = "T",
+            ogTitle = title,
             version = version,
             dateAdded = dateAdded,
             favorite = favorite,
             lastModifiedAt = modifiedAt,
+            notes = notes,
+            viewerFlags = viewerFlags,
+            chapterFlags = chapterFlags,
+            memo = memo,
         )
 
     @Test
@@ -113,5 +127,125 @@ class RestoredMangaMergeTest {
         assertTrue(result.backupWins)
         assertFalse(result.manga.favorite)
         assertEquals(5, result.manga.version)
+    }
+
+    @Test
+    fun `local newer keeps editable fields local during plain restore and can restore removal`() {
+        val localMemo = kotlinx.serialization.json.buildJsonObject { put("k", kotlinx.serialization.json.JsonPrimitive("local")) }
+        val olderMemo = kotlinx.serialization.json.buildJsonObject { put("k", kotlinx.serialization.json.JsonPrimitive("old")) }
+        val local = manga(
+            version = 6,
+            dateAdded = 1_700_000_000_000,
+            favorite = false,
+            notes = "my note",
+            viewerFlags = 5L,
+            chapterFlags = 9L,
+            title = "Local Title",
+            memo = localMemo,
+        )
+        val older = manga(
+            version = 4,
+            dateAdded = 1_600_000_000_000,
+            favorite = true,
+            notes = "old note",
+            viewerFlags = 1L,
+            chapterFlags = 2L,
+            title = "Old Title",
+            memo = olderMemo,
+        )
+
+        val result = RestoredMangaMerge.merge(older, local, isSync = false)
+
+        assertFalse(result.backupWins)
+        assertEquals("my note", result.manga.notes)
+        assertEquals(5L, result.manga.viewerFlags)
+        assertEquals(9L, result.manga.chapterFlags)
+        assertEquals("Local Title", result.manga.ogTitle)
+        assertEquals(localMemo, result.manga.memo)
+        assertTrue(result.manga.favorite)
+        assertEquals(6L, result.manga.version)
+    }
+
+    @Test
+    fun `local newer keeps editable fields and local removal during sync`() {
+        val localMemo = kotlinx.serialization.json.buildJsonObject { put("k", kotlinx.serialization.json.JsonPrimitive("local")) }
+        val olderMemo = kotlinx.serialization.json.buildJsonObject { put("k", kotlinx.serialization.json.JsonPrimitive("old")) }
+        val local = manga(
+            version = 6,
+            dateAdded = 1_700_000_000_000,
+            favorite = false,
+            notes = "my note",
+            viewerFlags = 5L,
+            chapterFlags = 9L,
+            title = "Local Title",
+            memo = localMemo,
+        )
+        val older = manga(
+            version = 4,
+            dateAdded = 1_600_000_000_000,
+            favorite = true,
+            notes = "old note",
+            viewerFlags = 1L,
+            chapterFlags = 2L,
+            title = "Old Title",
+            memo = olderMemo,
+        )
+
+        val result = RestoredMangaMerge.merge(older, local, isSync = true)
+
+        assertFalse(result.backupWins)
+        assertEquals("my note", result.manga.notes)
+        assertEquals(5L, result.manga.viewerFlags)
+        assertEquals(9L, result.manga.chapterFlags)
+        assertEquals("Local Title", result.manga.ogTitle)
+        assertEquals(localMemo, result.manga.memo)
+        assertFalse(result.manga.favorite)
+    }
+
+    @Test
+    fun `backup newer applies editable fields while keeping library membership on plain restore`() {
+        val localMemo = kotlinx.serialization.json.buildJsonObject { put("k", kotlinx.serialization.json.JsonPrimitive("local")) }
+        val newerMemo = kotlinx.serialization.json.buildJsonObject { put("k", kotlinx.serialization.json.JsonPrimitive("new")) }
+        val local = manga(version = 4, dateAdded = 1_700_000_000_000, favorite = true, notes = "old", viewerFlags = 1L, chapterFlags = 2L, title = "Old", memo = localMemo)
+        val newer = manga(version = 6, dateAdded = 1_600_000_000_000, favorite = false, notes = "new", viewerFlags = 7L, chapterFlags = 11L, title = "New", memo = newerMemo)
+
+        val plain = RestoredMangaMerge.merge(newer, local, isSync = false)
+        assertTrue(plain.backupWins)
+        assertEquals("new", plain.manga.notes)
+        assertEquals(7L, plain.manga.viewerFlags)
+        assertEquals(11L, plain.manga.chapterFlags)
+        assertEquals("New", plain.manga.ogTitle)
+        assertEquals(newerMemo, plain.manga.memo)
+        assertTrue(plain.manga.favorite)
+
+        val sync = RestoredMangaMerge.merge(newer, local, isSync = true)
+        assertTrue(sync.backupWins)
+        assertEquals("new", sync.manga.notes)
+        assertFalse(sync.manga.favorite)
+    }
+
+    @Test
+    fun `equal versions break ties by lastModifiedAt and then by sync mode`() {
+        val localOlder = manga(version = 5, dateAdded = 1_700_000_000_000, modifiedAt = 100, notes = "local")
+        val incomingNewer = manga(version = 5, dateAdded = 1_700_000_000_000, modifiedAt = 200, notes = "incoming")
+        assertTrue(RestoredMangaMerge.merge(incomingNewer, localOlder, isSync = false).backupWins)
+        assertEquals("incoming", RestoredMangaMerge.merge(incomingNewer, localOlder, isSync = false).manga.notes)
+
+        val localNewer = manga(version = 5, dateAdded = 1_700_000_000_000, modifiedAt = 300, notes = "local")
+        val incomingOlder = manga(version = 5, dateAdded = 1_700_000_000_000, modifiedAt = 200, notes = "incoming")
+        assertFalse(RestoredMangaMerge.merge(incomingOlder, localNewer, isSync = false).backupWins)
+        assertEquals("local", RestoredMangaMerge.merge(incomingOlder, localNewer, isSync = false).manga.notes)
+
+        val tiedLocal = manga(version = 5, dateAdded = 1_700_000_000_000, modifiedAt = 200, notes = "local", favorite = false)
+        val tiedIncoming = manga(version = 5, dateAdded = 1_700_000_000_000, modifiedAt = 200, notes = "incoming", favorite = true)
+        val plainTie = RestoredMangaMerge.merge(tiedIncoming, tiedLocal, isSync = false)
+        assertFalse(plainTie.backupWins)
+        assertEquals("local", plainTie.manga.notes)
+        assertTrue(plainTie.manga.favorite)
+
+        val syncTie = RestoredMangaMerge.merge(tiedIncoming, tiedLocal, isSync = true)
+        assertTrue(syncTie.backupWins)
+        assertEquals("incoming", syncTie.manga.notes)
+        assertTrue(syncTie.manga.favorite)
     }
 }

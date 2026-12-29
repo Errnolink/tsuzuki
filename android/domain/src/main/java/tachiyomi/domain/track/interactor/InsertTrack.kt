@@ -9,9 +9,9 @@ class InsertTrack(
     private val trackRepository: TrackRepository,
 ) {
 
-    suspend fun await(track: Track) {
+    suspend fun await(track: Track, userEdit: Boolean = false) {
         try {
-            trackRepository.insert(track)
+            trackRepository.insert(track, userEdit)
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e)
         }

@@ -44,5 +44,23 @@ class TitleMenuTest : RenderScenes() {
         assertFalse("no menu for a title that is not in the library", window.rowsOrNull("Library")?.contains("Remove from library") == true)
     }
 
+    @Test
+    fun `chapter sort and show offer choices and return to a readable filter menu`() {
+        val window = titlePage()
+        window.menu("Filter and sort chapters")
+        val sort = if (window.words { it == "By upload date" }.isEmpty()) "By upload date" else "By source"
+        val show = if (window.words { it == "Chapter number" }.isEmpty()) "Chapter number" else "Title"
+        for ((row, choice) in listOf("Sort" to sort, "Show" to show)) {
+            window.press(window.bounds(row).center)
+            window.settle(20)
+            assertTrue("$row offers $choice", window.words { it == choice }.any { it.alpha > 0.95f })
+            window.press(window.bounds(choice).center)
+            window.await("$choice on $row") {
+                words { it == choice }.any { it.alpha > 0.95f } &&
+                    words { it == row }.singleOrNull()?.let { it.alpha > 0.95f } == true
+            }
+        }
+    }
+
     private fun Window.rowsOrNull(title: String) = runCatching { rows(title) }.getOrNull()
 }

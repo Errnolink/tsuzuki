@@ -9,7 +9,8 @@ import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.interactor.UpdateChapter
-import tachiyomi.domain.chapter.model.toChapterUpdate
+import tachiyomi.data.DatabaseHandler
+import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.manga.repository.MergeOriginRepository
 import tachiyomi.domain.track.interactor.InsertTrack
 import tachiyomi.domain.track.model.Track
@@ -48,7 +49,7 @@ class SyncChapterProgressWithTrack(
     ): Int? {
         // KMK <--
         val isConverted = isMergeUseEnabled() && mergeOriginRepository?.isConverted(mangaId) == true
-        val chapterUpdates: List<tachiyomi.domain.chapter.model.ChapterUpdate>
+        val chapterUpdates: List<ChapterUpdate>
         val localLastRead: Double
 
         if (isConverted) {
@@ -68,7 +69,7 @@ class SyncChapterProgressWithTrack(
                             chapter.chapterNumber >= lastCheckChapter && chapter.chapterNumber <= remoteTrack.lastChapterRead
                         }
                         .filter { chapter -> !chapter.read }
-                        .map { it.copy(read = true).toChapterUpdate() }
+                        .map { ChapterUpdate(id = it.id, read = true) }
                 }
             localLastRead = activeChapters.readWithoutGap() ?: 0.0
         } else {
@@ -100,7 +101,7 @@ class SyncChapterProgressWithTrack(
                 }
                 .filter { chapter -> !chapter.read }
                 // KMK <--
-                .map { it.copy(read = true).toChapterUpdate() }
+                .map { ChapterUpdate(id = it.id, read = true) }
 
             // only take into account continuous reading
             localLastRead = sortedChapters.takeWhile { it.read }.lastOrNull()?.chapterNumber ?: 0.0
@@ -121,7 +122,11 @@ class SyncChapterProgressWithTrack(
             if (chapterUpdates.isNotEmpty() &&
                 !tracker.hasNotStartedReading(remoteTrack.status)
             ) {
-                updateChapter.awaitAll(chapterUpdates)
+                Injekt.get<DatabaseHandler>().await(inTransaction = true) {
+                    mangasQueries.setSyncing(mangaId)
+                    updateChapter.awaitAll(chapterUpdates)
+                    merge_storeQueries.setMangaSyncing(isSyncing = 0, mangaId = mangaId)
+                }
                 return lastRead.toInt()
             }
             // KMK <--

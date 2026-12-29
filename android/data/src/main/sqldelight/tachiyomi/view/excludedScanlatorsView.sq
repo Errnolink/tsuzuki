@@ -1,15 +1,16 @@
 CREATE VIEW excludedScanlatorsView AS
 WITH RECURSIVE
+excluded_titles AS (SELECT DISTINCT manga_id FROM excluded_scanlators),
 combinations AS (
-    SELECT DISTINCT C.manga_id, C.scanlator
-    FROM excluded_scanlators ES
-    JOIN chapters C ON C.manga_id = ES.manga_id
+    SELECT C.manga_id, C.scanlator
+    FROM excluded_titles ES
+    CROSS JOIN chapters C ON C.manga_id = ES.manga_id
     WHERE C.scanlator IS NOT NULL AND C.scanlator != ''
     UNION
-    SELECT DISTINCT M.merge_id AS manga_id, C.scanlator
-    FROM excluded_scanlators ES
-    JOIN merged M ON M.merge_id = ES.manga_id
-    JOIN chapters C ON C.manga_id = M.manga_id
+    SELECT M.merge_id AS manga_id, C.scanlator
+    FROM excluded_titles ES
+    CROSS JOIN merged M ON M.merge_id = ES.manga_id
+    CROSS JOIN chapters C ON C.manga_id = M.manga_id
     WHERE C.scanlator IS NOT NULL AND C.scanlator != ''
 ),
 credits(manga_id, scanlator, credit, remaining) AS (

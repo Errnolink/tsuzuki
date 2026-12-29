@@ -2,6 +2,7 @@ package dev.errnolink.tsuzuki.ui.reader
 
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderUiItem
 import dev.errnolink.tsuzuki.reader.engine.model.isEquivalentTo
+import dev.errnolink.tsuzuki.reader.engine.model.isSameChapter
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 
 /**
@@ -45,7 +46,13 @@ fun composeReaderItemsUnchanged(current: List<ReaderUiItem>?, rebuilt: List<Read
     return current.indices.all { index ->
         val old = current[index]
         val new = rebuilt[index]
-        old === new || old.isEquivalentTo(new)
+        when {
+            old === new -> true
+            old is ReaderUiItem.Page && new is ReaderUiItem.Page ->
+                old.pageIndex == new.pageIndex && old.page.firstHalf == new.page.firstHalf &&
+                    old.extraPage?.index == new.extraPage?.index && isSameChapter(old.page.chapter, new.page.chapter)
+            else -> old.isEquivalentTo(new)
+        }
     }
 }
 

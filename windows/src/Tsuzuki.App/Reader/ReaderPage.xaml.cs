@@ -62,8 +62,6 @@ public sealed partial class ReaderPage : UserControl
     private bool stripPlaced;
     private int stripPlacing;
     private long lastTurnMs;
-    private int pendingSaveIndex = -1;
-    private long pendingSaveChapter = -1;
     private TransitionOrigin origin = TransitionOrigin.None;
     private ReaderLayout layout;
     private bool rightToLeft;
@@ -92,7 +90,6 @@ public sealed partial class ReaderPage : UserControl
             }
         };
         saveTimer = DispatcherQueue.CreateTimer();
-        saveTimer.Interval = TimeSpan.FromMilliseconds(600);
         saveTimer.IsRepeating = false;
         saveTimer.Tick += (_, _) => _ = Log.Guard("reader progress", FlushProgressAsync);
         pillTimer = DispatcherQueue.CreateTimer();
@@ -121,7 +118,7 @@ public sealed partial class ReaderPage : UserControl
         ToolTipService.SetToolTip(autoMarker, "Auto-scroll: move the mouse above or below to scroll; middle-click or Esc to stop");
         Root.Children.Add(autoMarker);
         autoMarker.Visibility = Visibility.Collapsed;
-        EndNext.Click += (_, _) => _ = GoChapterAsync(1);
+        EndNext.Click += (_, _) => _ = GoChapterAsync(1, markRead: true);
         EndClose.Click += (_, _) => _ = CloseAsync();
         EndRefresh.Click += (_, _) => _ = Log.Guard("reader check chapters", CheckForNewChaptersAsync);
         MessageAction.Click += (_, _) => messageRetry?.Invoke();
@@ -947,7 +944,7 @@ public sealed partial class ReaderPage : UserControl
         });
     }
 
-    private async Task GoChapterAsync(int delta)
+    private async Task GoChapterAsync(int delta, bool markRead = false)
     {
         if (loadingChapter)
         {
@@ -956,7 +953,7 @@ public sealed partial class ReaderPage : UserControl
         var target = NeighbourChapter(delta);
         if (target is null)
         {
-            if (delta > 0)
+            if (delta > 0 && markRead)
             {
                 ShowEndCard(null);
             }
@@ -965,7 +962,7 @@ public sealed partial class ReaderPage : UserControl
         loadingChapter = true;
         try
         {
-            if (delta > 0 && chapter is not null)
+            if (delta > 0 && markRead && chapter is not null)
             {
                 await MarkCurrentReadAsync();
             }
@@ -988,16 +985,20 @@ public sealed partial class ReaderPage : UserControl
         {
             return;
         }
-        if (layout != ReaderLayout.Strip && EndCard.Visibility != Visibility.Visible && pages.Count > 0)
+        var last = pages.Count == 0 ? 0 : SpreadFor(index) is var (first, second) ? second ?? first : 0;
+        var step = session.SkipNext(layout == ReaderLayout.Strip, EndCard.Visibility == Visibility.Visible, pages.Count, last);
+        switch (step.Kind)
         {
-            var (first, second) = SpreadFor(index);
-            if ((second ?? first) >= pages.Count - 1)
-            {
+            case Tsuzuki.Presentation.ReaderStepKind.FinishChapter:
                 await NextAsync();
-                return;
-            }
+                break;
+            case Tsuzuki.Presentation.ReaderStepKind.NextChapter:
+                await GoChapterAsync(1, markRead: true);
+                break;
+            case Tsuzuki.Presentation.ReaderStepKind.SkipChapter:
+                await GoChapterAsync(1, markRead: false);
+                break;
         }
-        await GoChapterAsync(1);
     }
 
     private async Task MarkCurrentReadAsync()
@@ -1007,7 +1008,7 @@ public sealed partial class ReaderPage : UserControl
             return;
         }
         saveTimer.Stop();
-        pendingSaveIndex = -1;
+        session.ClearProgress();
         await engine.Library.SetChapterProgressAsync(chapter.ChapterId, pages.Count - 1, true);
         ReportRead(engine, chapter);
     }
@@ -1141,7 +1142,7 @@ public sealed partial class ReaderPage : UserControl
                 ScrollStrip(0.85);
                 break;
             case Tsuzuki.Presentation.ReaderStepKind.NextChapter:
-                await GoChapterAsync(1);
+                await GoChapterAsync(1, markRead: true);
                 break;
             case Tsuzuki.Presentation.ReaderStepKind.FinishChapter when EndCard.Visibility != Visibility.Visible:
                 await MarkCurrentReadAsync();
@@ -1189,39 +1190,28 @@ public sealed partial class ReaderPage : UserControl
         {
             return;
         }
-        pendingSaveIndex = pageIndex;
-        pendingSaveChapter = chapter.ChapterId;
+        session.QueueProgress(chapter.ChapterId, pageIndex);
         saveTimer.Stop();
+        saveTimer.Interval = TimeSpan.FromMilliseconds(600);
         saveTimer.Start();
     }
 
     private async Task FlushProgressAsync()
     {
         saveTimer.Stop();
-        if (pendingSaveIndex < 0 || pendingSaveChapter < 0 || Services.Engine is not { } engine)
+        if (Services.Engine is not { } engine) return;
+        await session.FlushProgressAsync(async (chapterId, page) =>
         {
-            return;
-        }
-        var chapterId = pendingSaveChapter;
-        var page = pendingSaveIndex;
-        var current = chapter;
-        var read = current?.ChapterId == chapterId && pages.Count > 0 && page >= pages.Count - 1;
-        pendingSaveIndex = -1;
-        pendingSaveChapter = -1;
-        try
-        {
+            var current = chapter;
+            var read = current?.ChapterId == chapterId && pages.Count > 0 && page >= pages.Count - 1;
             await engine.Library.SetChapterProgressAsync(chapterId, page, read);
-        }
-        catch when (pendingSaveIndex < 0)
+            if (read && current is not null) ReportRead(engine, current);
+        }, () =>
         {
-            // Not saved: the next page turn or closing the reader tries again.
-            (pendingSaveIndex, pendingSaveChapter) = (page, chapterId);
-            throw;
-        }
-        if (read && current is not null)
-        {
-            ReportRead(engine, current);
-        }
+            if (closing) return;
+            saveTimer.Interval = TimeSpan.FromSeconds(3);
+            saveTimer.Start();
+        });
     }
 
     private static string LayoutName(ReaderLayout value) => value switch
@@ -2175,8 +2165,8 @@ public sealed partial class ReaderPage : UserControl
         }
         SyncRail();
         var center = StripScroll.VerticalOffset / Math.Max(StripScroll.ZoomFactor, 0.01) + StripScroll.ViewportHeight / 2 / Math.Max(StripScroll.ZoomFactor, 0.01);
-        var best = stripFactory.PageAt(center);
-        if (best is { } page && page != index && page < pages.Count)
+        var best = Tsuzuki.Presentation.ReaderSessionViewModel.StripPage(stripFactory.PageAt(center), pages.Count, StripScroll.VerticalOffset, StripScroll.ScrollableHeight);
+        if (best is { } page && page != index)
         {
             index = page;
             UpdatePageLabels(page, null);
@@ -2197,7 +2187,7 @@ public sealed partial class ReaderPage : UserControl
         }
         if (page >= pages.Count)
         {
-            view.ShowFooter(NeighbourChapter(1), () => _ = GoChapterAsync(1));
+            view.ShowFooter(NeighbourChapter(1), () => _ = GoChapterAsync(1, markRead: true));
             return;
         }
         var version = generation;

@@ -365,8 +365,8 @@ class MangaDex(delegate: HttpSource, val context: Context) :
         return mdList.getPassword()
     }
 
-    override suspend fun login(authCode: String): Boolean {
-        return loginHelper.login(authCode)
+    suspend fun login(authCode: String, verifier: String): Boolean {
+        return loginHelper.login(authCode, verifier)
     }
 
     override suspend fun logout(): Boolean {

@@ -10,6 +10,7 @@ import app.cash.sqldelight.coroutines.mapToOneOrNull
 import app.cash.sqldelight.db.SqlDriver
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -37,6 +38,7 @@ class AndroidDatabaseHandler(
     // share a thread limit with queryDispatcher: a handler given its own queryDispatcher must pass one too.
     val transactionDispatcher: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(64),
     // KMK <--
+    private val repaired: DatabaseReady? = null,
 ) : DatabaseHandler {
 
     val suspendingTransactionId = ThreadLocal<Int>()
@@ -63,6 +65,7 @@ class AndroidDatabaseHandler(
     }
 
     private fun <T : Any> Query<T>.changes(): Flow<Query<T>> = flow {
+        repaired?.awaitRepaired()
         var delivered = false
         emitAll(
             asFlow()
@@ -171,6 +174,7 @@ class AndroidDatabaseHandler(
     }
 
     private suspend fun <T> dispatch(inTransaction: Boolean, block: suspend Database.() -> T): T {
+        repaired?.awaitRepaired()
         // Create a transaction if needed and run the calling block inside it.
         if (inTransaction) {
             return withTransaction { block(db) }

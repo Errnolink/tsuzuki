@@ -72,7 +72,31 @@ import kotlin.math.roundToInt
 internal class ScrollAnchorState(
     var item: ReaderUiItem? = null,
     var offset: Int = 0,
-)
+) {
+    fun target(
+        items: List<ReaderUiItem>,
+        previousItems: List<ReaderUiItem>,
+        config: WebtoonViewerConfigUiModel,
+        lastActiveItem: ReaderUiItem?,
+        firstVisibleIndex: Int,
+        chapterJump: Boolean,
+    ): WebtoonScrollAnchorResolver.AnchorTarget? {
+        if (chapterJump) {
+            val target = items.getOrNull(config.initialIndex) ?: return null
+            if (target.chapterId != config.activeChapterId) return null
+            return WebtoonScrollAnchorResolver.AnchorTarget(config.initialIndex, 0, target)
+        }
+        return WebtoonScrollAnchorResolver.resolveReanchorTarget(
+            items = items,
+            lastFirstVisibleItem = item,
+            lastFirstVisibleOffset = offset,
+            lastActiveItem = lastActiveItem,
+            activeChapterId = config.activeChapterId,
+            currentFirstVisibleIndex = firstVisibleIndex,
+            previousItems = previousItems,
+        )
+    }
+}
 
 /**
  * Pure stateless Jetpack Compose viewer for continuous Webtoon vertical reading. Decoupled from
@@ -112,6 +136,7 @@ fun ComposeWebtoonViewer(
     var lastActiveItem by remember { mutableStateOf<ReaderUiItem?>(null) }
     var lastDispatchedPage by remember { mutableStateOf<ReaderPage?>(null) }
     var lastProcessedItems by remember { mutableStateOf(items) }
+    var lastChapter by remember { mutableStateOf(config.activeChapterId) }
 
     // 1. Consume unidirectional programmatic navigation commands
     LaunchedEffect(navCommands) {
@@ -156,26 +181,24 @@ fun ComposeWebtoonViewer(
     }
 
     // 3. Maintain scroll anchor across item mutations, prepends, splits, and chapter transitions
-    if (items !== lastProcessedItems) {
-        val target =
-            WebtoonScrollAnchorResolver.resolveReanchorTarget(
-                items = items,
-                lastFirstVisibleItem = scrollAnchorState.item,
-                lastFirstVisibleOffset = scrollAnchorState.offset,
-                lastActiveItem = lastActiveItem,
-                activeChapterId = activeChapterId,
-                currentFirstVisibleIndex = lazyListState.firstVisibleItemIndex,
-                previousItems = lastProcessedItems,
-            )
+    val chapterJump = lastChapter != config.activeChapterId && config.openedByHand == config.activeChapterId
+    if (items !== lastProcessedItems || chapterJump) {
+        val target = scrollAnchorState.target(
+            items, lastProcessedItems, config, lastActiveItem, lazyListState.firstVisibleItemIndex, chapterJump,
+        )
         if (target != null) {
+            if (chapterJump) {
+                start.wanted = null
+                lastActiveItem = null
+            }
             val currentFirstItem = lastProcessedItems.getOrNull(lazyListState.firstVisibleItemIndex)
             val shouldScroll =
-                target.index != lazyListState.firstVisibleItemIndex ||
+                chapterJump || target.index != lazyListState.firstVisibleItemIndex ||
                     (currentFirstItem?.let { it::class != target.item::class } == true &&
                         target.offset != lazyListState.firstVisibleItemScrollOffset)
             if (shouldScroll) {
                 val liveOffset =
-                    if (currentFirstItem?.isEquivalentTo(target.item) == true) {
+                    if (!chapterJump && currentFirstItem?.isEquivalentTo(target.item) == true) {
                         lazyListState.firstVisibleItemScrollOffset
                     } else {
                         target.offset
@@ -187,7 +210,12 @@ fun ComposeWebtoonViewer(
         }
     }
 
-    SideEffect { lastProcessedItems = items }
+    SideEffect {
+        lastProcessedItems = items
+        if (!chapterJump || items.getOrNull(config.initialIndex)?.chapterId == config.activeChapterId) {
+            lastChapter = config.activeChapterId
+        }
+    }
 
     LaunchedEffect(items) {
         val currentFirstItem = items.getOrNull(lazyListState.firstVisibleItemIndex)
@@ -283,7 +311,7 @@ fun ComposeWebtoonViewer(
     }
 
     // 5. Resolve active item & dispatch page selections with stationary scroll guard
-    LaunchedEffect(lazyListState) {
+    LaunchedEffect(lazyListState, config.activeChapterId) {
         snapshotFlow {
             if (currentItems !== lastProcessedItems) return@snapshotFlow null
             val layoutInfo = lazyListState.layoutInfo

@@ -408,11 +408,14 @@ public sealed partial class SettingsPage : TzPage, ITzPage
             Services.Settings.Save();
             Toasts.Show("Downloads moved", folder.Path, Icons.Folder);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
             Toasts.Show("Couldn't move downloads", e.Message, Icons.Alert);
         }
-        await RefreshAsync();
+        finally
+        {
+            await RefreshAsync();
+        }
     }
 
     private async Task ChooseLanguagesAsync()

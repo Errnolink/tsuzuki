@@ -88,6 +88,13 @@ class ReaderUiV3LogicTest {
     }
 
     @Test
+    fun `bitmap factory cannot silently round a tall strip down to an unsafe sample`() {
+        val sample = computeThumbSampleSize(900, 23999, 480, 8000)
+        assertEquals(4, sample)
+        assertTrue(23999 / Integer.highestOneBit(sample) <= 8000)
+    }
+
+    @Test
     fun `tall webtoon strips slice top thumbnail region while normal pages sample proportionally`() {
         val tall = computeTallThumbRegion(outWidth = 720, outHeight = 9000)
         assertNotNull(tall)

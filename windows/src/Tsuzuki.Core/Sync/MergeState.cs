@@ -62,6 +62,8 @@ internal static class MergeState
             cursor INTEGER NOT NULL,
             changed INTEGER NOT NULL,
             full_requested INTEGER NOT NULL,
+            categories INTEGER NOT NULL DEFAULT 0,
+            body_hash TEXT NOT NULL DEFAULT '',
             body BLOB NOT NULL,
             at INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS idx_sync_answer_device ON sync_answer(device, at);
@@ -150,24 +152,25 @@ internal static class MergeState
             """, ("$d", device), ("$o", ownerKey), ("$k", kind), ("$key", key), ("$p", payload), ("$r", reason),
             ("$at", SqliteLibraryStore.NowMs()));
 
-    public static void KeepAnswer(SqliteConnection db, string requestId, string device, long cursor, bool changed, bool fullRequested, byte[] body)
+    public static void KeepAnswer(SqliteConnection db, string requestId, string device, long cursor, bool changed, bool fullRequested, bool categories, byte[] body, string bodyHash)
     {
         db.ExecuteNonQuery("""
-            INSERT INTO sync_answer(request_id, device, cursor, changed, full_requested, body, at)
-            VALUES ($id, $d, $c, $ch, $f, $b, $at)
-            ON CONFLICT(request_id) DO UPDATE SET cursor = $c, changed = $ch, full_requested = $f, body = $b, at = $at
+            INSERT INTO sync_answer(request_id, device, cursor, changed, full_requested, categories, body_hash, body, at)
+            VALUES ($id, $d, $c, $ch, $f, $categories, $hash, $b, $at)
+            ON CONFLICT(request_id) DO UPDATE SET cursor = $c, changed = $ch, full_requested = $f, categories = $categories, body_hash = $hash, body = $b, at = $at
             """, ("$id", requestId), ("$d", device), ("$c", cursor), ("$ch", changed ? 1 : 0), ("$f", fullRequested ? 1 : 0),
-            ("$b", body), ("$at", SqliteLibraryStore.NowMs()));
+            ("$categories", categories ? 1 : 0), ("$hash", bodyHash), ("$b", body), ("$at", SqliteLibraryStore.NowMs()));
         db.ExecuteNonQuery("""
             DELETE FROM sync_answer WHERE device = $d AND request_id NOT IN
             (SELECT request_id FROM sync_answer WHERE device = $d ORDER BY at DESC, rowid DESC LIMIT $n)
             """, ("$d", device), ("$n", AnswersKeptPerDevice));
     }
 
-    public static (long Cursor, bool Changed, bool FullRequested, byte[] Body)? FindAnswer(SqliteConnection db, string requestId)
+    public static (long Cursor, bool Changed, bool FullRequested, bool Categories, byte[] Body)? FindAnswer(SqliteConnection db, string requestId, string device, string bodyHash)
     {
-        var row = db.Query("SELECT cursor, changed, full_requested, body FROM sync_answer WHERE request_id = $id", ("$id", requestId)).FirstOrDefault();
-        return row == null ? null : (row.Long("cursor"), row.Long("changed") != 0, row.Long("full_requested") != 0, row.Blob("body"));
+        var row = db.Query("SELECT cursor, changed, full_requested, categories, body FROM sync_answer WHERE request_id = $id AND device = $d AND body_hash = $hash",
+            ("$id", requestId), ("$d", device), ("$hash", bodyHash)).FirstOrDefault();
+        return row == null ? null : (row.Long("cursor"), row.Bool("changed"), row.Bool("full_requested"), row.Bool("categories"), row.Blob("body"));
     }
 
     public static void ForgetDevice(SqliteConnection db, string device) =>

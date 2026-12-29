@@ -639,6 +639,39 @@ class MergeStoreReviewFindingsTest {
         rows("SELECT C.name FROM mangas_categories L JOIN categories C ON C._id = L.category_id WHERE L.manga_id = $ownerId ORDER BY C.name").map { it.single() }
 
     @Test
+    fun `an older manual backup keeps a converted title on its new shelf but a winning file can move it`() = runBlocking {
+        insertCategory("Reading", 0)
+        val finished = insertCategory("Finished", 1)
+        val named = listOf(BackupCategory(name = "Reading", order = 0), BackupCategory(name = "Finished", order = 1))
+        val file = simpleBackupGroup(parentCategories = listOf(0L), version = 2)
+        assertEquals(emptyList<BackupManga>(), backup.restore(file, named))
+        val owner = store.convertedOwnerIds().single()
+        exec("DELETE FROM mangas_categories WHERE manga_id = ?", owner)
+        exec("INSERT INTO mangas_categories(manga_id, category_id) VALUES (?, ?)", owner, finished)
+        assertEquals(listOf("Finished"), stateOf(owner).second)
+
+        assertEquals(emptyList<BackupManga>(), backup.restore(file, named))
+        assertEquals(listOf("Finished"), stateOf(owner).second)
+
+        val newer = simpleBackupGroup(parentCategories = listOf(0L), version = 10)
+        assertEquals(emptyList<BackupManga>(), backup.restore(newer, named))
+        assertEquals(listOf("Reading"), stateOf(owner).second)
+    }
+
+    @Test
+    fun `a manual backup that restores a removed converted favourite also restores its shelf`() = runBlocking {
+        insertCategory("Reading", 0)
+        insertCategory("Later", 1)
+        val named = listOf(BackupCategory(name = "Reading", order = 0), BackupCategory(name = "Later", order = 1))
+        backup.restore(simpleBackupGroup(parentCategories = listOf(1L), version = 5), named)
+        val owner = store.convertedOwnerIds().single()
+        exec("UPDATE mangas SET favorite = 0 WHERE _id = ?", owner)
+        val file = simpleBackupGroup(parentCategories = listOf(0L), version = 2)
+        assertEquals(emptyList<BackupManga>(), backup.restore(file, named))
+        assertEquals(listOf<String?>("1", "", "0") to listOf<String?>("Reading"), stateOf(owner))
+    }
+
+    @Test
     fun `a sync brings favourite, category, notes and viewer of the other device to a converted title`() = runBlocking {
         insertCategory("Alpha", 0)
         insertCategory("Beta", 1)
@@ -1130,7 +1163,7 @@ class MergeStoreReviewFindingsTest {
     // ---- Finding 10 --------------------------------------------------------------------------------
 
     @Test
-    fun `finding 10 - restore does not fire triggers that inflate version or clobber chapter last_modified_at`() = runBlocking {
+    fun `a manual read edit advances a converted release once but never the title counter`() = runBlocking {
         insertCategory("Cat1", 1L)
         insertCategory("Cat2", 2L)
         val cats = listOf(BackupCategory(name = "Cat1", order = 1L), BackupCategory(name = "Cat2", order = 2L))
@@ -1151,13 +1184,49 @@ class MergeStoreReviewFindingsTest {
             ownerChapters = listOf(BackupChapter(url = "/ch1", name = "Ch 1", read = true, lastModifiedAt = chTime2, version = 4L)),
             version = 5L,
         )
+        val before = System.currentTimeMillis() / 1000
         assertEquals(emptyList<BackupManga>(), backup.restore(updated, cats))
-        assertEquals(
-            listOf(listOf(chTime2.toString(), "4", "0")),
-            rows("SELECT C.last_modified_at, C.version, C.is_syncing FROM chapters C JOIN merge_origin O ON O._id = C.origin_id WHERE C.manga_id = $ownerId AND O.source = 1001 AND C.url = '/ch1'"),
-            "re-restore must not clobber chapter last_modified_at or inflate chapter version",
-        )
+        fun released() = rows(
+            "SELECT C.last_modified_at, C.version, C.is_syncing, C.read FROM chapters C JOIN merge_origin O ON O._id = C.origin_id WHERE C.manga_id = $ownerId AND O.source = 1001 AND C.url = '/ch1'",
+        ).single()
+        val first = released()
+        assertEquals(listOf("5", "0", "1"), first.drop(1))
+        assertTrue(first[0]!!.toLong() in before..(System.currentTimeMillis() / 1000))
+        assertEquals(emptyList<BackupManga>(), backup.restore(updated, cats))
+        assertEquals(first, released(), "replaying the same file does not count as another edit")
+        assertEquals(emptyList<BackupManga>(), backup.restore(group, cats, isSync = true))
+        assertEquals(first, released(), "the earlier PC copy cannot undo the import or move its stamp backwards")
         assertEquals(listOf(listOf("5", "0")), rows("SELECT version, is_syncing FROM mangas WHERE _id = $ownerId"), "re-restore must not inflate mangas.version")
+    }
+
+    @Test
+    fun `a converted child counts file page and bookmark edits separately but adopts a newer sync stamp exactly`() = runBlocking {
+        val pc = BackupChapter(url = "/ch1", name = "Ch 1", lastModifiedAt = 123L, version = 8L)
+        assertEquals(emptyList<BackupManga>(), backup.restore(simpleBackupGroup(partChapters = listOf(pc)), emptyList()))
+        val owner = store.convertedOwnerIds().single()
+        val child = db.merge_storeQueries.originByKey(owner, 2002L, "/b").executeAsOne()._id
+        fun row() = db.merge_storeQueries.chapterByOrigin(child, pc.url).executeAsOne()
+        suspend fun apply(chapter: BackupChapter, sync: Boolean = false) {
+            val delta = BackupManga(source = 2002L, url = "/b", title = "Part Title", favorite = false, chapters = listOf(chapter))
+            assertEquals(emptyList<BackupManga>(), backup.restore(listOf(delta), emptyList(), isSync = sync))
+        }
+
+        val fromFile = pc.copy(version = 1, lastModifiedAt = 0, lastPageRead = 21)
+        apply(fromFile)
+        assertEquals(9L, row().version)
+        apply(fromFile.copy(bookmark = true))
+        val marked = row()
+        assertEquals(10L, marked.version)
+        assertTrue(marked.bookmark)
+        assertEquals(21L, marked.last_page_read)
+        apply(fromFile.copy(bookmark = true))
+        assertEquals(marked, row())
+        apply(pc.copy(version = 11, lastModifiedAt = 456, lastPageRead = 2), sync = true)
+        val synced = row()
+        assertEquals(11L, synced.version)
+        assertEquals(456L, synced.last_modified_at)
+        assertFalse(synced.bookmark)
+        assertEquals(2L, synced.last_page_read)
     }
 
     // ---- Finding 11 --------------------------------------------------------------------------------

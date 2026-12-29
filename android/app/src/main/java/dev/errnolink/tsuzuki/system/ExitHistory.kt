@@ -16,6 +16,7 @@ import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
+import java.io.IOException
 import java.time.Instant
 
 /** Why the app ended when nobody closed it. Only these words are kept, never the system's own text about it. */
@@ -59,19 +60,50 @@ class ExitHistory(private val context: Context, store: PreferenceStore) {
     }
 
     /** For the shared crash log, null when there is nothing to tell. */
-    fun report(): String? = list().ifEmpty { null }?.joinToString("\n", "The app ended by itself:\n") {
-        "- ${Instant.ofEpochMilli(it.time)} ${it.kind.name.lowercase()}, ${if (it.onScreen) "on screen" else "in the background"}"
+    fun report(): String? {
+        val exits = list().ifEmpty { return null }
+        val traces = if (isSupported && exits.any { it.kind == ExitKind.Frozen }) mainStacks(exits) else emptyMap()
+        return exits.joinToString("\n", "The app ended by itself:\n") {
+            val summary = "- ${Instant.ofEpochMilli(it.time)} ${it.kind.name.lowercase()}, ${if (it.onScreen) "on screen" else "in the background"}"
+            traces[it.time]?.let { stack -> "$summary\nMain thread:\n$stack" } ?: summary
+        }
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
-    private fun systemExits(): List<AppExit> =
+    private fun mainStacks(exits: List<AppExit>): Map<Long, String> {
+        val records = try {
+            processExits()
+        } catch (_: RuntimeException) {
+            return emptyMap()
+        }
+        return buildMap {
+            for (record in records) {
+                if (record.reason != ApplicationExitInfo.REASON_ANR ||
+                    exits.none { it.kind == ExitKind.Frozen && it.time == record.timestamp }
+                ) continue
+                val stack = try {
+                    record.traceInputStream?.use { mainThreadStack(it, record.pid) }
+                } catch (_: IOException) {
+                    null
+                } catch (_: RuntimeException) {
+                    null
+                }
+                if (stack != null) put(record.timestamp, stack)
+            }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun processExits(): List<ApplicationExitInfo> =
         context.getSystemService(ActivityManager::class.java)
             .getHistoricalProcessExitReasons(context.packageName, 0, 0)
             .filter { it.processName == context.packageName }
-            .mapNotNull { exit ->
-                val kind = exitKind(exit.reason, exit.description) ?: return@mapNotNull null
-                AppExit(exit.timestamp, kind, onScreen = exit.importance == RunningAppProcessInfo.IMPORTANCE_FOREGROUND)
-            }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun systemExits(): List<AppExit> = processExits().mapNotNull { exit ->
+        val kind = exitKind(exit.reason, exit.description) ?: return@mapNotNull null
+        AppExit(exit.timestamp, kind, onScreen = exit.importance == RunningAppProcessInfo.IMPORTANCE_FOREGROUND)
+    }
 
     companion object {
         const val MAX = 10

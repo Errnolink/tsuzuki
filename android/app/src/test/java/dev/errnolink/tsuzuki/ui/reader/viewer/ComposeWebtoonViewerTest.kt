@@ -388,6 +388,27 @@ class ComposeWebtoonViewerTest {
         }
 
     @Test
+    fun `switching to the previous strip lands on the requested last page not its first`() {
+        val from = createChapter(2L, pageCount = 5).pages!!.map { ReaderUiItem.Page(it) }
+        val to = createChapter(1L, pageCount = 20).pages!!.map { ReaderUiItem.Page(it) }
+        val config = createConfig(activeChapterId = 1L).copy(initialIndex = 19)
+        val target = ScrollAnchorState(from.first(), 80).target(to, from, config, from.first(), 0, chapterJump = true)
+        assertEquals(to.last(), target?.item)
+        assertEquals(0, target?.offset)
+    }
+
+    @Test
+    fun `a preloaded strip still jumps instead of anchoring on the chapter just left`() {
+        val from = createChapter(2L, pageCount = 5).pages!!.map { ReaderUiItem.Page(it) }
+        val to = createChapter(1L, pageCount = 20).pages!!.map { ReaderUiItem.Page(it) }
+        val items = to + from
+        val config = createConfig(activeChapterId = 1L).copy(initialIndex = 19)
+        val target = ScrollAnchorState(from.first(), 80).target(items, items, config, from.first(), 20, chapterJump = true)
+        assertEquals(to.last(), target?.item)
+        assertEquals(0, target?.offset)
+    }
+
+    @Test
     fun `executeWebtoonNavCommand with SnapToPage calls scrollToItem directly`() = runTest {
         val ch1 = createChapter(1L, pageCount = 5)
         val items = (ch1.state as ReaderChapter.State.Loaded).pages.map { ReaderUiItem.Page(it) }

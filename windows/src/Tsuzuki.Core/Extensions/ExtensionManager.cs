@@ -19,7 +19,7 @@ public sealed record CatalogEntry(ExtensionStore Store, StoreExtension Extension
     public bool HasUpdate => Installed is { } installed && Extension.VersionCode > installed.VersionCode;
 }
 
-public sealed record SyncedStore(string IndexUrl, string Name);
+public sealed record SyncedStore(string IndexUrl, string Name, string? SigningKey);
 
 public sealed record SourceOffer(CatalogEntry Entry, bool NewStore);
 
@@ -33,7 +33,6 @@ public sealed class ExtensionManager : IAsyncDisposable
     private readonly ExtensionHost host;
     private readonly SemaphoreSlim installGate = new(1, 1);
     private readonly ConcurrentDictionary<string, int> loadedIn = new();
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> loading = new();
     private readonly object gate = new();
     private List<ExtensionStore> stores;
     private List<InstalledExtension> installed;
@@ -91,7 +90,9 @@ public sealed class ExtensionManager : IAsyncDisposable
     public async Task<ExtensionStore> AddStoreAsync(string input, CancellationToken ct = default)
     {
         var (indexUrl, index) = await ExtensionStores.ResolveAsync(http, input, ct).ConfigureAwait(false);
-        var store = new ExtensionStore(indexUrl.ToString(), string.IsNullOrWhiteSpace(index.Name) ? indexUrl.Host : index.Name, index.BadgeLabel, index.SigningKey);
+        var synced = (await SyncedStoresAsync(ct).ConfigureAwait(false)).FirstOrDefault(s => s.IndexUrl == indexUrl.ToString());
+        var key = Stores.FirstOrDefault(s => s.IndexUrl == indexUrl.ToString())?.SigningKey ?? synced?.SigningKey ?? index.SigningKey;
+        var store = new ExtensionStore(indexUrl.ToString(), string.IsNullOrWhiteSpace(index.Name) ? indexUrl.Host : index.Name, index.BadgeLabel, key);
         lock (gate)
         {
             stores.RemoveAll(s => s.IndexUrl == store.IndexUrl);
@@ -134,9 +135,10 @@ public sealed class ExtensionManager : IAsyncDisposable
                     continue;
                 }
                 var store = BackupExtensionStore.Parser.ParseFrom(payload);
-                if (store.IndexUrl.Length > 0 && !known.Contains(store.IndexUrl))
+                if (Uri.TryCreate(store.IndexUrl, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps && !known.Contains(url.ToString()))
                 {
-                    found.Add(new SyncedStore(store.IndexUrl, store.Name.Length > 0 ? store.Name : new Uri(store.IndexUrl).Host));
+                    found.Add(new SyncedStore(url.ToString(), store.Name.Length > 0 ? store.Name : url.Host,
+                        string.IsNullOrWhiteSpace(store.SigningKey) || store.SigningKey == "NO_SIGNING_KEY" ? null : store.SigningKey));
                 }
             }
             return found;
@@ -212,7 +214,7 @@ public sealed class ExtensionManager : IAsyncDisposable
                 var index = await ExtensionStores.FetchAsync(http, new Uri(synced.IndexUrl), ct, Path.Combine(root, "indexes"), refresh: false).ConfigureAwait(false);
                 if (index.Extensions.FirstOrDefault(e => e.Sources.Any(s => s.Id == sourceId)) is { } extension)
                 {
-                    return new SourceOffer(new CatalogEntry(new ExtensionStore(synced.IndexUrl, synced.Name, index.BadgeLabel, index.SigningKey), extension, null), NewStore: true);
+                    return new SourceOffer(new CatalogEntry(new ExtensionStore(synced.IndexUrl, synced.Name, index.BadgeLabel, synced.SigningKey ?? index.SigningKey), extension, null), NewStore: true);
                 }
             }
             catch (HttpRequestException e)
@@ -241,28 +243,58 @@ public sealed class ExtensionManager : IAsyncDisposable
         {
             throw new NotSupportedException($"{extension.Name} uses extension library {extension.Lib}, which the PC can't run yet.");
         }
+        if (!ApkSignatureVerifier.IsValidPackageName(extension.Package))
+        {
+            throw new InvalidDataException($"{extension.Name} has an invalid package name.");
+        }
+        var indexUrl = new Uri(store.IndexUrl);
+        var apkUrl = new Uri(indexUrl, extension.ApkUrl);
+        if (indexUrl.Scheme != Uri.UriSchemeHttps || apkUrl.Scheme != Uri.UriSchemeHttps)
+        {
+            throw new InvalidDataException("Extensions must be downloaded over HTTPS.");
+        }
         await installGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (!Runtime.Installed)
-            {
-                await Runtime.InstallAsync(http, progress, ct).ConfigureAwait(false);
-            }
             progress?.Report(new RuntimeProgress("Downloading " + extension.Name, 0, 0));
             var apks = Path.Combine(root, "apks");
             Directory.CreateDirectory(apks);
             var apk = Path.Combine(apks, $"{extension.Package}-{extension.VersionCode}.apk");
-            var temp = apk + ".part";
-            await File.WriteAllBytesAsync(temp, await http.GetByteArrayAsync(new Uri(new Uri(store.IndexUrl), extension.ApkUrl), ct).ConfigureAwait(false), ct).ConfigureAwait(false);
-            File.Move(temp, apk, overwrite: true);
-            progress?.Report(new RuntimeProgress("Starting " + extension.Name, 0, 0));
-            var generation = await host.StartAsync(ct).ConfigureAwait(false);
-            var loaded = await host.CallAsync("load", new JsonObject { ["apk"] = apk }, ct).ConfigureAwait(false) ?? throw new InvalidDataException("The extension didn't load.");
-            if (store.SigningKey is { Length: > 0 } key && loaded["signature"]?.GetValue<string>() is { Length: > 0 } signature
-                && !signature.Equals(key, StringComparison.OrdinalIgnoreCase))
+            var temp = apk + ".part.apk";
+            var previous = Installed.FirstOrDefault(i => i.Package == extension.Package);
+            var previousKey = previous?.SigningKey;
+            if (previous is not null && previousKey is null && File.Exists(ApkPath(previous)))
             {
-                File.Delete(apk);
-                throw new InvalidDataException($"{extension.Name} isn't signed by {store.Name}, so it wasn't installed.");
+                using var old = File.OpenRead(ApkPath(previous));
+                previousKey = VerifyInstalled(previous, old);
+            }
+            string signer;
+            int generation;
+            JsonNode loaded;
+            try
+            {
+                await File.WriteAllBytesAsync(temp, await http.GetByteArrayAsync(apkUrl, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+                using (var file = File.OpenRead(temp))
+                {
+                    var key = Stores.FirstOrDefault(s => s.IndexUrl == store.IndexUrl)?.SigningKey ?? store.SigningKey;
+                    signer = ApkSignatureVerifier.VerifySignedApk(file, key is { Length: > 0 } ? key : previousKey);
+                    if (previousKey is not null && !previousKey.Equals(signer, StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new InvalidDataException($"{extension.Name} has a different signer from the installed version.");
+                    }
+                    if (!Runtime.Installed)
+                    {
+                        await Runtime.InstallAsync(http, progress, ct).ConfigureAwait(false);
+                    }
+                    progress?.Report(new RuntimeProgress("Starting " + extension.Name, 0, 0));
+                    generation = await host.StartAsync(ct).ConfigureAwait(false);
+                    loaded = await LoadAsync(temp, extension.Package, ct).ConfigureAwait(false);
+                }
+                File.Move(temp, apk, overwrite: true);
+            }
+            finally
+            {
+                TryDelete(temp);
             }
             var sources = new List<InstalledSource>();
             foreach (var node in loaded["sources"]?.AsArray() ?? [])
@@ -277,8 +309,7 @@ public sealed class ExtensionManager : IAsyncDisposable
                     source["configurable"]?.GetValue<bool>()));
             }
             var record = new InstalledExtension(extension.Package, extension.Name, extension.VersionName, extension.VersionCode, store.IndexUrl, Path.GetFileName(apk),
-                extension.IconUrl is { Length: > 0 } icon ? new Uri(new Uri(store.IndexUrl), icon).ToString() : null, extension.Warning, sources);
-            InstalledExtension? previous;
+                extension.IconUrl is { Length: > 0 } icon ? new Uri(indexUrl, icon).ToString() : null, extension.Warning, sources, signer);
             lock (gate)
             {
                 previous = installed.FirstOrDefault(i => i.Package == extension.Package);
@@ -342,28 +373,60 @@ public sealed class ExtensionManager : IAsyncDisposable
         }
     }
 
+    private string VerifyInstalled(InstalledExtension record, Stream file)
+    {
+        var key = record.SigningKey ?? Stores.FirstOrDefault(s => s.IndexUrl == record.StoreUrl)?.SigningKey;
+        var signer = ApkSignatureVerifier.VerifySignedApk(file, key is { Length: > 0 } ? key : null);
+        if (record.SigningKey is null)
+        {
+            lock (gate)
+            {
+                var position = installed.IndexOf(record);
+                if (position < 0) throw new ExtensionHostException("That extension was removed.", "source");
+                installed[position] = record with { SigningKey = signer };
+                SaveInstalled();
+            }
+        }
+        return signer;
+    }
+
+    private async Task<JsonNode> LoadAsync(string apk, string package, CancellationToken ct)
+    {
+        Directory.CreateDirectory(TempRoot);
+        return await host.CallAsync("load", new JsonObject { ["apk"] = apk, ["pkg"] = package }, ct).ConfigureAwait(false)
+            ?? throw new InvalidDataException("The extension didn't load.");
+    }
+
     public async Task<JsonNode?> CallSourceAsync(string package, string op, JsonObject args, CancellationToken ct)
     {
-        await UpdateRuntimeAsync(ct).ConfigureAwait(false);
-        Directory.CreateDirectory(TempRoot);
-        var generation = await host.StartAsync(ct).ConfigureAwait(false);
-        if (!loadedIn.TryGetValue(package, out var loadedGeneration) || loadedGeneration != generation)
+        if (op == "load" || !ApkSignatureVerifier.IsValidPackageName(package))
         {
-            var lockFor = loading.GetOrAdd(package, _ => new SemaphoreSlim(1, 1));
-            await lockFor.WaitAsync(ct).ConfigureAwait(false);
+            throw new InvalidDataException("Invalid extension request.");
+        }
+        if (!host.Running || !loadedIn.TryGetValue(package, out var generation) || generation != host.Generation)
+        {
+            await installGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                generation = await host.StartAsync(ct).ConfigureAwait(false);
-                if (!loadedIn.TryGetValue(package, out loadedGeneration) || loadedGeneration != generation)
+                if (!host.Running || !loadedIn.TryGetValue(package, out generation) || generation != host.Generation)
                 {
                     var record = Installed.FirstOrDefault(i => i.Package == package) ?? throw new ExtensionHostException("That extension was removed.", "source");
-                    await host.CallAsync("load", new JsonObject { ["apk"] = ApkPath(record) }, ct).ConfigureAwait(false);
+                    var apk = ApkPath(record);
+                    if (!File.Exists(apk)) throw new ExtensionHostException("The extension's file is missing. Install it again.", "source");
+                    using var file = File.OpenRead(apk);
+                    VerifyInstalled(record, file);
+                    if (!Runtime.Installed)
+                    {
+                        await Runtime.InstallAsync(http, null, ct).ConfigureAwait(false);
+                    }
+                    generation = await host.StartAsync(ct).ConfigureAwait(false);
+                    await LoadAsync(apk, package, ct).ConfigureAwait(false);
                     loadedIn[package] = generation;
                 }
             }
             finally
             {
-                lockFor.Release();
+                installGate.Release();
             }
         }
         return await host.CallAsync(op, args, ct).ConfigureAwait(false);

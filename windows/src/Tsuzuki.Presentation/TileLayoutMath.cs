@@ -107,7 +107,7 @@ public sealed class MasonryPlan
                 return position < items.Length - 1 ? items[position + 1] : index;
             case MasonryDirection.Left when column > 0:
                 return NearestCenter(columnItems[column - 1], Center(index));
-            case MasonryDirection.Right when column < columnItems.Length - 1:
+            case MasonryDirection.Right when column < columnItems.Length - 1 && columnItems[column + 1].Length > 0:
                 return NearestCenter(columnItems[column + 1], Center(index));
             default:
                 return index;

@@ -113,6 +113,93 @@ public sealed class ExtensionStoreTests
     }
 
     [Fact]
+    public async Task A_repo_link_without_a_v2_pointer_opens_the_sibling_legacy_list_with_its_pin()
+    {
+        const string root = "https://example.org/repo/";
+        var site = new FakeWeb(new()
+        {
+            [root + "repo.json"] = Html("""{"meta":{"name":"Store","signingKeyFingerprint":"abcd"}}"""),
+            [root + "index.min.json"] = Html("""[{"name":"Title","pkg":"eu.title","apk":"title.apk","version":"1.6.1","code":1}]"""),
+        });
+
+        var (url, index) = await ExtensionStores.ResolveAsync(new HttpClient(site), root + "repo.json", TestContext.Current.CancellationToken);
+        Assert.Equal("Store", index.Name);
+        Assert.Equal("abcd", index.SigningKey);
+        Assert.Equal("https://example.org/repo/apk/title.apk", Assert.Single(index.Extensions).ApkUrl);
+        Assert.Equal(root + "repo.json", url.AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task A_repo_link_with_a_v2_pointer_opens_that_store_with_its_own_pin()
+    {
+        const string root = "https://example.org/repo/";
+        var site = new FakeWeb(new()
+        {
+            [root + "repo.json"] = Html("""{"index_v2":"v2/index.json","meta":{"name":"Old","signingKeyFingerprint":"abcd"}}"""),
+            [root + "v2/index.json"] = Html("""
+                {"name":"V2 Store","signingKey":"ef01","extensionList":{"extensions":[
+                  {"name":"Title","packageName":"eu.title","resources":{"apkUrl":"apk/title.apk"},"versionName":"1.6.1","versionCode":1}]}}
+                """),
+        });
+
+        var (url, index) = await ExtensionStores.ResolveAsync(new HttpClient(site), root + "repo.json", TestContext.Current.CancellationToken);
+        Assert.Equal("V2 Store", index.Name);
+        Assert.Equal("ef01", index.SigningKey);
+        Assert.Equal("https://example.org/repo/v2/apk/title.apk", Assert.Single(index.Extensions).ApkUrl);
+        Assert.Equal(root + "repo.json", url.AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task A_legacy_store_can_point_to_a_v2_store_with_a_separate_gzipped_list()
+    {
+        var store = Message(output =>
+        {
+            output.WriteTag(1, WireFormat.WireType.LengthDelimited);
+            output.WriteString("V2");
+            output.WriteTag(3, WireFormat.WireType.LengthDelimited);
+            output.WriteString("abc");
+            output.WriteTag(102, WireFormat.WireType.LengthDelimited);
+            output.WriteString("extensions.pb");
+        });
+        var proto = new CodedInputStream(ProtoIndex());
+        while (WireFormat.GetTagFieldNumber(proto.ReadTag()) != 101) proto.SkipLastField();
+        var list = proto.ReadBytes().ToByteArray();
+        var site = new FakeWeb(new()
+        {
+            ["https://example.org/repo.json"] = Html("""{"meta":{"name":"Old","signingKeyFingerprint":"abc"},"index_v2":"v2/index.pb"}"""),
+            ["https://example.org/v2/index.pb"] = new(HttpStatusCode.OK) { Content = new ByteArrayContent(store) },
+            ["https://example.org/v2/extensions.pb"] = new(HttpStatusCode.OK) { Content = new ByteArrayContent(Gzip(list)) },
+        });
+        var (_, index) = await ExtensionStores.ResolveAsync(new HttpClient(site), "https://example.org/repo.json", TestContext.Current.CancellationToken);
+        Assert.Equal("abc", index.SigningKey);
+        Assert.Equal(6247824327199706550, Assert.Single(Assert.Single(index.Extensions).Sources).Id);
+    }
+
+    [Fact]
+    public void An_embedded_v2_json_list_keeps_resource_links_and_source_ids()
+    {
+        var data = """
+            {"name":"Store","badgeLabel":"S","signingKey":"abc","extensionList":{"extensions":[
+              {"name":"Site","packageName":"eu.site","resources":{"apkUrl":"apk/a.apk","iconUrl":"icon/a.png"},
+               "extensionLib":"1.6","versionCode":3,"versionName":"1.6.3","contentWarning":"CONTENT_WARNING_NSFW",
+               "sources":[{"id":"123456789123456789","name":"Site","language":"en","homeUrl":"https://site.test"}]}
+            ]}}
+            """u8;
+        var index = ExtensionIndex.Parse(data.ToArray(), new Uri("https://example.org/v2/index.json"));
+        var entry = Assert.Single(index.Extensions);
+        Assert.Equal("https://example.org/v2/apk/a.apk", entry.ApkUrl);
+        Assert.Equal("abc", index.SigningKey);
+        Assert.Equal(ContentWarning.Nsfw, entry.Warning);
+        Assert.Equal(123456789123456789L, Assert.Single(entry.Sources).Id);
+    }
+
+    [Fact]
+    public void An_unrecognised_store_object_is_not_an_empty_catalog()
+    {
+        Assert.Throws<InvalidDataException>(() => ExtensionIndex.Parse("""{"error":"missing"}"""u8.ToArray(), new Uri(IndexUrl)));
+    }
+
+    [Fact]
     public void A_mihon_add_store_link_opens_the_index_it_carries()
     {
         var url = ExtensionStores.DirectIndex("mihon://extension-store?url=https%3A%2F%2Fgithub.com%2Fkeiyoushi%2Fextensions%2Fraw%2Frepo%2Findex.pb");
@@ -162,7 +249,7 @@ public sealed class ExtensionStoreTests
         {
             command.CommandText = "INSERT INTO section(kind, key, payload, seq) VALUES ('ext_store', $key, $payload, 1)";
             command.Parameters.AddWithValue("$key", IndexUrl);
-            command.Parameters.AddWithValue("$payload", new Tsuzuki.Core.Proto.BackupExtensionStore { IndexUrl = IndexUrl, Name = "Keiyoushi" }.ToByteArray());
+            command.Parameters.AddWithValue("$payload", new Tsuzuki.Core.Proto.BackupExtensionStore { IndexUrl = IndexUrl, Name = "Keiyoushi", SigningKey = new string('a', 64) }.ToByteArray());
             command.ExecuteNonQuery();
         }
         var site = new FakeWeb(new Dictionary<string, HttpResponseMessage>
@@ -176,8 +263,37 @@ public sealed class ExtensionStoreTests
 
         Assert.Equal("eu.kanade.tachiyomi.extension.en.asurascans", offer!.Entry.Extension.Package);
         Assert.True(offer.NewStore);
+        Assert.Equal(new string('a', 64), offer.Entry.Store.SigningKey);
         Assert.Empty(extensions.Stores);
         Assert.Null(await extensions.FindSourceAsync(12345, ct));
+    }
+
+    [Theory]
+    [InlineData("NO_SIGNING_KEY")]
+    [InlineData("   ")]
+    public async Task A_keyless_store_from_a_phone_backup_is_not_given_the_placeholder_as_its_key(string missing)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (db, _) = TestLib.NewLibrary();
+        using var owned = db;
+        const string legacy = "https://example.org/index.min.json";
+        var backup = TestLib.Backup();
+        foreach (var url in new[] { IndexUrl, legacy })
+        {
+            backup.BackupExtensionStores.Add(new Tsuzuki.Core.Proto.BackupExtensionStore { IndexUrl = url, Name = "Store", SigningKey = missing });
+        }
+        await new Tsuzuki.Core.Backup.BackupService(db).RestoreAsync(new MemoryStream(backup.ToByteArray()), ct);
+        var site = new FakeWeb(new()
+        {
+            [IndexUrl] = new(HttpStatusCode.OK) { Content = new ByteArrayContent(ProtoIndex()) },
+            [legacy] = Html("""[{"name":"Title","pkg":"eu.title","apk":"title.apk","version":"1.6.1","code":1}]"""),
+        });
+        var root = Path.GetDirectoryName(db.Path)!;
+        await using var extensions = new ExtensionManager(root, new HttpClient(site), db, new NoSources(), Path.Combine(root, "host.jar"));
+
+        Assert.Null((await extensions.AddStoreAsync(legacy, ct)).SigningKey);
+        var offer = await extensions.FindSourceAsync(6247824327199706550, ct);
+        Assert.Equal("9add655a", offer!.Entry.Store.SigningKey);
     }
 
     private sealed class NoSources : IExtensionSourceSink

@@ -11,7 +11,8 @@ public sealed record InstalledExtension(
     string ApkFile,
     string? IconUrl,
     ContentWarning Warning,
-    IReadOnlyList<InstalledSource> Sources);
+    IReadOnlyList<InstalledSource> Sources,
+    string? SigningKey = null);
 
 public sealed record InstalledSource(long Id, string Name, string Lang, bool SupportsLatest, string BaseUrl, bool? Configurable = null);
 

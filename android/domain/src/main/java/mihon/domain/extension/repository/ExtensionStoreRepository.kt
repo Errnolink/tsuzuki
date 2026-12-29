@@ -7,6 +7,7 @@ import mihon.domain.extension.model.ExtensionStore
 class ExtensionStoreKeyChangedException(val current: ExtensionStore) :
     IllegalStateException("Signing key of extension store '${current.indexUrl}' changed before it was approved")
 
+class ExtensionIndexFailure(val store: ExtensionStore, cause: Throwable) : Exception(cause)
 interface ExtensionStoreRepository {
     suspend fun insert(indexUrl: String): Result<Unit>
 
@@ -18,8 +19,8 @@ interface ExtensionStoreRepository {
     suspend fun fetchExtensions(
         // KMK -->
         disabledRepos: Set<String>,
-        /** Called when there are stores and none of them answered. */
-        onNoAnswer: (Throwable) -> Unit = {},
+        /** One [ExtensionIndexFailure] for each trusted, enabled store that could not answer. */
+        onFailure: (Throwable) -> Unit = {},
         // KMK <--
     ): List<Extension.Available>
 

@@ -1,15 +1,17 @@
 package dev.errnolink.tsuzuki.data.track
 
+import android.net.Uri
 import eu.kanade.tachiyomi.util.PkceUtil
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
-class TrackerOAuth(
-    private val preferences: PreferenceStore,
-    private val now: () -> Long = System::currentTimeMillis,
+class TrackerOAuth private constructor(
+    private val preferences: () -> PreferenceStore,
+    private val now: () -> Long,
 ) {
+    constructor(preferences: PreferenceStore, now: () -> Long = System::currentTimeMillis) : this({ preferences }, now)
     data class Session(val state: String, val verifier: String) {
         override fun toString() = "Session"
     }
@@ -17,7 +19,7 @@ class TrackerOAuth(
     @Synchronized
     fun begin(host: String, verifier: String = ""): Session {
         val session = Session(PkceUtil.generateCodeVerifier(), verifier)
-        preferences.getString(OLD_PENDING_SIGN_IN + host, "").delete()
+        preferences().getString(OLD_PENDING_SIGN_IN + host, "").delete()
         pending(host).set("${now()}|${session.state}|${session.verifier}")
         return session
     }
@@ -38,10 +40,15 @@ class TrackerOAuth(
         return Session(fields[1], fields[2])
     }
 
+    internal fun consumeRedirect(host: String, redirect: String, uri: Uri): Session? {
+        if (!uri.isHierarchical || uri.fragment != null || uri.toString().substringBefore('?') != redirect) return null
+        return consume(host, uri.getQueryParameters("state").singleOrNull())
+    }
+
     @Synchronized
     fun wasUsed(host: String, state: String?): Boolean = !state.isNullOrBlank() && pending(host).get() == "$USED|$state"
 
-    private fun pending(host: String) = preferences.getString(
+    private fun pending(host: String) = preferences().getString(
         // Of this device and of the next few minutes, so nothing for a backup or a sync
         Preference.appStateKey("tracker_oauth_pending_$host"),
         "",
@@ -50,6 +57,7 @@ class TrackerOAuth(
     companion object {
         private const val USED = "used"
 
-        val instance: TrackerOAuth by lazy { TrackerOAuth(Injekt.get()) }
+        // Keep a single lock for simultaneous callbacks, but don't retain an earlier application store.
+        val instance = TrackerOAuth({ Injekt.get<PreferenceStore>() }, System::currentTimeMillis)
     }
 }

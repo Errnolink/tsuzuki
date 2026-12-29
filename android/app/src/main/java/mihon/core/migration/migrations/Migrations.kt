@@ -40,17 +40,7 @@ val migrations: List<Migration>
         // MoveSettingsToPrivateOrAppStateMigration(),
         // MoveExtensionRepoSettingsMigration(),
         // MoveEncryptionSettingsToAppStateMigration(),
-        // KMK -->
-        MergedMangaDedupeModeMigration(),
-        // KMK <--
         TrustExtensionRepositoryMigration(),
-        CategoryPreferencesCleanupMigration(),
-        RemoveDuplicateReaderPreferenceMigration(),
-        // KMK -->
-        DisabledRepoMigration(),
-        SyncPrefKeyMigration(),
-        ChapterUrlHashMigration(),
         dev.errnolink.tsuzuki.mangadex.AutoTrackUpgradeMigration(),
         dev.errnolink.tsuzuki.mangadex.PlainMangaDexUrlMigration(),
-        // KMK <--
     )

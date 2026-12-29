@@ -75,6 +75,112 @@ public class ChapterDeltaTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
+    private async Task DeleteLastCategory()
+    {
+        using var request = Merge(new BackupMessage(), "other", 1);
+        request.Headers.Add("X-Sync-Deleted-Categories", "3");
+        using var deleted = await _client.SendAsync(request);
+        deleted.EnsureSuccessStatusCode();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Last_category_deletion_is_authoritative_for_a_synced_phone_only(bool full)
+    {
+        await SeedAsync();
+        await DeleteLastCategory();
+        using var first = await _client.SendAsync(Merge(new BackupMessage(), "new", 0, caps: "chapter-delta"));
+        Assert.False(first.Headers.Contains("X-Sync-Categories"));
+        using var response = await _client.SendAsync(Merge(new BackupMessage(), "A", 1, full, "chapter-delta"));
+        Assert.Equal("true", Assert.Single(response.Headers.GetValues("X-Sync-Categories")));
+        Assert.Empty(BackupMessage.Parser.ParseFrom(await response.Content.ReadAsByteArrayAsync()).BackupCategories);
+        Assert.Single(await _library.Store.GetLibraryAsync());
+        using var idle = await _client.SendAsync(Merge(new BackupMessage(), "A", 2, caps: "chapter-delta"));
+        Assert.False(idle.Headers.Contains("X-Sync-Categories"));
+        await _hub.RemoveDeviceAsync("A");
+        using var reset = await _client.SendAsync(Merge(new BackupMessage(), "A", 0, caps: "chapter-delta"));
+        Assert.False(reset.Headers.Contains("X-Sync-Categories"));
+    }
+
+    [Fact]
+    public async Task A_second_empty_delta_with_a_category_deletion_is_not_the_same_request()
+    {
+        await SeedAsync();
+        using var first = Merge(new BackupMessage(), "A", 1, caps: "chapter-delta");
+        first.Headers.Add("X-Sync-Request-ID", "A:7");
+        using var response = await _client.SendAsync(first);
+        response.EnsureSuccessStatusCode();
+        using var remove = Merge(new BackupMessage(), "A", 1, caps: "chapter-delta");
+        remove.Headers.Add("X-Sync-Request-ID", "A:7");
+        remove.Headers.Add("X-Sync-Deleted-Categories", "3");
+        using var second = await _client.SendAsync(remove);
+        second.EnsureSuccessStatusCode();
+        Assert.Empty(await _library.Store.GetCategoriesAsync());
+    }
+
+    [Fact]
+    public async Task Replayed_empty_delta_remembers_its_category_authority()
+    {
+        await SeedAsync();
+        await DeleteLastCategory();
+        async Task<HttpResponseMessage> Request()
+        {
+            using var request = Merge(new BackupMessage(), "A", 1, caps: "chapter-delta");
+            request.Headers.Add("X-Sync-Request-ID", "A:deletion");
+            return await _client.SendAsync(request);
+        }
+        using var first = await Request();
+        Assert.Equal("true", Assert.Single(first.Headers.GetValues("X-Sync-Categories")));
+        await _library.Store.CreateCategoryAsync("New");
+        using var retry = await Request();
+        Assert.Equal("true", Assert.Single(retry.Headers.GetValues("X-Sync-Categories")));
+        Assert.Equal(await first.Content.ReadAsByteArrayAsync(), await retry.Content.ReadAsByteArrayAsync());
+        Assert.Equal(first.Headers.GetValues("X-Sync-Cursor"), retry.Headers.GetValues("X-Sync-Cursor"));
+    }
+
+    [Fact]
+    public async Task A_phone_ahead_of_an_older_pc_library_is_not_told_to_clear_its_categories()
+    {
+        await SeedAsync();
+        await DeleteLastCategory();
+        using var behind = await _client.SendAsync(Merge(new BackupMessage(), "A", 50, caps: "chapter-delta"));
+        Assert.Equal("true", Assert.Single(behind.Headers.GetValues("X-Sync-Full-Requested")));
+        Assert.False(behind.Headers.Contains("X-Sync-Categories"));
+    }
+
+    [Fact]
+    public async Task A_fresh_empty_hub_never_instructs_the_phone_to_delete_categories()
+    {
+        using var fresh = await _client.SendAsync(Merge(new BackupMessage(), "A", 0, true, "chapter-delta"));
+        Assert.False(fresh.Headers.Contains("X-Sync-Categories"));
+        using var stale = await _client.SendAsync(Merge(new BackupMessage(), "A", 100, false, "chapter-delta"));
+        Assert.False(stale.Headers.Contains("X-Sync-Categories"));
+    }
+
+    [Fact]
+    public async Task A_phone_that_never_shared_categories_does_not_receive_an_authoritative_empty_list()
+    {
+        await SeedAsync();
+        using var joined = await _client.SendAsync(Merge(TestLib.Backup(), "reader", 0, caps: "chapter-delta"));
+        await DeleteLastCategory();
+        using var after = await _client.SendAsync(Merge(TestLib.Backup(), "reader", 1, caps: "chapter-delta"));
+        Assert.False(after.Headers.Contains("X-Sync-Categories"));
+        Assert.Empty(BackupMessage.Parser.ParseFrom(await after.Content.ReadAsByteArrayAsync()).BackupCategories);
+    }
+
+    [Fact]
+    public async Task Phone_edits_and_new_categories_survive_a_concurrent_deletion()
+    {
+        await SeedAsync();
+        await DeleteLastCategory();
+        var changed = TestLib.Backup().WithCategories(TestLib.Category("Edited", 3, 0, 3, 5000), TestLib.Category("New", 4, 1, 1, 5000));
+        using var response = await _client.SendAsync(Merge(changed, "A", 1, caps: "chapter-delta"));
+        var categories = BackupMessage.Parser.ParseFrom(await response.Content.ReadAsByteArrayAsync()).BackupCategories;
+        Assert.Equal(["Edited", "New"], categories.Select(c => c.Name));
+        Assert.Equal("true", Assert.Single(response.Headers.GetValues("X-Sync-Categories")));
+    }
+
     [Fact]
     public async Task CapabilitiesAdvertiseChapterDelta()
     {

@@ -37,7 +37,11 @@ class CategoriesRestorer(
         updateDisplaySettings()
     }
 
-    suspend fun applySync(incoming: List<BackupCategory>, snapshot: List<BackupCategory>) {
+    suspend fun applySync(
+        incoming: List<BackupCategory>,
+        snapshot: List<BackupCategory>,
+        deletable: List<BackupCategory> = snapshot,
+    ) {
         val deletedIds = mutableListOf<Long>()
         handler.await(true) {
             val local = categoriesQueries.getCategories(CategoryMapper::mapCategory).executeAsList()
@@ -68,7 +72,7 @@ class CategoriesRestorer(
                     )
                 }
             }
-            local.filter { it.id !in retained && !changedSinceSnapshot(it, snapshot) }.forEach {
+            local.filter { it.id !in retained && !changedSinceSnapshot(it, deletable) }.forEach {
                 categoriesQueries.delete(it.id)
                 deletedIds += it.id
             }

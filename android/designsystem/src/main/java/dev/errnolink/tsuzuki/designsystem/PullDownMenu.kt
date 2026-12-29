@@ -840,22 +840,17 @@ private fun PullDownMenuMounted(
     val effectiveMaxHeight = if (maxHeight != null && maxHeight < dynamicMaxHeight) maxHeight else dynamicMaxHeight
 
     val submenuProgress = remember { Animatable(0f, visibilityThreshold = 0.001f) }
-    val presenting = activeSubmenu != null
-    positionProvider.positionLocked = presenting
-    val shownSubmenu = remember { mutableStateOf<SubmenuData?>(null) }
-    if (activeSubmenu != null) {
-        shownSubmenu.value = activeSubmenu
-    }
+    positionProvider.positionLocked = activeSubmenu != null
     dragSession.activeGroup = activeSubmenu
-    val showSubmenu = presenting || submenuProgress.value > 0f
-    LaunchedEffect(showSubmenu) {
-        if (!showSubmenu) footprint.cutAlpha = 0f
-    }
-    LaunchedEffect(presenting) {
-        if (presenting) {
+    var shownSubmenu by remember { mutableStateOf<SubmenuData?>(null) }
+    LaunchedEffect(activeSubmenu) {
+        if (activeSubmenu != null) {
+            shownSubmenu = activeSubmenu
             if (motion.reduced) submenuProgress.snapTo(1f) else submenuProgress.animateTo(1f, MenuLiquidMotion.SubmenuOpen)
-        } else if (submenuProgress.value > 0f) {
+        } else if (shownSubmenu != null) {
             if (motion.reduced) submenuProgress.snapTo(0f) else submenuProgress.animateTo(0f, MenuLiquidMotion.SubmenuClose)
+            shownSubmenu = null
+            footprint.cutAlpha = 0f
         }
     }
 
@@ -1067,8 +1062,8 @@ private fun PullDownMenuMounted(
                                 )
                             }
                         }
-                        val shown = shownSubmenu.value
-                        if (showSubmenu && shown != null) {
+                        val shown = shownSubmenu
+                        if (shown != null) {
                             InlineSubmenu(
                                 data = shown,
                                 icon = submenuHolder.anchorIcon,

@@ -278,9 +278,7 @@ private class RestoreBackupScreenModel(
                 delaysMs = listOf(2_000L, 6_000L),
                 isFailure = { it == InstallStep.Error },
             ) {
-                var last = InstallStep.Pending
-                extensionManager.installExtension(extension).collect { step ->
-                    last = step
+                val last = extensionManager.installExtension(extension).installResult { step ->
                     installSteps.update { it + (extension.pkgName to step) }
                 }
                 if (last == InstallStep.Error) {

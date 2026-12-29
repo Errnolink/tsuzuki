@@ -268,4 +268,30 @@ class DownloaderFilesTest : DownloaderFixture() {
         assertEquals(setOf(2), shown.mapTo(HashSet()) { it.total })
         assertTrue(shown.drop(before).all { it.finished == 1 }, "$shown")
     }
+
+    @Test
+    fun `a chapter whose folder cannot be created fails cleanly without stopping other downloads`() {
+        val goodFolder = MemoryDir()
+        mangaDir = {
+            Result.success(
+                mockk<UniFile>(relaxed = true) {
+                    every { createDirectory(any()) } answers {
+                        if (firstArg<String>().startsWith("Ch.10")) null else goodFolder.file
+                    }
+                },
+            )
+        }
+        pages = { chapter -> listOf(Page(0, "a", "https://site/$chapter/1.jpg")) }
+        sources.forEach { source -> coEvery { source.getImage(any()) } answers { response(firstArg()) } }
+        val downloader = downloader()
+        downloader.queue(10, 20)
+        downloader.start()
+        wait("both settle") {
+            !downloader.isRunning &&
+                downloader.queueState.value.none { it.chapter.id == 20L }
+        }
+        assertEquals(Download.State.ERROR, downloader.status(10))
+        wait("error is reported") { errors.isNotEmpty() }
+        assertTrue(errors.all { it.isNotBlank() }, "Expected readable error message, got $errors")
+    }
 }

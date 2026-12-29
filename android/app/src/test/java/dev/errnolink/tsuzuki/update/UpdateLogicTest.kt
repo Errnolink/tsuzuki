@@ -194,6 +194,14 @@ class UpdateLogicTest {
     }
 
     @Test
+    fun `an update is not offered from an insecure or unrelated download address`() {
+        for (origin in listOf("http://github.com", "https://github.com.example.invalid", "https://github.com@invalid.example")) {
+            val release = UpdateLogic.parseRelease(sampleReleaseJson.replace("https://github.com", origin))
+            assertNull(UpdateLogic.findReleaseCandidate(release, "dev.errnolink.tsuzuki", arrayOf("arm64-v8a"), 1, "0.1.0"))
+        }
+    }
+
+    @Test
     fun `findReleaseCandidate produces valid candidate when newer`() {
         val release = UpdateLogic.parseRelease(sampleReleaseJson)
         val candidate = UpdateLogic.findReleaseCandidate(
@@ -229,7 +237,7 @@ class UpdateLogicTest {
             htmlUrl = "https://github.com/Errnolink/tsuzuki/releases/tag/$tag",
             draft = draft,
             prerelease = prerelease,
-            assets = listOf(GithubAsset("tsuzuki-arm64-v8a.apk", "https://example.invalid/$tag.apk")),
+            assets = listOf(GithubAsset("tsuzuki-arm64-v8a.apk", "https://github.com/Errnolink/tsuzuki/releases/download/$tag/tsuzuki-arm64-v8a.apk")),
         )
         val releases = listOf(
             release("windows-v0.9.0"),
