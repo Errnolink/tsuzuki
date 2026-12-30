@@ -2,6 +2,12 @@
 
 From 0.2.0 on, one release covers both apps, tagged `v<version>`. 0.1.0 is tagged `v0.1.0`. 0.3.0 and 0.3.1 shipped Android only.
 
+## 0.4.4 (Android)
+
+**Downloaded chapters no longer crash the app.** Reading or opening a chapter saved as a CBZ file could close Tsuzuki without a message, more often with large pages. Chapters from your own files were affected too. If it still closes on you, please send a log.
+
+Windows stays on 0.4.3.
+
 ## 0.4.3 (Android and Windows)
 
 Bug fixes. Make a backup before you update: this version upgrades the library database on Android, and older versions can't open it afterwards.

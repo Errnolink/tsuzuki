@@ -22,8 +22,10 @@ import dev.errnolink.tsuzuki.reader.engine.GlLimits
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderPage
 import dev.errnolink.tsuzuki.reader.engine.model.ReaderPageSplit
 import eu.kanade.tachiyomi.source.model.Page
+import mihon.core.archive.ArchiveInputStreamClosedException
 import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -58,12 +60,30 @@ class ReaderPageFetcher(private val page: ReaderPage, private val options: Optio
         }
 
         val actualStream = streamFn ?: error("Page stream not available for page ${page.index}")
-        val source = actualStream().source().buffer()
+        val source = try {
+            actualStream().cancelOnArchiveClose().source().buffer()
+        } catch (e: ArchiveInputStreamClosedException) {
+            throw CancellationException("Archive page was cancelled", e)
+        }
         SourceFetchResult(
             source = ImageSource(source = source, fileSystem = options.fileSystem),
             mimeType = null,
             dataSource = DataSource.MEMORY,
         )
+    }
+
+    private fun java.io.InputStream.cancelOnArchiveClose(): java.io.InputStream = object : java.io.FilterInputStream(this) {
+        override fun read(): Int = try {
+            super.read()
+        } catch (e: ArchiveInputStreamClosedException) {
+            throw CancellationException("Archive page was cancelled", e)
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int = try {
+            super.read(b, off, len)
+        } catch (e: ArchiveInputStreamClosedException) {
+            throw CancellationException("Archive page was cancelled", e)
+        }
     }
 
     class Factory : Fetcher.Factory<ReaderPage> {

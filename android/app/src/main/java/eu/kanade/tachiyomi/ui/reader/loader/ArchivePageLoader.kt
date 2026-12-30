@@ -43,7 +43,7 @@ internal class ArchivePageLoader(private val reader: ArchiveReader) : PageLoader
             tmpDir.mkdirs()
             reader.useEntries { entries ->
                 entries
-                    .filter { it.isFile && ImageUtil.isImage(it.name) { reader.getInputStream(it.name)!! } }
+                    .filter { it.isFile && isImage(it.name) }
                     .sortedWith { f1, f2 -> f1.name.compareToCaseInsensitiveNaturalOrder(f2.name) }
                     .forEach { entry ->
                         File(tmpDir, entry.name.substringAfterLast("/"))
@@ -69,7 +69,7 @@ internal class ArchivePageLoader(private val reader: ArchiveReader) : PageLoader
         }
         // SY <--
         entries
-            .filter { it.isFile && ImageUtil.isImage(it.name) { reader.getInputStream(it.name)!! } }
+            .filter { it.isFile && isImage(it.name) }
             .sortedWith { f1, f2 -> f1.name.compareToCaseInsensitiveNaturalOrder(f2.name) }
             .mapIndexed { i, entry ->
                 // SY -->
@@ -98,6 +98,11 @@ internal class ArchivePageLoader(private val reader: ArchiveReader) : PageLoader
             }
             .toList()
     }
+
+    private fun isImage(name: String): Boolean =
+        reader.getInputStream(name)?.use { stream ->
+            ImageUtil.isImage(name) { stream }
+        } == true
 
     override suspend fun loadPage(page: ReaderPage) {
         check(!isRecycled)

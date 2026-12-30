@@ -200,12 +200,10 @@ object CbzCrypto {
     }
 
     fun ArchiveReader.getCoverStream(): BufferedInputStream? {
-        this.getInputStream(DEFAULT_COVER_NAME)?.let { stream ->
-            if (ImageUtil.isImage(DEFAULT_COVER_NAME) { stream }) {
-                return this.getInputStream(DEFAULT_COVER_NAME)?.buffered()
-            }
-        }
-        return null
+        val coverExists = this.getInputStream(DEFAULT_COVER_NAME)?.use { stream ->
+            ImageUtil.isImage(DEFAULT_COVER_NAME) { stream }
+        } ?: false
+        return if (coverExists) this.getInputStream(DEFAULT_COVER_NAME)?.buffered() else null
     }
 }
 
